@@ -40,11 +40,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pyfsr.exceptions import (
+    ConfigurationExistsError,
+    ConfigValidationError,
+    ConnectorConfigNotFoundError,
     FortiSOARException,
     PicklistResolutionError,
     UnsupportedAuthOperationError,
 )
 from pyfsr.projection import project, to_jsonable
+from pyfsr.schema import OwnershipNotSupported
 
 # --------------------------------------------------------------------------- spec
 from ..spec import ToolSpec, _obj
@@ -2985,6 +2989,36 @@ def _agent_error(exc: Exception, *, tool: str) -> dict[str, Any]:
         err["value"] = exc.value
         err["picklist"] = exc.picklist
         err["valid_values"] = exc.valid_values
+    # Connector configuration misses: the exception names the configs that DO
+    # exist, so the corrective call needs no extra lookup.
+    if isinstance(exc, ConnectorConfigNotFoundError):
+        err["connector"] = exc.connector
+        err["config_name"] = exc.config_name
+        err["available"] = exc.available
+        err["next_action"] = (
+            f"Re-run with config set to one of the available names ({exc.available}) -- do not "
+            "fall back to the connector's default configuration; it is frequently stale."
+        )
+    if isinstance(exc, ConfigurationExistsError):
+        err["connector"] = exc.connector
+        err["config_name"] = exc.name
+        err["next_action"] = (
+            "The configuration already exists. Read it back (setup_connector shows it) and "
+            "update it, or create with exist_ok=True / use upsert_configuration."
+        )
+    # Config validation: pyfsr already knows which fields failed and why.
+    if isinstance(exc, ConfigValidationError):
+        err["problems"] = exc.errors
+        if exc.errors:
+            err["next_action"] = "Fix the named fields in the configuration and validate again; do not resend unchanged."
+    # Team ownership on a module that is not team-ownable: the appliance drops
+    # owners with a 200 (the write "succeeds" without the grant), so pyfsr
+    # refuses it client-side.
+    if isinstance(exc, OwnershipNotSupported):
+        err["next_action"] = (
+            "This module is not team-ownable; the owners field is not applicable. Drop "
+            "owners from the payload, or make the module team-ownable first."
+        )
     return {"error": err}
 
 
