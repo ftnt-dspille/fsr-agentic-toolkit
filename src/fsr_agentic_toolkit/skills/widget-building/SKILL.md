@@ -15,9 +15,10 @@ A widget is a folder `widget/` with `info.json`, `view.html` + `view.controller.
 inside the platform's AngularJS app and reads data through the same REST API you use,
 mainly `POST /api/query/<module>`.
 
-Two halves. **Building and testing is local**, in the widget devkit
-(`github.com/ftnt-dspille/fsr-widget-devkit`, clone it and run `make setup`).
-**The box side is toolkit tools**: `find_widgets`, `deploy_widget`, `verify_widget`.
+The toolkit does the whole job: `find_widgets`, `scaffold_widget`, `lint_widget`,
+`deploy_widget`, `verify_widget`. Nothing else has to be installed. The widget devkit
+(`github.com/ftnt-dspille/fsr-widget-devkit`) is optional, for browser tests against a mock
+platform and for screenshots.
 
 ## 1. Is a widget needed?
 
@@ -46,59 +47,58 @@ coding. Facts that bite:
   `/api/query/picklists`).
 - Pass `$`-params baked into the URL string; the harness drops `$params` objects.
 
-## 3. Scaffold (in the devkit repo)
+## 3. Scaffold
 
-`make new-widget NAME=<camelName> TITLE="<Title>"` (or
-`bash fortisoar-widget-harness/scripts/new-widget.sh <camelName> "<Title>"`). It copies
-`_template`, creates `widgets-src/<name>/` and writes a mock e2e spec into
-`fortisoar-widget-harness/tests/e2e/`. Each widget is its own git repo: commit inside it,
-on a branch (a hook refuses commits to `main`). Add a `widgets.manifest` line only once
-the widget repo has a remote.
+`scaffold_widget` with an empty directory, a camelCase name and a title. It writes a working,
+lint-clean widget (a single-module count with the platform's filter builder) that already
+follows the patterns below, plus a pure logic file and a jest test. Change it from there; do
+not start from a blank folder. Each widget is its own git repo; commit on a branch.
 
-## 4. Write it
+## 4. The patterns that matter (the scaffold has them; keep them)
 
-- Pure logic in `widget/widgetAssets/js/<name>.js`: a plain global plus `module.exports`.
-  **No AMD or UMD `define` branch**: the platform shell uses RequireJS and it breaks there.
-  Asset JS loads in arrival order, so look the global up inside the controller at run
-  time, not at load.
-- Keep controllers thin. The controller name carries the version digits
-  (`myWidget100DevCtrl`); `bump` rewrites them. Never hand-edit `info.json` `version`.
-- **Fix the scaffold's edit controller**: it starts with `$scope.config = $scope.config || {}`
-  and no `config` in `$inject`. `config` and `$uibModalInstance` are `$uibModal` locals:
-  put them in `$inject`, never `$injector.get` them. The harness hides this mistake.
-- Analyst-facing text: no tool names, ids, enum values, JSON paths or status codes, no
-  emoji, and hyphens only (a hook rejects en and em dashes; check files your tools wrote:
-  `python3 -c` over the files for U+2013 and U+2014).
-- Handle failure per module: a failed module is shown as failed, the total is marked
-  partial, and if everything fails show no total, not zero. Guard against a stale answer
-  landing after a newer refresh.
+- **The edit modal returns the config it was given.** The platform opens the modal with a copy
+  of the saved config and REPLACES the saved config with what the modal closes with. That copy
+  carries the platform's own keys (`wid` ties the save to the right widget on the dashboard). A
+  result built from scratch drops them: the save matches nothing, nothing persists, and the view
+  asks for configuration again. Start from the injected config
+  (`$scope.config = angular.extend({defaults}, config)`) and close with `$scope.config`. This
+  passes every unit test and the harness; only `lint_widget` and a real dashboard catch it.
+- `config` and `$uibModalInstance` are `$uibModal` locals: list them in `$inject`, never
+  `$injector.get` them.
+- Controller names are `<name><version digits>DevCtrl` and `edit<Name><digits>DevCtrl`. A bump
+  rewrites the digits; never edit them or `info.json` `version` by hand.
+- Pure logic in `widget/widgetAssets/js/<name>.js`: a plain global plus `module.exports`, no AMD
+  or UMD `define` branch (the platform shell is RequireJS). Asset JS runs in arrival order, so
+  the controller waits for the global instead of reading it while it is being defined.
+- Filters come from the platform's filter builder (`data-cs-conditional`, query mode), fed the
+  module's fields through `Entity`; broadcast `conditional:fieldListChanged` after the async
+  load or its field list stays empty. The saved `{logic, filters}` goes to `/api/query` as is.
+  A body with `filters` and no `logic` is silently ignored by the platform.
+- Analyst-facing text: no tool names, ids, enum values, JSON paths or status codes, no emoji,
+  hyphens only. Handle failure per source: a failed module is shown as failed and the total
+  marked partial; if everything fails show no total, never zero.
 
-## 5. Test (all through `make`, never `pnpm`, `jest` or `playwright` directly)
+## 5. Lint, after every change
 
-- Unit: `make test-unit WIDGET=<n> TESTS=<n>`. Without `TESTS=` it runs the whole harness
-  suite and fails on unrelated work in progress.
-- Mock e2e: `make test-e2e-spec SPEC="tests/e2e/<n>.spec.js"` (the scaffold's spec lives
-  in the harness `tests/e2e/`). One test: `SPEC="tests/e2e/<n>.spec.js:<line>"`.
-- Lint: from `fortisoar-widget-harness`, `node scripts/lint-angular.js <n>`,
-  `node scripts/lint-testids.js <n>`, `node scripts/typecheck-widgets.js <n>`.
-  (`widget.js lint` needs a running harness.)
-- A harness widget with no saved config shows a "configure this widget" panel, so a mock
-  edit-form test must open the edit modal, not wait for render. Install `page.route`
-  handlers for platform endpoints after the harness boots and `route.fallback()` for
-  URLs you do not own, or you break its own boot reads. The harness hides the modal
-  footer; its Save honours only `$scope.canSave()`.
-- **A test for a fix must be shown failing without the fix**: revert the fix, see it fail,
-  restore.
+`lint_widget` on the folder. It is offline and fast, and it is the check for bugs that pass
+tests and fail on a box. Fix every error; read every warning. Each finding has a rule, a file,
+a line and the fix. `deploy_widget` runs it and will not upload a widget that has an error.
+Logic tests: `npx jest` in the widget folder (the scaffold includes them). A test for a fix
+must be shown failing without the fix.
 
 ## 6. Install and read back
 
-1. In the devkit: `make widget-push WIDGET=<n> BOX=<alias> BUMP=patch`. It needs a
-   registered **experimental** box alias, runs lint and unit first and takes about a minute.
-   Do not wait for other agents on the box: a widget push is leased per widget, so only a
-   second push of the same widget conflicts.
-   Outside the devkit, call `deploy_widget` with the widget folder and `confirm: true`.
-2. `verify_widget` with the name and the version you just installed. `ok: true` means
-   that version is live (installed, not a draft). The box reports no separate active flag.
+1. `deploy_widget` with the folder and `confirm: true`. It lints, packs, uploads, publishes and
+   waits until the version is live. Experimental boxes only. If the lint fails you get the
+   findings and nothing is uploaded.
+2. `verify_widget` with the name and the version just installed. `ok: true` means that version
+   is live (installed, not a draft). The box reports no separate active flag.
+3. Open the dashboard or report, add the widget, save its settings, reopen them, and check the
+   saved config persisted (the dashboard record's widget entry carries the settings). A widget
+   that renders in a harness has not proved its settings save.
+
+With the widget devkit you can also run mock browser tests (`make test-e2e-spec`) and live
+specs against a box; `make widget-push` there is a faster install loop.
 
 ## 7. Prove it
 
@@ -107,11 +107,10 @@ A widget that renders proves only that it drew.
 - Compute the expected number independently with the API (read the records and count in
   Python, not with the same filter the widget uses) and compare it with what the widget
   shows, for each module and for the sum. Report both numbers.
-- Live spec: `E2E_LIVE=1 FSR_ENV_FILE=<env file> make test-e2e-spec SPEC="tests/e2e/<n>.live.spec.js"`
-  (the filename must contain `live`). `FSR_ENV_FILE` is mandatory: the harness default
-  points at a different box. Have the spec assert the harness proxy host equals the intended
-  box, pass the expected numbers in as a file, keep each test under 40 s, and tag and
-  delete any records it creates.
+- With the devkit, a live spec: `E2E_LIVE=1 FSR_ENV_FILE=<env file> make test-e2e-spec
+  SPEC="tests/e2e/<n>.live.spec.js"` (the filename must contain `live`; `FSR_ENV_FILE` is
+  mandatory). Assert the proxy host is the intended box, pass the expected numbers in as a file,
+  keep each test under 40 s, tag and delete any records it creates.
 - Change a setting and check the number moves as expected. Exercise a failing module.
 - Take a screenshot on real data and read it; clipped text and a squeezed layout never
   fail an assertion.

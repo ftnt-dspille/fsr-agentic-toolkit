@@ -40,14 +40,17 @@ def test_find_widgets_returns_compact_rows():
         {"name": "w1", "label": "W One", "version": "1.0.0", "description": "d"}]
 
 
-def test_deploy_requires_confirm_and_then_reports_live():
+def test_deploy_requires_confirm_and_then_reports_live(tmp_path):
+    from fsr_agentic_toolkit.widget_kit import scaffold_widget_dir
+    w = tmp_path / "w"
+    scaffold_widget_dir(w, "openAlertCount", "Open Alert Count")
     c = client()
-    refused = tools.dispatch(c, "deploy_widget", {"path": "/w"})
+    refused = tools.dispatch(c, "deploy_widget", {"path": str(w)})
     assert refused["error"]["type"] == "confirmation_required"
     assert c.widgets.deployed is None
-    out = tools.dispatch(c, "deploy_widget", {"path": "/w", "confirm": True})
-    assert c.widgets.deployed[0] == "/w" and c.widgets.deployed[2] is True
-    assert out["live"] is True and out["version"] == "1.0.1"
+    out = tools.dispatch(c, "deploy_widget", {"path": str(w), "confirm": True})
+    assert c.widgets.deployed[0] == str(w) and c.widgets.deployed[2] is True
+    assert out["live"] is True and out["version"] == "1.0.1" and out["deployed"] is True
 
 
 def test_verify_ok_when_the_expected_version_is_live():
