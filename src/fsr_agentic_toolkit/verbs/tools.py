@@ -3333,4 +3333,9 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
         return _agent_error(exc, tool=name)
     except Exception as exc:  # noqa: BLE001 - surface every failure as data to the agent
         return _agent_error(exc, tool=name)
-    return _cap_output(result, tool=name)
+    # Typed pyfsr returns (ApiResult models, HydraPage) must become plain dicts
+    # BEFORE the size cap: json.dumps(default=str) would render a model as its
+    # repr string, which both inflates the payload and defeats the list-aware
+    # truncation (a string has no list to trim). to_jsonable is pyfsr's own
+    # model→dict coercion; plain dict/list/str results pass through unchanged.
+    return _cap_output(to_jsonable(result), tool=name)
