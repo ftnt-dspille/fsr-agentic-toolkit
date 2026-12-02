@@ -61,6 +61,10 @@ class _FakeConnectors:
     def healthcheck(self, name, config=None):
         return {"status": "Available", "connector": name}
 
+    def republish(self, name):
+        self.republished = getattr(self, "republished", []) + [name]
+        return {"republished": name}
+
 
 class _FakeClient:
     base_url = "https://fortisoar.example.com"
@@ -321,6 +325,20 @@ def test_install_connector_from_file(client):
     )
     assert client.connectors.installed == [("file", "/tmp/custom-conn.tgz", True)]
     assert out["install"]["name"] == "custom-conn"
+    # a local bundle changed files under a same-named module: the workers are recycled
+    assert client.connectors.republished == ["custom-conn"]
+    assert out["republish"] == {"republished": "custom-conn"}
+
+
+def test_install_connector_from_hub_does_not_republish(client):
+    tools.dispatch(client, "install_connector", {"name": "virustotal", "confirm": True})
+    assert not getattr(client.connectors, "republished", [])
+
+
+def test_republish_connector_is_a_write_that_recycles_the_workers(client):
+    assert tools.REGISTRY["republish_connector"].mutating
+    out = tools.dispatch(client, "republish_connector", {"connector": "virustotal"})
+    assert client.connectors.republished == ["virustotal"] and out == {"republished": "virustotal"}
 
 
 def test_install_connector_requires_name_or_path(client):

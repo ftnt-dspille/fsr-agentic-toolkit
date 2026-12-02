@@ -502,6 +502,13 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
     return client.connectors.healthcheck(connector, config=config)
 
 
+def _h_republish_connector(client, *, connector) -> Any:
+    # Recycle the integrations workers onto the connector's installed code (the
+    # "ghost bytecode" recycle: a same-version reinstall writes the new files but
+    # the long-lived uwsgi workers keep serving the previously imported module).
+    return to_jsonable(client.connectors.republish(connector))
+
+
 def _h_run_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
@@ -704,7 +711,14 @@ def _h_install_connector(client, *, name=None, path=None, version=None, replace=
         out["installed_version"] = result["bumped"]
         out["note"] = (f"that version was already installed, so it went up as {result['bumped']}; "
                        f"run operations with version={result['bumped']!r} or the default config")
-    if probe and on_existing_version == "allow" and path:
+    if probe and path:
+        # A local .tgz install is a dev action: the connector's files changed under a
+        # same-named module, so recycle the workers -- the long-lived uwsgi workers keep
+        # serving whatever module object they imported first, across uninstall/reinstall
+        # cycles too (the "ghost bytecode" bug). This used to run only with
+        # on_existing_version="allow", which a fresh install after an uninstall never
+        # triggers -- the stale module then outlives the reinstall (2026-12-01: correct
+        # code on disk, health still executing the previous run's scaffold).
         out["republish"] = to_jsonable(client.connectors.republish(probe))
     if probe:
         try:
@@ -1843,6 +1857,26 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _h_healthcheck_connector,
     ),
     ToolSpec(
+        "republish_connector",
+        "Recycle the integrations workers onto a connector's installed code. Use after a "
+        "same-version reinstall whose behavior did not change: the install writes the new "
+        "files but the long-lived workers keep serving the previously imported module (the "
+        "ghost-bytecode bug), so code edits silently do not take. Opens the installed "
+        "connector in the Connector Studio dev workspace and publishes that twin back -- "
+        "the supported, SSH-free recycle.",
+        _obj(
+            {
+                "connector": {
+                    "type": "string",
+                    "description": "Connector name, e.g. 'virustotal'.",
+                },
+            },
+            ["connector"],
+        ),
+        _h_republish_connector,
+        mutating=True,
+    ),
+    ToolSpec(
         "run_connector_operation",
         "Execute one connector operation. For agent-bound connectors the call is fire-and-forget "
         "and returns empty data (not a failure).",
@@ -2874,17 +2908,25 @@ def to_openai_tools() -> list[dict[str, Any]]:
 #: session for 20 minutes with nothing to show for it. Override per process
 #: with ``FSR_MCP_TOOL_TIMEOUT`` (seconds; ``0`` disables the ceiling).
 DEFAULT_TOOL_TIMEOUT = 120.0
+
+#: Per-tool floor for the deadline: tools whose legitimate work outlasts the generic
+#: ceiling. debug_playbook_run re-renders the playbook's YAML -- minutes on a loaded
+#: box -- and with the generic 120s it times out before producing the grounded
+#: analysis repair_playbook needs, which stalls the whole debug->repair->publish
+#: workflow (2026-12-01: two 120s timeouts, then repair_playbook "no change made").
+TOOL_DEFAULT_TIMEOUTS: dict[str, float] = {"debug_playbook_run": 420.0}
 #: Headroom added to a tool's own ``timeout`` argument, so the tool's polite
 #: "still running" answer wins over the hard ceiling.
 _TIMEOUT_MARGIN = 30.0
 
 
-def _tool_deadline(args: dict[str, Any]) -> float | None:
+def _tool_deadline(args: dict[str, Any], name: str | None = None) -> float | None:
     """Seconds this call may run, or None for no ceiling.
 
     A tool that takes its own ``timeout`` (wait_for_playbook_run,
-    install_connector, ...) is bounded by that value plus a margin; every other
-    tool gets ``FSR_MCP_TOOL_TIMEOUT`` (default 120s).
+    install_connector, ...) is bounded by that value plus a margin; a tool with a
+    per-tool floor (``TOOL_DEFAULT_TIMEOUTS``) gets at least that floor; every
+    other tool gets ``FSR_MCP_TOOL_TIMEOUT`` (default 120s).
     """
     raw = os.environ.get("FSR_MCP_TOOL_TIMEOUT", "").strip()
     try:
@@ -2893,6 +2935,8 @@ def _tool_deadline(args: dict[str, Any]) -> float | None:
         base = DEFAULT_TOOL_TIMEOUT
     if base <= 0:
         return None
+    if name:
+        base = max(base, TOOL_DEFAULT_TIMEOUTS.get(name, 0.0))
     own = args.get("timeout")
     if isinstance(own, (int, float)) and not isinstance(own, bool) and own > 0:
         return max(base, float(own) + _TIMEOUT_MARGIN)
@@ -3330,7 +3374,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     if not spec.mutating and "offset" not in (spec.input_schema.get("properties") or {}):
         offset = args.pop("offset", None)
     try:
-        result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args), tool=name)
+        result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
         if offset:
             result = _skip(result, int(offset))
     except TypeError as exc:  # bad/missing arguments for the handler

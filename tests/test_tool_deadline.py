@@ -54,3 +54,14 @@ def test_dispatch_returns_structured_timeout(monkeypatch):
     gate.set()
     assert out["error"]["type"] == "ToolTimeout"
     assert out["error"]["tool"] == "zz_hang"
+
+
+def test_debug_playbook_run_gets_a_longer_floor_than_the_generic_ceiling(monkeypatch):
+    monkeypatch.delenv("FSR_MCP_TOOL_TIMEOUT", raising=False)
+    assert tools._tool_deadline({}, "debug_playbook_run") == 420.0
+    assert tools._tool_deadline({}, "list_modules") == tools.DEFAULT_TOOL_TIMEOUT
+    # the operator's ceiling still wins when it is higher, and 0 still disables
+    monkeypatch.setenv("FSR_MCP_TOOL_TIMEOUT", "900")
+    assert tools._tool_deadline({}, "debug_playbook_run") == 900
+    monkeypatch.setenv("FSR_MCP_TOOL_TIMEOUT", "0")
+    assert tools._tool_deadline({}, "debug_playbook_run") is None
