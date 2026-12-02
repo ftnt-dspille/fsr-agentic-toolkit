@@ -93,6 +93,7 @@ def test_destructive_tools_are_exactly_the_documented_set():
     assert destructive == {
         "delete_record",
         "delete_module",
+        "deploy_widget",
         "delete_schedule",
         "publish_module_changes",
         # privilege-raising, so confirm-gated like the deletes:

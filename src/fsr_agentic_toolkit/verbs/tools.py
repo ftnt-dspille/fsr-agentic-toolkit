@@ -2724,6 +2724,10 @@ from ..workflow_tools import WORKFLOW_SPECS
 
 _TOOLS = _TOOLS + WORKFLOW_SPECS
 
+from ..widget_tools import WIDGET_SPECS
+
+_TOOLS = _TOOLS + WIDGET_SPECS
+
 #: Registry keyed by tool name, plus hidden back-compat aliases (former names
 #: after a rename). Advertising iterates _TOOLS, never REGISTRY, so an alias
 #: dispatches but is never listed.
