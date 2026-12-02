@@ -274,6 +274,10 @@ Principles:
   from what was assumed.
 - High-impact tools (provision_module, publish_module_changes, deletes) need confirm=true; tell the
   user exactly what will change first.
+- This server never exposes FortiSOAR's INTERNAL agent tool names (McpTaskCheck, McpTaskSubmit,
+  ...); those belong to the box's own AI agents and are not callable here. For an AI investigation
+  task, poll get_investigation_result(task_id=..., wait=true) -- it blocks up to its timeout
+  argument and returns the verdict.
 """
 
 

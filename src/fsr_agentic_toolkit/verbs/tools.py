@@ -293,17 +293,19 @@ def _h_bulk_update_records(
     return out
 
 
-def _prepare_write(client, module, data) -> tuple[Any, list[str]]:
+def _prepare_write(client, module, data, *, op: str = "create") -> tuple[Any, list[str]]:
     """pyfsr's value checks, run up front so the read-back compares converted values.
 
     pyfsr fixes values the box would corrupt (ISO dates, epoch millis, "yes" on a
     checkbox) and refuses the rest with a ValidationError naming each field.
+    ``op`` must match the write that follows ("create" checks required fields,
+    "update" must not -- a partial update dict is legitimate).
     """
     records = client.records(module)
     prepare = getattr(records, "prepare_values", None)
     if prepare is None or not isinstance(data, dict):
         return data, []
-    return prepare(data), list(getattr(records, "last_conversions", []))
+    return prepare(data, op=op), list(getattr(records, "last_conversions", []))
 
 
 def _write_result(rec, data, client=None, module=None, converted=None) -> Any:
@@ -336,7 +338,7 @@ def _h_create_record(client, *, module, data, resolve_picklists=True, strict_pic
 
 
 def _h_update_record(client, *, module, ref, data, resolve_picklists=True, strict_picklists=True) -> Any:
-    data, converted = _prepare_write(client, module, data)
+    data, converted = _prepare_write(client, module, data, op="update")
     rec = client.records(module).update(
         ref, data, resolve_picklists=resolve_picklists, strict_picklists=strict_picklists
     )

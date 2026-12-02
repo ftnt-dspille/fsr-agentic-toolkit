@@ -33,7 +33,7 @@ class _Records:
         self.queried = body
         return {"hydra:member": []}
 
-    def prepare_values(self, data):
+    def prepare_values(self, data, *, op="create"):
         from pyfsr.exceptions import ValidationError
         from pyfsr.field_values import check_record, unknown_fields_problem
         forms = {f["name"]: f["form_type"] for f in FIELDS}
