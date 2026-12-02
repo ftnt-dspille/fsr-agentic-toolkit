@@ -17,7 +17,9 @@ class _FakeUsers:
         return {"loginid": "analyst", "email": "analyst@example.com"}
 
     def identify(self):
-        return {**self.whoami(), "auth_mode": "jwt"}
+        from pyfsr.models import CallerIdentity  # what pyfsr's identify() returns
+
+        return CallerIdentity(**self.whoami(), auth_mode="jwt")
 
     def get_or_create(self, loginid, password, firstname, lastname, email, roles, **kwargs):
         self.created = {"loginid": loginid, "password": password, "email": email, "roles": roles, "kwargs": kwargs}

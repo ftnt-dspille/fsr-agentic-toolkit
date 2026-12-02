@@ -167,8 +167,8 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 def _h_search_records(client, *, module, term="", limit=30, fields=None, summary=True) -> Any:
     page = client.records(module).search(term, limit=limit)
-    out = project(page, fields=fields, summary=summary)
-    if not term or not isinstance(out, dict) or out.get("total"):
+    out = project(page, fields=fields, summary=summary)  # a typed pyfsr Projection
+    if not term or out.total:
         return out
     # $search uses the box's search index, which can miss records (a new or
     # custom module that is not indexed yet). Retry as a substring match on the
@@ -179,12 +179,10 @@ def _h_search_records(client, *, module, term="", limit=30, fields=None, summary
         body = {"logic": "OR", "limit": limit,
                 "filters": [{"field": n, "operator": "like", "value": f"%{term}%"} for n in names]}
         out = project(client.records(module).query(body), fields=fields, summary=summary)
-        ran["field_match"] = {"query": body, "total": out.get("total", 0) if isinstance(out, dict) else None}
+        ran["field_match"] = {"query": body, "total": out.total or 0}
     else:
         ran["field_match"] = "skipped: no text fields found for this module"
-    if isinstance(out, dict):
-        out["search"] = ran
-    return out
+    return to_jsonable(out) | {"search": ran}
 
 
 def _h_query_records(
@@ -623,9 +621,9 @@ def _h_whoami(client) -> Any:
     ``system.version()``.
     """
     out: dict[str, Any] = {"base_url": getattr(client, "base_url", None)}
-    user = client.users.identify()
-    out["auth_mode"] = user.pop("auth_mode", None)
-    out["user"] = user
+    user = client.users.identify()  # a typed CallerIdentity: auth_mode is a field, the rest is the principal
+    out["auth_mode"] = user.auth_mode
+    out["user"] = {k: v for k, v in to_jsonable(user).items() if k != "auth_mode"}
     try:
         out["version"] = client.version()
     except Exception as exc:  # noqa: BLE001 - version is best-effort garnish

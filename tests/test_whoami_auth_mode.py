@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pyfsr.api.users import UsersAPI
 from pyfsr.exceptions import UnsupportedAuthOperationError
+from pyfsr.models import WhoAmI
 
 from fsr_agentic_toolkit.verbs import tools
 
@@ -45,8 +46,8 @@ class _JwtClient:
             self.client = client
 
         def whoami(self):
-            return {"loginid": "analyst", "person_uuid": "p-1", "user_id": "d-1",
-                    "email": "a@example.com", "name": "A Analyst"}
+            return WhoAmI(loginid="analyst", person_uuid="p-1", user_id="d-1",
+                          email="a@example.com", name="A Analyst")
 
     users = _Users()
 
