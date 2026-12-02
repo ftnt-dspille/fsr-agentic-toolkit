@@ -93,8 +93,9 @@ the widget repo has a remote.
 ## 6. Install and read back
 
 1. In the devkit: `make widget-push WIDGET=<n> BOX=<alias> BUMP=patch`. It needs a
-   registered **experimental** box alias, runs lint and unit first, takes about a minute,
-   and fails if another agent holds the box (`make box-leases`; never force-release).
+   registered **experimental** box alias, runs lint and unit first and takes about a minute.
+   Do not wait for other agents on the box: a widget push is leased per widget, so only a
+   second push of the same widget conflicts.
    Outside the devkit, call `deploy_widget` with the widget folder and `confirm: true`.
 2. `verify_widget` with the name and the version you just installed. `ok: true` means
    that version is live (installed, not a draft). The box reports no separate active flag.
