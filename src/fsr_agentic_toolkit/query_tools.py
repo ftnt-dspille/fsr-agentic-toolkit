@@ -33,7 +33,9 @@ def _h_count_by(client, *, module: str, field: str, where: str = "", top: int = 
     body = dict(client.records(module).where_body(where)) if where else {"logic": "AND", "filters": []}
     body["aggregates"] = [{"operator": "countdistinct", "field": "*", "alias": "total"},
                           {"operator": "groupby", "field": key, "alias": "grp"}]
-    resp = client.post(f"/api/query/{module}", body)
+    # The platform returns only the first 30 groups of a group-by unless the URL asks for more, and the
+    # truncated counts carry no error: ask for the most it will give.
+    resp = client.post(f"/api/query/{module}?$limit={_GROUP_LIMIT}", body)
     members = (resp or {}).get("hydra:member") or []
     merged: dict[Any, int] = {}
     for m in members:  # the platform returns an empty value as null AND as "": one group to a reader

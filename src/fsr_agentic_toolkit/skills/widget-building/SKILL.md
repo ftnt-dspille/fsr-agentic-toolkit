@@ -66,9 +66,19 @@ coding. Facts that bite:
   filters into yours, or an OR inside it changes meaning.
 - Data on a lab box changes while you verify. Snapshot the records before and after the widget's
   query and retry the comparison when they differ, or a record appearing mid-check reads as a bug.
+- **Two metadata shapes, and the wrong one fails silently.** REST metadata (`model_metadatas`) says
+  `type: "picklists"`, `formType: "picklist"`. The fields the edit modal gets from `Entity`
+  (`loadFields()` then `getFormFieldsArray()` or `entity.fields`) say `type: "picklist"` and carry no
+  `formType`. A check written for one never matches the other: a real widget treated every picklist
+  as text and every saved setting then sent a group-by on the plain field name (an HTTP 400 on the
+  box). Accept all three spellings. Better, do not store a flag derived from metadata in the saved
+  config: decide at query time, and if a group-by comes back 400/500, retry once with the other form.
 - `describe_module` shows 16 fields at a time (it reports `field_count`); page it with `offset`, or
   ask `survey_box` for the fields you care about.
-- Aggregates silently truncate at 5000 on group-by results.
+- **A group-by returns only its first 30 groups unless the request URL carries `$limit`**, and it
+  says nothing: counts for those groups are wrong and the rest are missing (a field with 43
+  values summed to 31 of 44 records). Post to `/api/query/<module>?$limit=5000`, in the URL, not in
+  the body. Even then results are cut at 5000 groups; `count_by` does both and flags the cut.
 - The module list in an edit form comes from `appModulesService.load(true)` (items have
   `.type`, `.name`, `.system`). A module's picklist fields and their values come from
   `GET api/3/model_metadatas?type=<module>&$relationships=true` (without `$relationships=true` it
@@ -108,6 +118,24 @@ not start from a blank folder. Each widget is its own git repo; commit on a bran
 - Analyst-facing text: no tool names, ids, enum values, JSON paths or status codes, no emoji,
   hyphens only. Handle failure per source: a failed module is shown as failed and the total
   marked partial; if everything fails show no total, never zero.
+
+## 4a. What a real dashboard shows that a unit test cannot
+
+Both of these passed lint, jest and an independent API count, and failed on a real dashboard:
+- **A widget that works unconfigured can break once its settings are saved.** The defaults, which
+  never go through the edit modal, hid a wrong picklist flag that the modal then saved. Test the
+  saved path: open the settings, change something, save, reload, and compare with the API, not
+  only the first render.
+- **The filter builder saves a condition the moment it is added, with no value.** `eq ""` matches
+  nothing, so the tile shows 0 and reads as "no records". Drop value-less conditions before
+  querying (the scaffold does; an "is null" test needs no value) and say so rather than showing 0.
+- Ship `widgetAssets/locales/en.json` (the scaffold does). Without it the platform is served HTML
+  for it and logs an "invalid JSON" warning on every load.
+- Bars must stay visible at 600px (give a track a min-width and test narrow), and must read on a
+  dark theme: do not draw an empty bar as a full white one. Order a picklist by its own order
+  (severity: Critical, High, Medium, Low), not by count.
+- The platform's own default layouts cannot be saved in place (Save is disabled for them). To put a
+  record-page widget on one, use "Save as New Template", or `update_view_layout` on a custom template when `tools` lists it.
 
 ## 4b. A widget on a record's page (View Panel) is told which record it is on
 
@@ -172,3 +200,32 @@ A widget that renders proves only that it drew.
 - No lab IPs, hostnames, credentials or capture dates in files that ship. Credentials come
   from the env loader (`FortiSOAR.from_env_file`), never hand-parsed.
 - Commit as the user, no AI attribution lines.
+
+
+## Versions: never edit them by hand
+
+The version in `info.json` and the two controller names (`<name><digits>DevCtrl`, `edit<Name><digits>DevCtrl`)
+must move together; a hand edit that misses one breaks the widget on the box. Call `bump_widget`
+(patch, minor or major). `deploy_widget` also bumps the patch version by itself when the box already
+has the version you are deploying (it says `bumped_from`), so a redeploy after a fix needs no extra step.
+A new version installs beside the old one. A placement's type names a version (`<name>-<version>`),
+but a page was seen loading only the newest installed version's scripts for a tile that named an older
+one: do not assume the old row runs old code. `verify_widget` with `render: true` reports
+`versions_loaded`; place the new version and remove the old row (`update_dashboard` with `remove_widget` (if `tools` does not list `update_dashboard`, read the dashboard with pyfsr `client.get('/api/3/dashboard/<uuid>')`, change the tile's config in place keeping its `wid`, and `client.put` the whole record back to the same path; the collection is singular, `/api/3/dashboard`)).
+
+## See it on the page: `verify_widget` with `render: true`
+
+Lint, unit tests and an API count all passed for widgets that then failed on a real dashboard. After
+every deploy, place the widget on a test dashboard and call `verify_widget {name, render: true}`
+(optionally `dashboard`, and `width: 600` for a narrow tile). A headless browser logs in like a user
+and returns the page text, `view_screenshot` (the tile alone: open it and look), and with `edit: true`
+`settings_screenshot` plus `settings_fields` (each setting's label and current value, read from the
+real form, which is opened and closed without saving). It also returns `widget_problems`: each console error or
+warning and failed request that traces to your widget's scripts, with the request body. Any failing
+request or console error from your widget makes `ok` false, even when the tile looks right (a design
+that sends a request it expects to fail shows a red error to every user who opens the console).
+Errors from other widgets on the page are listed apart and are not yours to fix.
+To test saved settings, write them to the placement first (if `tools` does not list `update_dashboard`, read the dashboard with pyfsr `client.get('/api/3/dashboard/<uuid>')`, change the tile's config in place keeping its `wid`, and `client.put` the whole record back to the same path; the collection is singular, `/api/3/dashboard`) (`update_dashboard` with
+`set_widget_config`, keeping the `wid`), then render. That checks the view with those settings; it
+does not check what your edit form saves, so still read the edit controller against section 4a.
+Needs the optional extra: `pip install 'fsr-agentic-toolkit[render]'` and `playwright install chromium`.

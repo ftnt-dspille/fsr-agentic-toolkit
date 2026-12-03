@@ -22,7 +22,7 @@ from pyfsr.records import RecordSet
 from fsr_agentic_toolkit.verbs import tools
 from fsr_agentic_toolkit.workflows.verify import verify_effect
 
-_PB_UUID = "wf-1"
+_PB_UUID = "3f0c9e2a-1b7d-4c8e-9a61-5d2f8b0e4c17"  # uuid-shaped: pyfsr 0.38 rejects a non-uuid reference
 _PB_NAME = "Create Alert On Demand"
 
 

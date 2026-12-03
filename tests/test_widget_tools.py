@@ -84,6 +84,9 @@ def test_deploy_accepts_the_repo_root_like_lint_does(tmp_path):
     seen = {}
 
     class _Widgets:
+        def list(self, **kw):
+            return []
+
         def deploy(self, path, **kw):
             seen["path"] = path
             return SimpleNamespace(name="openAlertCount", version="1.0.0", title="t", installed=True, draft=False, metadata={})
@@ -169,6 +172,9 @@ def test_deploy_does_not_leave_its_package_in_the_source_folder(tmp_path):
     (tmp_path / "w" / "widget" / "mine.tgz").write_bytes(b"keep me")
 
     class _Widgets:
+        def list(self, **kw):
+            return []
+
         def deploy(self, path, **kw):
             (Path(path).parent / "openAlertCount-1.0.0.tgz").write_bytes(b"x")  # where packing writes it
             (Path(path) / "openAlertCount-1.0.0.tgz").write_bytes(b"x")
@@ -177,3 +183,58 @@ def test_deploy_does_not_leave_its_package_in_the_source_folder(tmp_path):
     _h_deploy_widget(SimpleNamespace(widgets=_Widgets()), path=str(tmp_path / "w"))
     assert not list((tmp_path / "w" / "widget").glob("openAlertCount-*.tgz"))
     assert (tmp_path / "w" / "widget" / "mine.tgz").exists(), "a file that was there before is never deleted"
+
+
+def test_count_by_asks_for_every_group_because_the_platform_returns_only_30_by_default():
+    from fsr_agentic_toolkit.query_tools import _h_count_by
+
+    c = _GroupClient([{"grp": "a", "total": 1}], [{"name": "type", "type": "string", "form_type": "text"}])
+    _h_count_by(c, module="alerts", field="type")
+    assert "$limit=5000" in c.sent[0], c.sent[0]
+
+
+class _Installed:
+    """A box that already has these widget versions installed and records what gets deployed."""
+
+    def __init__(self, versions):
+        self.versions, self.deployed = versions, []
+
+    def list(self, name=None):
+        return [SimpleNamespace(name=name, version=v, title="t", installed=True, draft=False, metadata={}) for v in self.versions]
+
+    def deploy(self, path, **kw):
+        self.deployed.append(path)
+        version = (Path(path) / "info.json").read_text()
+        import json as _j
+        return SimpleNamespace(name="openAlertCount", version=_j.loads(version)["version"], title="t", installed=True, draft=False, metadata={})
+
+
+def test_deploy_bumps_by_itself_when_the_box_already_has_that_version_and_says_so(tmp_path):
+    from fsr_agentic_toolkit.widget_kit import scaffold_widget_dir
+    from fsr_agentic_toolkit.widget_tools import _h_deploy_widget
+
+    scaffold_widget_dir(tmp_path / "w", "openAlertCount", "Open Alert Count")
+    box = SimpleNamespace(widgets=_Installed(["1.0.0"]))
+    out = _h_deploy_widget(box, path=str(tmp_path / "w"))
+    assert out["deployed"] and out["version"] == "1.0.1" and out["bumped_from"] == "1.0.0"
+    assert '"version": "1.0.1"' in (tmp_path / "w/widget/info.json").read_text()
+
+
+def test_deploy_does_not_bump_a_version_the_box_does_not_have_or_when_told_not_to(tmp_path):
+    from fsr_agentic_toolkit.widget_kit import scaffold_widget_dir
+    from fsr_agentic_toolkit.widget_tools import _h_deploy_widget
+
+    scaffold_widget_dir(tmp_path / "a", "openAlertCount", "Open Alert Count")
+    out = _h_deploy_widget(SimpleNamespace(widgets=_Installed([])), path=str(tmp_path / "a"))
+    assert out["version"] == "1.0.0" and "bumped_from" not in out
+    scaffold_widget_dir(tmp_path / "b", "openAlertCount", "Open Alert Count")
+    out = _h_deploy_widget(SimpleNamespace(widgets=_Installed(["1.0.0"])), path=str(tmp_path / "b"), bump="none")
+    assert out["version"] == "1.0.0" and "bumped_from" not in out
+    scaffold_widget_dir(tmp_path / "c", "openAlertCount", "Open Alert Count")
+    out = _h_deploy_widget(SimpleNamespace(widgets=_Installed([])), path=str(tmp_path / "c"), bump="minor")
+    assert out["version"] == "1.1.0" and out["bumped_from"] == "1.0.0"
+
+
+def test_bump_widget_is_a_registered_tool_that_changes_files():
+    spec = next(t for t in tools.enabled_tools() if t.name == "bump_widget")
+    assert spec.mutating and not spec.destructive

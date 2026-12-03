@@ -416,6 +416,40 @@ def _enclosing_object(code: str, pos: int) -> str | None:
     return None
 
 
+def _lint_groupby_limit(root: Path, rep: _Report) -> None:
+    """A group-by returns only 30 groups unless the request URL carries $limit, and says nothing about it."""
+    codes = {p: _strip_js_comments(_read(p) or "") for p in _js_files(root)}
+    grouping = [p for p, c in codes.items() if re.search(r"""["']groupby["']""", c, re.IGNORECASE)]
+    if grouping and not any(re.search(r"\$limit\s*=|[?&]limit=|[\"']\$limit[\"']", c) for c in codes.values()):
+        rep.add("warning", "groupby-no-limit", str(grouping[0].relative_to(root)),
+                "this widget groups with a group-by aggregate but no request carries $limit. The platform then "
+                "returns only the first 30 groups, with no error, so counts for a field with more values are "
+                "silently wrong. Put $limit=5000 in the query URL (/api/query/<module>?$limit=5000).",
+                _first_line(_read(grouping[0]) or "", re.compile(r"groupby", re.IGNORECASE)))
+
+
+def _lint_locales(root: Path, rep: _Report) -> None:
+    if not (root / "widgetAssets" / "locales" / "en.json").is_file():
+        rep.add("warning", "locales-missing", "widgetAssets/locales/en.json",
+                "the platform requests widgetAssets/locales/en.json for every widget. Without it the request is "
+                "answered with the app shell (HTML) and the console logs 'file for the \"en\" language contains "
+                "invalid JSON' on every load. Add {\"<widgetName>\": {\"TITLE\": \"...\"}}.")
+
+
+def _lint_picklist_shape(root: Path, rep: _Report) -> None:
+    """A picklist test written for REST metadata (type "picklists") never matches an Entity field (type "picklist")."""
+    for p in _js_files(root):
+        code = _strip_js_comments(_read(p) or "")
+        if re.search(r"""===?\s*["']picklists["']""", code) and not re.search(r"""(?:^|[.\s(!])type\s*===?\s*["']picklist["']""", code):
+            rep.add("warning", "picklist-type-shape", str(p.relative_to(root)),
+                    "tests for a picklist with type \"picklists\" or formType \"picklist\" only. That is the REST "
+                    "metadata shape; the edit modal's Entity fields say type \"picklist\" (singular) with no "
+                    "formType, so on an Entity field this never matches and a picklist is treated as plain text. If this "
+                    "code reads REST metadata it is right; if it reads Entity fields, accept both, and do not store "
+                    "a derived flag.", _first_line(_read(p) or "", re.compile(r"picklists")))
+            return
+
+
 def _lint_view_panel(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
     pages = ((info or {}).get("metadata") or {}).get("pages") or []
     if "View Panel" not in pages:
@@ -553,6 +587,60 @@ def _widget_root(path: Path) -> Path | None:
     return None
 
 
+def _next_version(version: str, part: str) -> str:
+    major, minor, patch = (int(x) for x in version.split("."))
+    if part == "major":
+        return f"{major + 1}.0.0"
+    if part == "minor":
+        return f"{major}.{minor + 1}.0"
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def bump_widget_dir(path: str | Path, part: str = "patch") -> dict[str, Any]:
+    """Raise a widget folder's version and rename both controllers to match, in every file.
+
+    Rewrites ``info.json`` and each ``<name><digits>DevCtrl`` / ``edit<Name><digits>DevCtrl`` reference
+    (controller files and templates), so the version and the names never drift. Refuses a ``.tgz``
+    and a widget whose controller names do not already match its version.
+    """
+    if part not in ("patch", "minor", "major"):
+        raise ValueError("part must be patch, minor or major")
+    p = Path(path).expanduser()
+    root = _widget_root(p) if p.is_dir() else None
+    if root is None:
+        raise ValueError(f"{p} is not a widget folder; bump needs the folder, not a .tgz")
+    info_path = root / "info.json"
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    name, old = info["name"], info["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", old):
+        raise ValueError(f"version {old!r} is not major.minor.patch")
+    new = _next_version(old, part)
+    pairs = [
+        (derive_controller_name(name, old), derive_controller_name(name, new)),
+        (derive_edit_controller_name(name, old), derive_edit_controller_name(name, new)),
+    ]
+    for ctrl in ("view.controller.js", "edit.controller.js"):
+        f = root / ctrl
+        if f.is_file() and not any(o in f.read_text(encoding="utf-8") for o, _ in pairs):
+            raise ValueError(f"{ctrl} controller names are out of step with version {old}; fix them first")
+    changed = []
+    for f in sorted(root.rglob("*")):
+        if f.suffix not in (".js", ".html") or not f.is_file() or "node_modules" in f.parts:
+            continue
+        text = f.read_text(encoding="utf-8")
+        out = text
+        for o, n in pairs:
+            out = re.sub(rf"\b{re.escape(o)}\b", n, out)
+        if out != text:
+            f.write_text(out, encoding="utf-8")
+            changed.append(str(f.relative_to(root)))
+    info_path.write_text(
+        re.sub(r'("version"\s*:\s*")[^"]+(")', rf"\g<1>{new}\g<2>", info_path.read_text(encoding="utf-8"), count=1),
+        encoding="utf-8",
+    )
+    return {"name": name, "from": old, "to": new, "files": ["info.json", *changed]}
+
+
 def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     """Lint a widget folder (or the repo that holds ``widget/``) or a packaged ``.tgz``.
 
@@ -584,6 +672,9 @@ def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     _lint_html(root, info, rep)
     _lint_js(root, info, rep)
     _lint_view_panel(root, info, rep)
+    _lint_locales(root, rep)
+    _lint_groupby_limit(root, rep)
+    _lint_picklist_shape(root, rep)
     _lint_css_and_hygiene(root, rep)
     _lint_text(root, rep)
     return {"ok": not rep.errors, "errors": rep.errors, "warnings": rep.warnings, "root": str(root)}
@@ -636,11 +727,30 @@ _LOGIC = """"use strict";
     return v;
   }
 
+  // The filter builder saves a condition the moment it is added, even with no value picked. Sent as is,
+  // `eq ""` matches nothing and the tile reads as "no records" with no hint why. A condition with no
+  // value is ignored (an "is null" test needs none), and a group left empty is dropped.
+  function isIncomplete(f) {
+    if (String(f.operator || "").toLowerCase() === "isnull") return false;
+    var v = f.value;
+    return v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+  }
+  function dropIncomplete(filters) {
+    var out = [];
+    filters.forEach(function (f) {
+      if (f && Array.isArray(f.filters)) {
+        var inner = dropIncomplete(f.filters);
+        if (inner.length) { var g = {}; Object.keys(f).forEach(function (k) { g[k] = f[k]; }); g.filters = inner; out.push(g); }
+      } else if (f && !isIncomplete(f)) out.push(f);
+    });
+    return out;
+  }
+
   // The filter group the platform's filter builder saves: {logic, filters}.
   function normalizeQuery(q) {
     var out = q && typeof q === "object" ? cloneClean(q) : {};
     out.logic = out.logic === "OR" ? "OR" : "AND";
-    out.filters = Array.isArray(out.filters) ? out.filters : [];
+    out.filters = dropIncomplete(Array.isArray(out.filters) ? out.filters : []);
     return out;
   }
 
@@ -881,6 +991,15 @@ _EDIT_HTML = """<!-- Copyright start
 </form>
 """
 
+# The platform asks every widget for widgetAssets/locales/en.json. Without the file it is served the app
+# shell (HTML), and logs 'file for the "en" language contains invalid JSON' on every load.
+_LOCALE = """{
+  "__NAME__": {
+    "TITLE": "__TITLE__"
+  }
+}
+"""
+
 _LOGIC_TEST = """"use strict";
 // Runs with plain jest: `npx jest` in this folder. No Angular, no appliance.
 const L = require("../widget/widgetAssets/js/__NAME__.js");
@@ -900,6 +1019,18 @@ describe("buildCountQuery", () => {
   test("drops Angular bookkeeping keys from the filters", () => {
     const q = L.buildCountQuery({ module: "alerts", query: { filters: [{ field: "a", operator: "eq", value: 1, $$hashKey: "x" }] } });
     expect(q.filters).toEqual([{ field: "a", operator: "eq", value: 1 }]);
+  });
+});
+
+describe("incomplete filter conditions", () => {
+  test("a condition with no value is ignored, an is-null test is kept, an emptied group is dropped", () => {
+    const q = L.buildCountQuery({ module: "alerts", query: { filters: [
+      { field: "type", operator: "eq", value: "" },
+      { field: "sev", operator: "eq", value: "/api/3/picklists/x" },
+      { field: "src", operator: "isnull", value: "" },
+      { logic: "OR", filters: [{ field: "a", operator: "in", value: [] }] },
+    ] } });
+    expect(q.filters.map((f) => f.field)).toEqual(["sev", "src"]);
   });
 });
 
@@ -960,6 +1091,7 @@ def scaffold_widget_dir(directory: str | Path, name: str, title: str) -> dict[st
         "widget/edit.controller.js": _EDIT_CTRL,
         f"widget/widgetAssets/js/{name}.js": _LOGIC,
         f"tests/{name}.logic.test.js": _LOGIC_TEST,
+        "widget/widgetAssets/locales/en.json": _LOCALE,
         "package.json": _PACKAGE_JSON,
     }
     written = []

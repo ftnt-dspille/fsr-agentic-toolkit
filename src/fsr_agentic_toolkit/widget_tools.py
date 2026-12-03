@@ -7,13 +7,14 @@ refuses to upload anything that fails it. ``verify_widget`` reads the install ba
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 from pyfsr.projection import to_jsonable
 
 from .spec import ToolSpec, _obj
-from .widget_kit import _widget_root, lint_widget_dir, scaffold_widget_dir
+from .widget_kit import _widget_root, bump_widget_dir, lint_widget_dir, scaffold_widget_dir
 
 
 def _h_find_widgets(client, *, query: str = "", limit: int = 20) -> Any:
@@ -50,11 +51,38 @@ def _h_scaffold_widget(client, *, directory: str, name: str, title: str = "") ->
     return out
 
 
-def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float = 60.0) -> Any:
+def _h_bump_widget(client, *, path: str, part: str = "patch") -> Any:
+    """Raise the widget's version and rename its controllers to match. Writes files only."""
+    out = bump_widget_dir(path, part)
+    out["next"] = "call lint_widget, then deploy_widget (it installs the new version beside the old one)"
+    return out
+
+
+def _auto_bump(client, target: Path, bump: str) -> dict[str, Any]:
+    """Bump a folder before upload when asked to, or (auto) when the box already has its version."""
+    if bump == "none" or not target.is_dir():
+        return {}
+    root = _widget_root(target)
+    if root is None:
+        return {}
+    info = json.loads((root / "info.json").read_text(encoding="utf-8"))
+    if bump == "auto":
+        have = {r.version for r in client.widgets.list(name=info["name"])}
+        if info["version"] not in have:
+            return {}
+        bump = "patch"
+    done = bump_widget_dir(root, bump)
+    return {"bumped_from": done["from"]}
+
+
+def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float = 60.0, bump: str = "auto") -> Any:
     """Lint, then pack (a folder) or take (a .tgz), upload, publish and wait until it is live.
 
     A widget with any lint error is never uploaded: it comes back with the findings instead.
     """
+    if bump not in ("auto", "none", "patch", "minor", "major"):
+        raise ValueError("bump must be auto, none, patch, minor or major")
+    bumped = _auto_bump(client, Path(path).expanduser(), bump)
     lint = lint_widget_dir(path)
     if not lint["ok"]:
         return {"deployed": False, "ok": False, "lint": lint,
@@ -75,6 +103,7 @@ def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float 
                     f.unlink(missing_ok=True)
     out = _record(rec)
     out["deployed"] = True
+    out.update(bumped)
     if lint["warnings"]:
         out["lint_warnings"] = lint["warnings"]
     out["next"] = (f"call verify_widget {{name: \"{out['name']}\", expect_version: \"{out['version']}\"}} to "
@@ -115,7 +144,8 @@ def _h_read_dashboard_widget(client, *, dashboard: str, widget: str, kind: str =
          "has_settings": any(k not in ("wid", "title") for k in (t.widget.get("config") or {}))} for t in hits]}
 
 
-def _h_verify_widget(client, *, name: str, expect_version: str | None = None) -> Any:
+def _h_verify_widget(client, *, name: str, expect_version: str | None = None, render: bool = False,
+                     dashboard: str | None = None, width: int = 1440, edit: bool = False) -> Any:
     records = client.widgets.list(name=name)
     if not records:
         return {"name": name, "found": False, "ok": False,
@@ -128,9 +158,19 @@ def _h_verify_widget(client, *, name: str, expect_version: str | None = None) ->
     if expect_version and not any(d["version"] == expect_version and d["live"] for d in rows):
         problems.append(f"version {expect_version} is not live; live versions: "
                         f"{[d['version'] for d in live] or 'none'}")
-    return {"name": name, "found": True, "ok": not problems, "problems": problems,
-            "versions": rows,
-            "note": "live means installed and not a draft; the box reports no separate active flag"}
+    out = {"name": name, "found": True, "ok": not problems, "problems": problems,
+           "versions": rows,
+           "note": "live means installed and not a draft; the box reports no separate active flag"}
+    if render:
+        from .widget_render import render_widget
+
+        shown = render_widget(client, name, dashboard=dashboard, width=width, edit=edit)
+        out["render"] = shown
+        if not shown.get("rendered") or not shown.get("ok"):
+            out["ok"] = False
+            out["problems"].append(shown.get("problem") or "the widget made a failing request or logged an error "
+                                   "on the dashboard: see render.widget_problems")
+    return out
 
 
 WIDGET_SPECS: tuple[ToolSpec, ...] = (
@@ -170,6 +210,18 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _h_lint_widget,
     ),
     ToolSpec(
+        "bump_widget",
+        "Raise a widget folder's version (patch, minor or major) and rename both controllers to match, in "
+        "every file. Never edit a version or a controller name by hand: they must move together or the "
+        "widget breaks on the box. deploy_widget does this by itself when the box already has the version; "
+        "call this to choose a minor or major bump or to bump before a release.",
+        _obj({"path": {"type": "string", "description": "Widget folder (or the repo holding widget/)."},
+              "part": {"type": "string", "enum": ["patch", "minor", "major"], "description": "Default patch."}},
+             ["path"]),
+        _h_bump_widget,
+        mutating=True,
+    ),
+    ToolSpec(
         "deploy_widget",
         "Install a widget on the appliance: pass a widget folder (it is packed first) or a .tgz. "
         "Runs lint_widget first and uploads nothing that has a lint error (the findings come "
@@ -178,7 +230,10 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "customer or demo box. Follow with verify_widget.",
         _obj({"path": {"type": "string", "description": "Widget folder or .tgz on this machine."},
               "replace": {"type": "boolean", "description": "Replace an existing same-version install (default true)."},
-              "timeout": {"type": "number", "description": "Max seconds to wait for it to go live (default 60)."}},
+              "timeout": {"type": "number", "description": "Max seconds to wait for it to go live (default 60)."},
+              "bump": {"type": "string", "enum": ["auto", "none", "patch", "minor", "major"],
+                       "description": "auto (default): raise the patch version first when the box already has "
+                                      "this version, so you never edit a version by hand. none: deploy as is."}},
              ["path"]),
         _h_deploy_widget,
         mutating=True,
@@ -214,8 +269,19 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "verify_widget",
         "Read an installed widget back from the appliance: which versions exist, which are "
         "live (installed and not a draft), and its pages. Pass expect_version to check that "
-        "the version you just deployed is the live one. {ok, problems[], versions[]}.",
+        "the version you just deployed is the live one. With render=true it also opens the widget on its "
+        "dashboard in a real browser and reports what the page shows and every error the widget caused: "
+        "use it after every deploy, since a widget can pass lint, unit tests and an API count and still "
+        "fail on the page. {ok, problems[], versions[], render?}.",
         _obj({"name": {"type": "string", "description": "Widget name, e.g. 'multiModuleCount'."},
+              "render": {"type": "boolean", "description": "Also open the dashboard that holds it in a headless "
+                         "browser, logged in like a user: returns the page text, a screenshot path, and every console "
+                         "error and failed request the widget caused (from_widget). Needs the render extra and a "
+                         "username/password connection; place the widget first."},
+              "dashboard": {"type": "string", "description": "Dashboard name or uuid (default: the first that holds it)."},
+              "width": {"type": "integer", "description": "Browser width in px (try 600 for a narrow tile)."},
+              "edit": {"type": "boolean", "description": "With render: also open the widget's settings form and "
+                       "return its screenshot and text (closed and reverted, nothing saved)."},
               "expect_version": {"type": "string", "description": "Version that must be live."}},
              ["name"]),
         _h_verify_widget,

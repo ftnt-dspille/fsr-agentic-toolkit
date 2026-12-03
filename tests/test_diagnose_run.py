@@ -103,11 +103,14 @@ class DiagnoseClient:
 # --- no definition: unresolvable playbook ----------------------------------
 
 
+_U1 = "6a1d2c3b-4e5f-4a7b-8c9d-0e1f2a3b4c5d"  # uuid-shaped: pyfsr 0.38 rejects a non-uuid reference
+
+
 # --- MCP dispatch surfaces the structured diff -----------------------------
 def test_dispatch_diagnose_run():
     client = DiagnoseClient(
         definition=_definition(
-            "u1",
+            _U1,
             "Block IP",
             [_step("Start", "cybersponse.abstract_trigger"), _step("Block", "Connectors")],
         ),
@@ -123,7 +126,7 @@ def test_dispatch_diagnose_run():
             )
         },
     )
-    out = tools.dispatch(client, "diagnose_playbook_run", {"playbook_uuid": "u1"})
+    out = tools.dispatch(client, "diagnose_playbook_run", {"playbook_uuid": _U1})
     assert out["verdict"] == "failed"
     assert out["failing_step"] == "Block"
     assert out["error_message"] == "boom"
