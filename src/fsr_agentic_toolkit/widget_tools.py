@@ -63,7 +63,17 @@ def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float 
     target = Path(path).expanduser()
     if target.is_dir():  # the repo that holds widget/ is accepted, as lint_widget accepts it
         target = _widget_root(target) or target
-    rec = client.widgets.deploy(str(target), replace=replace, wait=True, timeout=timeout)
+    # Packing a folder writes a .tgz beside or inside it; remove only what this call created, so it
+    # never lands in a commit and a file that was already there is never touched.
+    watch = [d for d in {target, target.parent} if d.is_dir()]
+    before = {f for d in watch for f in d.glob("*.tgz")}
+    try:
+        rec = client.widgets.deploy(str(target), replace=replace, wait=True, timeout=timeout)
+    finally:
+        for d in watch:
+            for f in d.glob("*.tgz"):
+                if f not in before:
+                    f.unlink(missing_ok=True)
     out = _record(rec)
     out["deployed"] = True
     if lint["warnings"]:

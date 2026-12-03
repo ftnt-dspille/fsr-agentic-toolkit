@@ -1,4 +1,5 @@
 """find_widgets, deploy_widget and verify_widget: thin, honest wrappers over pyfsr."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -210,3 +211,21 @@ def test_read_dashboard_widget_tells_a_dropped_wid_and_empty_settings_from_a_goo
     bad = _h_read_dashboard_widget(_C(dash({"wid": "x"})), dashboard="D", widget="w")
     assert bad["placements"][0]["has_wid"] and not bad["placements"][0]["has_settings"]
     assert _h_read_dashboard_widget(_C(dash({})), dashboard="Nope", widget="w")["found"] is False
+
+
+def test_deploy_does_not_leave_its_package_in_the_source_folder(tmp_path):
+    from fsr_agentic_toolkit.widget_kit import scaffold_widget_dir
+    from fsr_agentic_toolkit.widget_tools import _h_deploy_widget
+
+    scaffold_widget_dir(tmp_path / "w", "openAlertCount", "Open Alert Count")
+    (tmp_path / "w" / "widget" / "mine.tgz").write_bytes(b"keep me")
+
+    class _Widgets:
+        def deploy(self, path, **kw):
+            (Path(path).parent / "openAlertCount-1.0.0.tgz").write_bytes(b"x")  # where packing writes it
+            (Path(path) / "openAlertCount-1.0.0.tgz").write_bytes(b"x")
+            return SimpleNamespace(name="openAlertCount", version="1.0.0", title="t", installed=True, draft=False, metadata={})
+
+    _h_deploy_widget(SimpleNamespace(widgets=_Widgets()), path=str(tmp_path / "w"))
+    assert not list((tmp_path / "w" / "widget").glob("openAlertCount-*.tgz"))
+    assert (tmp_path / "w" / "widget" / "mine.tgz").exists(), "a file that was there before is never deleted"

@@ -61,6 +61,11 @@ coding. Facts that bite:
   client-side (`count_by` with `top` does the same). Empty values come back as `null` AND `""`:
   merge them, never show them as a row, and report how many were left out. A picklist groups on
   `<field>.itemValue`, any other field on its name.
+- A filter group nests: an entry of `filters` can itself be `{logic, filters}`. Put the user's
+  saved group in as one entry beside your own rules (a date range, not-Closed), never merge its
+  filters into yours, or an OR inside it changes meaning.
+- Data on a lab box changes while you verify. Snapshot the records before and after the widget's
+  query and retry the comparison when they differ, or a record appearing mid-check reads as a bug.
 - `describe_module` shows 16 fields at a time (it reports `field_count`); page it with `offset`, or
   ask `survey_box` for the fields you care about.
 - Aggregates silently truncate at 5000 on group-by results.
