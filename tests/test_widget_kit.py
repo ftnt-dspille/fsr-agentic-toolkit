@@ -408,3 +408,22 @@ def test_bump_refuses_a_tgz_and_a_widget_whose_controller_names_are_already_out_
     tgz.write_bytes(b"x")
     with pytest.raises(ValueError, match="folder"):
         bump_widget_dir(tgz, "patch")
+
+
+# ------------------------------------------- query-filter-no-logic: a ternary is not a key, and the line is the offender's
+
+def test_a_ternary_on_a_filters_property_is_not_an_object_key(widget):
+    # Seen in a FortiAgent lab run: `s.query.filters : []` read as a `filters:` key, so correct code was refused
+    # ten times in a row.
+    edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s + (
+        "\nfunction pick(s) { var raw = Array.isArray(s.query.filters) ? s.query.filters : []; return raw; }\n"))
+    assert "query-filter-no-logic" not in rules(widget, "errors")
+
+
+def test_the_error_names_the_line_of_the_object_that_lacks_logic_not_the_first_filters_key(widget):
+    p = widget / "widget/widgetAssets/js/openAlertCount.js"
+    before = p.read_text().count("\n")
+    edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s + "\nvar bad = { filters: [] };\n")
+    found = [e for e in lint_widget_dir(widget)["errors"] if e["rule"] == "query-filter-no-logic"]
+    assert found and found[0]["line"] == before + 2
+    assert "{ filters: [] }" in found[0]["message"]
