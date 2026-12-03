@@ -59,3 +59,39 @@ def test_listing_shows_the_parameters_a_choice_opens():
     assert set(names) == {"address_group_category", "group_name", "add_member", "vdom"}
     assert names["add_member"]["when"] == "address_group_category = IPv4 Group" and names["group_name"]["required"] is True
     assert "when" not in names["vdom"]
+
+
+def test_dispatch_turns_a_typed_model_into_a_dict_before_the_cap(monkeypatch):
+    """A handler returning a pyfsr ApiResult raw must be coerced to a dict before
+    the size cap: json.dumps(default=str) renders the model as one repr string,
+    which defeats the list-aware trim (found live on a 132-field describe_module:
+    the envelope degraded to a preview instead of keeping field_count)."""
+    import json
+
+    from pydantic import Field
+    from pyfsr.models import ApiResult
+
+    from fsr_agentic_toolkit.spec import ToolSpec
+    from fsr_agentic_toolkit.verbs import tools as T
+
+    class DescribeLike(ApiResult):
+        module: str = ""
+        field_count: int = 0
+        fields: list = Field(default_factory=list)
+
+    big = DescribeLike(
+        module="alerts",
+        field_count=250,
+        fields=[{"name": f"f{i}", "filler": "x" * 60} for i in range(250)],
+    )
+    spec = ToolSpec(
+        name="describe_like",
+        description="returns a typed model",
+        input_schema={"properties": {}},
+        handler=lambda client, **kw: big,
+    )
+    monkeypatch.setitem(T.REGISTRY, "describe_like", spec)
+    out = T.dispatch(object(), "describe_like", {})
+    assert out["field_count"] == 250  # scalar keys survive the trim
+    assert len(out["fields"]) < 250 and out["_truncated"]["shown"] == len(out["fields"])
+    assert len(json.dumps(out)) <= 4000
