@@ -34,7 +34,7 @@ playbooks:
     is_active: true
     steps:
       - name: On Alert Created
-        type: start_on_create          # also: start_on_update, start_manual, start_scheduled
+        type: start_on_create          # also start_on_update, start_on_delete; manual: start + module
         module: alerts
         when:
           logic: AND
@@ -48,12 +48,13 @@ playbooks:
         module: alerts
         record: "{{ vars.input.records[0]['@id'] }}"   # the triggering record
         fields:
-          description: "{{ vars.input.records[0].description }}\nTriaged by the playbook"
+          description: "{{ (vars.input.records[0].description or '') ~ '\nTriaged by the playbook' }}"
         next: Done
       - name: Done
         type: end
 ```
 
+- An empty field renders as the text `None`: write `(field or '')` before you join text to it.
 - `vars.input.records[0]` is the record that triggered the run; an earlier step's
   output is `vars.steps.<Step_Name>` (spaces become underscores).
 - Every step but the last names its `next`; a step with no path to it never runs.
