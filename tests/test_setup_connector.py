@@ -77,7 +77,8 @@ def test_happy_path_saves_the_real_value_but_never_reports_it(monkeypatch):
     fake = FakeConnectors()
     r = _go(monkeypatch, fake, config_name="Lab")
     assert r.status == "answered"
-    assert fake.saved == [("virustotal", {"server": "www.virustotal.com", "api_key": SECRET}, "Lab", False)]
+    # the connector's first configuration becomes its default
+    assert fake.saved == [("virustotal", {"server": "www.virustotal.com", "api_key": SECRET}, "Lab", True)]
     assert SECRET not in _everything(r)
     assert r.data["secrets"] == {"api_key": "from env FSR_SECRET_VIRUSTOTAL__API_KEY"}
     assert any("reachable" in f.claim for f in r.findings)
@@ -261,3 +262,12 @@ def test_one_connector_name_cannot_be_a_prefix_of_another(monkeypatch, tmp_path)
     monkeypatch.setenv("FSR_SECRETS_DIR", str(tmp_path))
     r = _go(monkeypatch, FakeConnectors(), secrets={"api_key": {"file": "virustotal-pro/key"}})
     assert r.status == "blocked" and "pro-LEAK" not in _everything(r)
+
+
+def test_a_later_configuration_does_not_take_over_the_default(monkeypatch):
+    fake = FakeConnectors(existing=("Prod",))
+    _go(monkeypatch, fake, config_name="Lab")
+    assert [d for *_, d in fake.saved] == [False]
+    fake = FakeConnectors(existing=("Prod",))
+    _go(monkeypatch, fake, config_name="Lab", make_default=True)
+    assert [d for *_, d in fake.saved] == [True]

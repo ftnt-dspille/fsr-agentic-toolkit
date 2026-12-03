@@ -302,8 +302,10 @@ def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, con
     # 6. write: the values go to the box, not back to the caller
     config = {**fields, **resolved}
     try:
+        # A connector's FIRST configuration becomes its default (as the UI's form does): with none marked default, every
+        # version-less run and healthcheck fails "Could not find a configuration matching ... the default configuration".
         api.upsert_configuration(connector, config, name=config_name,
-                                 version=version or None, default=make_default)
+                                 version=version or None, default=make_default or not existing)
     except Exception as exc:  # noqa: BLE001
         run.evidence("op", f"{action} configuration {config_name}", redact(exc), ok=False)
         run.unknown(redact(f"saving the configuration failed: {exc}"))
