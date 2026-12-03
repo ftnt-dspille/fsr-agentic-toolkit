@@ -159,7 +159,8 @@ def _h_read_dashboard_widget(client, *, dashboard: str, widget: str) -> Any:
             "has_settings": len([k for k in (w.get("config") or {}) if k not in ("wid", "title")]) > 0} for w in hits]}
 
 
-def _h_verify_widget(client, *, name: str, expect_version: str | None = None) -> Any:
+def _h_verify_widget(client, *, name: str, expect_version: str | None = None, render: bool = False,
+                     dashboard: str | None = None, width: int = 1440) -> Any:
     records = client.widgets.list(name=name)
     if not records:
         return {"name": name, "found": False, "ok": False,
@@ -172,9 +173,19 @@ def _h_verify_widget(client, *, name: str, expect_version: str | None = None) ->
     if expect_version and not any(d["version"] == expect_version and d["live"] for d in rows):
         problems.append(f"version {expect_version} is not live; live versions: "
                         f"{[d['version'] for d in live] or 'none'}")
-    return {"name": name, "found": True, "ok": not problems, "problems": problems,
-            "versions": rows,
-            "note": "live means installed and not a draft; the box reports no separate active flag"}
+    out = {"name": name, "found": True, "ok": not problems, "problems": problems,
+           "versions": rows,
+           "note": "live means installed and not a draft; the box reports no separate active flag"}
+    if render:
+        from .widget_render import render_widget
+
+        shown = render_widget(client, name, dashboard=dashboard, width=width)
+        out["render"] = shown
+        if not shown.get("rendered") or not shown.get("ok"):
+            out["ok"] = False
+            out["problems"].append(shown.get("problem") or "the widget made a failing request or logged an error "
+                                   "on the dashboard: see render.widget_problems")
+    return out
 
 
 WIDGET_SPECS: tuple[ToolSpec, ...] = (
@@ -272,8 +283,17 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "verify_widget",
         "Read an installed widget back from the appliance: which versions exist, which are "
         "live (installed and not a draft), and its pages. Pass expect_version to check that "
-        "the version you just deployed is the live one. {ok, problems[], versions[]}.",
+        "the version you just deployed is the live one. With render=true it also opens the widget on its "
+        "dashboard in a real browser and reports what the page shows and every error the widget caused: "
+        "use it after every deploy, since a widget can pass lint, unit tests and an API count and still "
+        "fail on the page. {ok, problems[], versions[], render?}.",
         _obj({"name": {"type": "string", "description": "Widget name, e.g. 'multiModuleCount'."},
+              "render": {"type": "boolean", "description": "Also open the dashboard that holds it in a headless "
+                         "browser, logged in like a user: returns the page text, a screenshot path, and every console "
+                         "error and failed request the widget caused (from_widget). Needs the render extra and a "
+                         "username/password connection; place the widget first."},
+              "dashboard": {"type": "string", "description": "Dashboard name or uuid (default: the first that holds it)."},
+              "width": {"type": "integer", "description": "Browser width in px (try 600 for a narrow tile)."},
               "expect_version": {"type": "string", "description": "Version that must be live."}},
              ["name"]),
         _h_verify_widget,

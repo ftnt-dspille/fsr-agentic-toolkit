@@ -208,5 +208,22 @@ The version in `info.json` and the two controller names (`<name><digits>DevCtrl`
 must move together; a hand edit that misses one breaks the widget on the box. Call `bump_widget`
 (patch, minor or major). `deploy_widget` also bumps the patch version by itself when the box already
 has the version you are deploying (it says `bumped_from`), so a redeploy after a fix needs no extra step.
-A new version installs beside the old one, and a dashboard placement pins the version in its type:
-place the new version and remove the old row (`update_dashboard` with `remove_widget`).
+A new version installs beside the old one. A placement's type names a version (`<name>-<version>`),
+but a page was seen loading only the newest installed version's scripts for a tile that named an older
+one: do not assume the old row runs old code. `verify_widget` with `render: true` reports
+`versions_loaded`; place the new version and remove the old row (`update_dashboard` with `remove_widget`).
+
+## See it on the page: `verify_widget` with `render: true`
+
+Lint, unit tests and an API count all passed for widgets that then failed on a real dashboard. After
+every deploy, place the widget on a test dashboard and call `verify_widget {name, render: true}`
+(optionally `dashboard`, and `width: 600` for a narrow tile). A headless browser logs in like a user
+and returns the page text, a screenshot path (read it), and `widget_problems`: each console error or
+warning and failed request that traces to your widget's scripts, with the request body. Any failing
+request or console error from your widget makes `ok` false, even when the tile looks right (a design
+that sends a request it expects to fail shows a red error to every user who opens the console).
+Errors from other widgets on the page are listed apart and are not yours to fix.
+To test saved settings, write them to the placement first (`update_dashboard` with
+`set_widget_config`, keeping the `wid`), then render. That checks the view with those settings; it
+does not check what your edit form saves, so still read the edit controller against section 4a.
+Needs the optional extra: `pip install 'fsr-agentic-toolkit[render]'` and `playwright install chromium`.
