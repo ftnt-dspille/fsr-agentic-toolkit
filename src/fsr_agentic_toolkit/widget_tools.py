@@ -7,7 +7,6 @@ refuses to upload anything that fails it. ``verify_widget`` reads the install ba
 """
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -85,49 +84,35 @@ def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float 
 
 
 def _h_place_widget(client, *, dashboard: str, widget: str, version: str, title: str = "",
-                    config: dict[str, Any] | None = None) -> Any:
-    """Add an installed widget to a dashboard (created when it does not exist) as a new row.
+                    config: dict[str, Any] | None = None, kind: str = "dashboard") -> Any:
+    """Add an installed widget to a dashboard or report (created when missing) as a new row.
 
     The placement carries a fresh ``wid``, the key the platform uses to match a saved setting to
-    its widget. Returns the dashboard uuid and the wid so the saved settings can be read back later.
+    its widget. Returns the record's uuid and the wid so the saved settings can be read back later.
     """
-    wid = str(uuid.uuid4())
-    cfg = {**(config or {}), "wid": wid}
-    if title:
-        cfg["title"] = title
-    row = {"columns": [{"widgets": [{"type": f"{widget}-{version}", "config": cfg}], "style": "col-lg-6"}],
-           "wid": str(uuid.uuid4()), "collapsible": False, "collapsibleIndex": 0, "_collapsed": False}
-    found = (client.get("/api/3/dashboard", params={"displayName": dashboard, "$limit": 5}) or {}).get("hydra:member") or []
-    existing = next((d for d in found if d.get("displayName") == dashboard), None)
-    if existing:
-        body = client.get(f"/api/3/dashboard/{existing['uuid']}")
-        rows = list((body.get("config") or {}).get("rows") or [])
-        body["config"] = {**(body.get("config") or {}), "rows": rows + [row]}
-        saved = client.put(f"/api/3/dashboard/{existing['uuid']}", body)
-        dash_uuid = existing["uuid"]
-    else:
-        saved = client.post("/api/3/dashboard", {"displayName": dashboard, "type": "rows", "templateType": "dashboard",
-                                                 "isDefault": False, "hidden": False, "filterArray": [],
-                                                 "config": {"rows": [row]}})
-        dash_uuid = (saved or {}).get("uuid")
-    return {"dashboard": dashboard, "uuid": dash_uuid, "wid": wid, "type": f"{widget}-{version}",
-            "created": existing is None,
-            "next": "open the dashboard, open the widget's settings, save them, then reload: the widget must show "
-                    "its data and read_dashboard_widget must show its settings with this wid still in place"}
+    api = client.reporting if kind == "report" else client.dashboards
+    existed = True
+    try:
+        api.get(dashboard)
+    except ValueError:
+        existed = False
+    rec, wid = api.place_widget(dashboard, widget, version, title=title or None, config=config)
+    return {"dashboard": dashboard, "uuid": rec.uuid, "wid": wid, "type": f"{widget}-{version}", "created": not existed,
+            "next": "open it, open the widget's settings, save them, then reload: the widget must show its data and "
+                    "read_dashboard_widget must show its settings with this wid still in place"}
 
 
-def _h_read_dashboard_widget(client, *, dashboard: str, widget: str) -> Any:
+def _h_read_dashboard_widget(client, *, dashboard: str, widget: str, kind: str = "dashboard") -> Any:
     """What the dashboard actually stored for a widget (its type and config), to prove settings persisted."""
-    found = (client.get("/api/3/dashboard", params={"displayName": dashboard, "$limit": 5}) or {}).get("hydra:member") or []
-    d = next((x for x in found if x.get("displayName") == dashboard), None)
-    if not d:
+    api = client.reporting if kind == "report" else client.dashboards
+    try:
+        layout = api.layout(dashboard)
+    except ValueError:
         return {"found": False, "dashboard": dashboard}
-    body = client.get(f"/api/3/dashboard/{d['uuid']}")
-    hits = [w for r in (body.get("config") or {}).get("rows") or [] for c in r.get("columns") or []
-            for w in c.get("widgets") or [] if str(w.get("type", "")).startswith(f"{widget}-")]
-    return {"found": True, "uuid": d["uuid"], "placements": [{"type": w["type"], "config": w.get("config") or {},
-            "has_wid": bool((w.get("config") or {}).get("wid")),
-            "has_settings": len([k for k in (w.get("config") or {}) if k not in ("wid", "title")]) > 0} for w in hits]}
+    hits = [t for t in layout.tiles() if str(t.type or "").startswith(f"{widget}-")]
+    return {"found": True, "placements": [
+        {"type": t.type, "config": t.widget.get("config") or {}, "has_wid": bool(t.wid),
+         "has_settings": any(k not in ("wid", "title") for k in (t.widget.get("config") or {}))} for t in hits]}
 
 
 def _h_verify_widget(client, *, name: str, expect_version: str | None = None) -> Any:
@@ -210,7 +195,8 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
               "widget": {"type": "string", "description": "Widget name, e.g. 'openAlertCount'."},
               "version": {"type": "string", "description": "Installed version, e.g. '1.0.0'."},
               "title": {"type": "string", "description": "Optional tile title."},
-              "config": {"type": "object", "description": "Optional initial config for the widget."}},
+              "config": {"type": "object", "description": "Optional initial config for the widget."},
+              "kind": {"type": "string", "enum": ["dashboard", "report"], "description": "Default dashboard."}},
              ["dashboard", "widget", "version"]),
         _h_place_widget,
         mutating=True,

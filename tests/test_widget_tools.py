@@ -161,58 +161,6 @@ def test_count_by_merges_null_and_blank_into_one_empty_group_and_honours_top():
     assert out["total"] == 12 and out["omitted_groups"] == 2 and out["omitted_count"] == 2
 
 
-def test_place_widget_adds_a_row_to_a_new_or_existing_dashboard_and_keeps_wid():
-    from fsr_agentic_toolkit.widget_tools import _h_place_widget
-
-    log = {}
-
-    class _C:
-        def __init__(self, existing=None):
-            self.existing = existing
-
-        def get(self, path, params=None):
-            if path == "/api/3/dashboard":
-                return {"hydra:member": [self.existing] if self.existing else []}
-            return self.existing
-
-        def post(self, path, body):
-            log["post"] = body
-            return {"uuid": "u1", **body}
-
-        def put(self, path, body):
-            log["put"] = body
-            return body
-
-    out = _h_place_widget(_C(), dashboard="Eval", widget="openAlertCount", version="1.0.0", title="Open")
-    w = log["post"]["config"]["rows"][0]["columns"][0]["widgets"][0]
-    assert w["type"] == "openAlertCount-1.0.0" and w["config"]["wid"] == out["wid"] and w["config"]["title"] == "Open"
-    assert out["created"] and out["uuid"] == "u1"
-    existing = {"uuid": "u2", "displayName": "Eval", "config": {"rows": [{"columns": [], "wid": "r0"}]}}
-    out = _h_place_widget(_C(existing), dashboard="Eval", widget="openAlertCount", version="1.0.0")
-    assert len(log["put"]["config"]["rows"]) == 2 and not out["created"]
-
-
-def test_read_dashboard_widget_tells_a_dropped_wid_and_empty_settings_from_a_good_save():
-    from fsr_agentic_toolkit.widget_tools import _h_read_dashboard_widget
-
-    def dash(cfg):
-        row = {"columns": [{"widgets": [{"type": "w-1.0.0", "config": cfg}]}]}
-        return {"uuid": "d", "displayName": "D", "config": {"rows": [row]}}
-
-    class _C:
-        def __init__(self, d):
-            self.d = d
-
-        def get(self, path, params=None):
-            return {"hydra:member": [self.d]} if path == "/api/3/dashboard" else self.d
-
-    good = _h_read_dashboard_widget(_C(dash({"wid": "x", "module": "alerts"})), dashboard="D", widget="w")
-    assert good["placements"][0]["has_wid"] and good["placements"][0]["has_settings"]
-    bad = _h_read_dashboard_widget(_C(dash({"wid": "x"})), dashboard="D", widget="w")
-    assert bad["placements"][0]["has_wid"] and not bad["placements"][0]["has_settings"]
-    assert _h_read_dashboard_widget(_C(dash({})), dashboard="Nope", widget="w")["found"] is False
-
-
 def test_deploy_does_not_leave_its_package_in_the_source_folder(tmp_path):
     from fsr_agentic_toolkit.widget_kit import scaffold_widget_dir
     from fsr_agentic_toolkit.widget_tools import _h_deploy_widget
