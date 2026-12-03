@@ -75,3 +75,9 @@ def test_fortiagent_install_keeps_user_skills_and_updates_old_toolkit_copies(mon
     assert out["box-onboarding"] == "kept"
     assert out["module-building"] == "installed"
     assert ("POST", "/skills/proposals/p1/apply", {"expectedRevision": 1}) in calls
+
+
+def test_call_exit_code_ignores_a_null_error_field(capsys):
+    from fsr_agentic_toolkit.cli import _print_result
+    assert _print_result({"module": "m", "error": None}, True) == 0
+    assert _print_result({"error": {"type": "PermissionError"}}, True) == 1
