@@ -81,3 +81,17 @@ def test_call_exit_code_ignores_a_null_error_field(capsys):
     from fsr_agentic_toolkit.cli import _print_result
     assert _print_result({"module": "m", "error": None}, True) == 0
     assert _print_result({"error": {"type": "PermissionError"}}, True) == 1
+
+
+def test_offset_pages_a_typed_result():
+    # describe_module returns a pyfsr ApiResult model; offset must page it like a dict.
+    from pyfsr.models import ApiResult
+
+    from fsr_agentic_toolkit.verbs import tools
+
+    class Desc(ApiResult):
+        module: str
+        fields: list[dict]
+
+    out = tools._skip(tools.to_jsonable(Desc(module="alerts", fields=[{"name": f"f{i}"} for i in range(5)])), 3)
+    assert [f["name"] for f in out["fields"]] == ["f3", "f4"] and out["offset"] == 3

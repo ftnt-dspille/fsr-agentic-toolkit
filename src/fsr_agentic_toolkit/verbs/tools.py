@@ -3441,7 +3441,9 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     try:
         result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
         if offset:
-            result = _skip(result, int(offset))
+            # A typed pyfsr return (describe_module's model) is not a dict yet, and _skip would pass it through
+            # unchanged: the agent asked for offset=48 and got items 0-15 again (live, FortiAgent 1.0.2).
+            result = _skip(to_jsonable(result), int(offset))
     except TypeError as exc:  # bad/missing arguments for the handler
         return _agent_error(exc, tool=name)
     except Exception as exc:  # noqa: BLE001 - surface every failure as data to the agent
