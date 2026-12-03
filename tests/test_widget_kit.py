@@ -14,7 +14,7 @@ from fsr_agentic_toolkit.widget_kit import lint_widget_dir, scaffold_widget_dir
 FIXTURES = Path(__file__).parent / "fixtures"
 # Built at run time: the repo forbids address literals in tracked files, and the rule under test is
 # about exactly such a literal in a widget.
-LAB_IP = ".".join(["10", "1", "2", "3"])
+LAB_IP = ".".join(["10", "1", "2", "3"])  # noqa: FLY002 (an address literal is forbidden in tracked files)
 
 
 @pytest.fixture

@@ -273,8 +273,8 @@ def _lint_html(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
             continue
         stripped = re.sub(r"<!--[\s\S]*?-->", "", html)
         for tag in _BALANCED_TAGS:
-            opens = len(re.findall(rf"<{tag}(?=[\s>/])", stripped, re.I)) - len(re.findall(rf"<{tag}\b[^>]*/>", stripped, re.I))
-            closes = len(re.findall(rf"</{tag}\s*>", stripped, re.I))
+            opens = len(re.findall(rf"<{tag}(?=[\s>/])", stripped, re.IGNORECASE)) - len(re.findall(rf"<{tag}\b[^>]*/>", stripped, re.IGNORECASE))
+            closes = len(re.findall(rf"</{tag}\s*>", stripped, re.IGNORECASE))
             if opens != closes:
                 rep.add("error", "html-tag-imbalance", fname,
                         f"unbalanced <{tag}> tags: {opens} opening vs {closes} closing. A stray or missing close "
@@ -295,9 +295,9 @@ def _lint_html(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
             if name not in registered:
                 rep.add("error", "ng-controller-unregistered", fname,
                         f"ng-controller=\"{name}\" but no .controller(\"{name}\") is registered in this widget.")
-        for m in re.finditer(r"""<(?:script|link)\b[^>]*?\b(?:src|href)\s*=\s*["']([^"']+)["']""", stripped, re.I):
+        for m in re.finditer(r"""<(?:script|link)\b[^>]*?\b(?:src|href)\s*=\s*["']([^"']+)["']""", stripped, re.IGNORECASE):
             ref = m.group(1).strip()
-            if not ref or ref.startswith(("/", "//")) or re.match(r"[a-z]+:", ref, re.I) or "{{" in ref:
+            if not ref or ref.startswith(("/", "//")) or re.match(r"[a-z]+:", ref, re.IGNORECASE) or "{{" in ref:
                 continue
             ref = re.sub(r"[?#].*$", "", ref.removeprefix("./"))
             # The platform's installed form is [widgets/installed/]<name>-<version>/<path inside the widget>.
@@ -329,7 +329,7 @@ def _lint_js(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
                             "count is wrong with no error. Add `logic` next to `filters`.",
                             _first_line(raw, re.compile(r"\bfilters\s*:")))
                     break
-        m = re.search(r"ACTION_TRIGGER\s*\+\s*([^;,)\n]*?(?:uuid|getEndPathName)[^;,)\n]*)", re.sub(r"//[^\n]*", "", raw), re.I)
+        m = re.search(r"ACTION_TRIGGER\s*\+\s*([^;,)\n]*?(?:uuid|getEndPathName)[^;,)\n]*)", re.sub(r"//[^\n]*", "", raw), re.IGNORECASE)
         if m:
             rep.add("error", "trigger-endpoint-misuse", rel,
                     f"builds a trigger URL as ACTION_TRIGGER + {m.group(1).strip()}: the action endpoint keys off the "
@@ -369,9 +369,9 @@ def _lint_css_and_hygiene(root: Path, rep: _Report) -> None:
         in_style = path.suffix == ".css"
         for i, line in enumerate(src.splitlines(), 1):
             if path.suffix == ".html":
-                if re.search(r"<style", line, re.I):
+                if re.search(r"<style", line, re.IGNORECASE):
                     in_style = True
-                if re.search(r"</style", line, re.I):
+                if re.search(r"</style", line, re.IGNORECASE):
                     in_style = False
                     continue
                 if not in_style:
