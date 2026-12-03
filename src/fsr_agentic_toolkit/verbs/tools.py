@@ -571,7 +571,7 @@ def _h_list_connectors(client, *, match=None, limit=None) -> Any:
     suppressed. For a connector's operations/params, use describe/run tools.
     """
     out: list[str] = []
-    for cn in client.connectors.list_configured():
+    for cn in client.connectors.list_configured(refresh=True):
         d = cn.model_dump() if hasattr(cn, "model_dump") else dict(cn)
         name = d.get("name") or "?"
         label = d.get("label")

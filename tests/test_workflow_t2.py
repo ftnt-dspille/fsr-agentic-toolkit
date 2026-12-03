@@ -305,8 +305,18 @@ class _Conn:
 def test_survey_lists_the_bound_clients_connectors_not_the_environments():
     """Regression: the library lister read FSR_BASE_URL, so a multi-instance server
     answered for the wrong box. The listing must come from the client it is handed."""
-    client = SimpleNamespace(connectors=SimpleNamespace(list_configured=lambda: [
+    client = SimpleNamespace(connectors=SimpleNamespace(list_configured=lambda refresh=False: [
         _Conn("smtp", "SMTP", 1), _Conn("imap", "IMAP", 0), _Conn("virustotal", "VirusTotal", 2)]))
     out = O.__dict__["_connectors"](client, "send an email with smtp")
     assert [r["name"] for r in out["connectors"]] == ["smtp", "virustotal"]  # unconfigured imap dropped
     assert out["matches"] == ["smtp"]
+
+
+def test_connector_reads_skip_the_client_cache():
+    """A long-running MCP server must see connectors installed or removed outside the session."""
+    import inspect
+    from fsr_agentic_toolkit.verbs import tools
+    from fsr_agentic_toolkit.workflows import connector_setup, orient
+    for mod in (tools, orient, connector_setup):
+        src = inspect.getsource(mod)
+        assert "list_configured()" not in src, f"{mod.__name__} reads the cached connector list"

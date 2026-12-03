@@ -180,7 +180,7 @@ def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, con
     api = client.connectors
 
     # 1. installed?
-    installed = {c.name: c for c in api.list_configured()}
+    installed = {c.name: c for c in api.list_configured(refresh=True)}
     if connector not in installed:
         near = difflib.get_close_matches(connector, list(installed), n=3, cutoff=0.5)
         if not install:

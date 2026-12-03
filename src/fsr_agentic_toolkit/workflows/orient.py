@@ -61,7 +61,7 @@ def _connectors(client: Any, goal: str) -> dict[str, Any]:
     instance the caller asked about. Health is not probed here: ``healthcheck_connector``
     does that for the few the caller picks."""
     rows = []
-    for c in client.connectors.list_configured():
+    for c in client.connectors.list_configured(refresh=True):
         if (c.config_count or 0) > 0:
             rows.append({"name": c.name, "label": c.label, "version": c.version,
                          "config_count": c.config_count, "status": c.status})
