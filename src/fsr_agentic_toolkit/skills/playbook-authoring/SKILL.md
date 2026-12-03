@@ -12,7 +12,8 @@ description: >-
 ## The loop
 
 1. `survey_box(goal=..., modules=[...])`: the real field names, picklist values and
-   your access. Never guess a field name.
+   your access. Never guess a field name. To find one field in a big module, filter instead of
+   paging: `describe_module(module="alerts", match="ip", compact=true)` lists every IP-like field in one call.
 2. `playbook_yaml_reference(topic=<step type>)` for any step you have not written before.
 3. Write the YAML, then `compile_playbook_yaml`. Fix every `errors`, `required_fixes`
    entry, read every warning, and compile again until `ok` is true.

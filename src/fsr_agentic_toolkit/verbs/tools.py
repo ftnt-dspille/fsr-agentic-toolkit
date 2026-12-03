@@ -126,8 +126,23 @@ def _h_list_modules(client) -> Any:
     return {"modules": slim, "count": len(slim)}
 
 
-def _h_describe_module(client, *, module: str) -> Any:
-    return client.describe_module(module)
+def _h_describe_module(client, *, module: str, match=None, required_only=False, compact=False) -> Any:
+    out = to_jsonable(client.describe_module(module))
+    if not (match or required_only or compact) or not isinstance(out, dict):
+        return out
+    terms = [str(t).lower() for t in ([match] if isinstance(match, str) else (match or [])) if str(t).strip()]
+    keys = ("name", "title", "type", "form_type", "picklist_name")
+
+    def keep(f: dict) -> bool:
+        if required_only and not f.get("required"):
+            return False
+        return not terms or any(t in str(f.get(k) or "").lower() for t in terms for k in keys)
+
+    fields = [f for f in out.get("fields") or [] if isinstance(f, dict) and keep(f)]
+    if compact:
+        fields = [{k: f.get(k) for k in ("name", "title", "type", "required") if k in f} for f in fields]
+    return {**out, "fields": fields, "matched": len(fields),
+            "filter": {"match": terms or None, "required_only": bool(required_only), "compact": bool(compact)}}
 
 
 _IRI_RE = re.compile(r"^/api/3/([A-Za-z0-9_]+)/([^/?#]+)$")
@@ -1518,8 +1533,17 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "describe_module",
         "Describe one module's fields: name, title, type, required-ness, and the picklist a "
-        "field binds to. Use before creating/updating records to know the field shape.",
-        _obj({"module": _MODULE}, ["module"]),
+        "field binds to. Use before creating/updating records to know the field shape. A big module "
+        "(alerts has 120+ fields) is cheaper filtered than paged: match=\"ip\" (or a list) keeps fields whose "
+        "name, title, type or picklist contains it; required_only=true keeps required fields; compact=true "
+        "returns only name/title/type/required.",
+        _obj({"module": _MODULE,
+              "match": {"description": "Keep fields whose name, title, type or picklist contains this text "
+                        "(case-insensitive). A string or a list of strings (any matches).",
+                        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+              "required_only": {"type": "boolean", "description": "Keep only required fields."},
+              "compact": {"type": "boolean", "description": "Return only name, title, type and required per field."}},
+             ["module"]),
         _h_describe_module,
     ),
     ToolSpec(

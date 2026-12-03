@@ -95,3 +95,20 @@ def test_offset_pages_a_typed_result():
 
     out = tools._skip(tools.to_jsonable(Desc(module="alerts", fields=[{"name": f"f{i}"} for i in range(5)])), 3)
     assert [f["name"] for f in out["fields"]] == ["f3", "f4"] and out["offset"] == 3
+
+
+def test_describe_module_filters():
+    from fsr_agentic_toolkit.verbs import tools
+
+    class C:
+        def describe_module(self, m):
+            return {"module": m, "fields": [
+                {"name": "sourceIp", "title": "Source IP", "type": "string", "required": False},
+                {"name": "name", "title": "Name", "type": "string", "required": True},
+                {"name": "severity", "title": "Severity", "type": "picklists", "picklist_name": "Severity", "required": False}]}
+
+    assert [f["name"] for f in tools._h_describe_module(C(), module="alerts", match="ip")["fields"]] == ["sourceIp"]
+    assert [f["name"] for f in tools._h_describe_module(C(), module="alerts", required_only=True)["fields"]] == ["name"]
+    assert tools._h_describe_module(C(), module="alerts", match=["sever"], compact=True)["fields"] == [
+        {"name": "severity", "title": "Severity", "type": "picklists", "required": False}]
+    assert len(tools._h_describe_module(C(), module="alerts")["fields"]) == 3
