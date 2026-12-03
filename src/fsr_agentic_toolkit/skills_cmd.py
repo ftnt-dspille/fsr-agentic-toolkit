@@ -103,23 +103,36 @@ def _fortiagent_runtime() -> Path:
 
 
 def _engine(rt: dict, method: str, path: str, body: dict | None = None) -> dict:
-    req = urllib.request.Request(
-        f"http://{rt['host']}:{rt['port']}/v1{path}", method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {rt['token']}", "content-type": "application/json"})
-    # The engine can be slow to answer for a while after it restarts or updates (live 1.0.2: GET /skills took
-    # 11 s, and an earlier call ran past 30 s). Retry a timeout or a refused connection; an HTTP answer is final.
+    """One engine call. ``rt`` is refreshed from runtime.json before every retry: a restarted engine listens on a new
+    port with a new token, and retrying the old endpoint only waits out timeouts (live: 139 s for one install)."""
+    data = None if body is None else json.dumps(body).encode()
     for attempt in range(4):
+        if attempt:
+            try:
+                rt.update(json.loads(_fortiagent_runtime().read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+        req = urllib.request.Request(
+            f"http://{rt['host']}:{rt['port']}/v1{path}", method=method, data=data,
+            headers={"Authorization": f"Bearer {rt['token']}", "content-type": "application/json"})
+        t0 = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=90) as r:
+            # A healthy engine answers in well under a second (live 1.0.2: GET /skills 0.1-1 s, an import 0.4-0.6 s).
+            with urllib.request.urlopen(req, timeout=20) as r:
                 text = r.read().decode()
             break
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"{method} {path} answered {exc.code}: {exc.read().decode()[:900]}") from None
-        except (TimeoutError, ConnectionError, urllib.error.URLError):
+        except (TimeoutError, ConnectionError, urllib.error.URLError) as exc:
+            print(f"engine {method} {path}: {type(exc).__name__} after {time.monotonic() - t0:.1f}s "
+                  f"(port {rt['port']}); retrying", file=sys.stderr)
             if attempt == 3:
                 raise
-            time.sleep(5 * (attempt + 1))
+            time.sleep(2 * (attempt + 1))
+        finally:
+            took = time.monotonic() - t0
+            if took > 5:
+                print(f"engine {method} {path} took {took:.1f}s", file=sys.stderr)
     return json.loads(text) if text else {}
 
 
