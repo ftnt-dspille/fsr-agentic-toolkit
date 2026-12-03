@@ -53,6 +53,23 @@ def _default_probe(fields: list[dict] | None) -> dict:
     return probe or {"name": "provision probe"}
 
 
+def _schema_fields(client: Any, module: str) -> list[dict] | None:
+    """The live module's fields as probe specs, for a call that passed no ``fields``
+    (an existing module). Without them the probe cannot satisfy a required field such
+    as ``hostname`` and a usable module reports "cannot create" (HTTP 400)."""
+    try:
+        desc = client.describe_module(module)
+    except Exception:  # noqa: BLE001 - the probe falls back to its default
+        return None
+    rows = getattr(desc, "fields", None) or (desc.get("fields") if isinstance(desc, dict) else None) or []
+    out = []
+    for f in rows:
+        get = (lambda k, f=f: f.get(k)) if isinstance(f, dict) else (lambda k, f=f: getattr(f, k, None))
+        out.append({"name": get("name"), "type": get("form_type") or get("type"),
+                    "required": bool(get("required"))})
+    return out
+
+
 def provision_module(module: str, label: str = "", plural: str = "",
                      fields: list[dict] | None = None, roles: list[str] | None = None,
                      probe_record: dict | None = None, check_only: bool = False
@@ -126,6 +143,9 @@ def provision_module(module: str, label: str = "", plural: str = "",
         run.finding(f"published {module}" if ok else f"publish did not make {module} live",
                     [pev, run.evidence("module", module, f"published={ok}")], "high")
         if not ok:
+            run.next(f"provision_module(module='{module}', check_only=true)",
+                     "re-read the module state; the publish reported success but the module "
+                     "was not live yet. Do not re-create it", 2)
             return run.result("partial")
 
     # 3. grant
@@ -149,7 +169,7 @@ def provision_module(module: str, label: str = "", plural: str = "",
     else:
         run.finding(f"the caller still cannot read {module}: {acc}. Fix: {A.fix_for(acc)}",
                     [rev], "high")
-    record = probe_record or _default_probe(fields)
+    record = probe_record or _default_probe(fields if fields else _schema_fields(client, module))
     cacc, ccode, cexcerpt = A.probe_create(module, record, client)
     cev = run.evidence("permission", f"create /api/3/{module}", f"HTTP {ccode}: {cexcerpt[:120]}")
     if cacc == "ok":

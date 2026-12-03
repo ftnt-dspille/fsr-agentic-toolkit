@@ -3,13 +3,20 @@
 The skills ship inside the package (``fsr_agentic_toolkit/skills/<name>/SKILL.md``).
 Claude Code loads a skill folder from ``.claude/skills``; agents that read
 ``AGENTS.md`` (Codex, OpenCode) get a marked block that lists each skill and
-points at its installed file.
+points at its installed file. FortiAgent keeps skills in its own engine: they are
+filed through the engine's skill import (the route its Skills dialog uses) and applied.
 """
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import re
 import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
 from importlib import resources
 from pathlib import Path
 
@@ -81,7 +88,103 @@ def write_agents_md(path: Path, skills_dir: Path) -> str:
     return f"{verb} the skills block in {path}"
 
 
+def _fortiagent_runtime() -> Path:
+    """The engine's runtime file (host, port, token). FORTIAGENT_RUNTIME overrides."""
+    if os.environ.get("FORTIAGENT_RUNTIME"):
+        return Path(os.environ["FORTIAGENT_RUNTIME"]).expanduser()
+    home = Path.home()
+    if sys.platform == "darwin":
+        base = home / "Library" / "Application Support"
+    elif sys.platform.startswith("win"):
+        base = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    return base / "ftnt-ai-agent-harness" / "engine" / "runtime.json"
+
+
+def _engine(rt: dict, method: str, path: str, body: dict | None = None) -> dict:
+    req = urllib.request.Request(
+        f"http://{rt['host']}:{rt['port']}/v1{path}", method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {rt['token']}", "content-type": "application/json"})
+    # The engine can be slow to answer for a while after it restarts or updates (live 1.0.2: GET /skills took
+    # 11 s, and an earlier call ran past 30 s). Retry a timeout or a refused connection; an HTTP answer is final.
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                text = r.read().decode()
+            break
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"{method} {path} answered {exc.code}: {exc.read().decode()[:900]}") from None
+        except (TimeoutError, ConnectionError, urllib.error.URLError):
+            if attempt == 3:
+                raise
+            time.sleep(5 * (attempt + 1))
+    return json.loads(text) if text else {}
+
+
+def install_fortiagent(*, force: bool = False) -> list[str]:
+    """File and apply every bundled skill in the running FortiAgent engine.
+
+    Each one is tagged with the toolkit version. A skill already filed by this version
+    is left alone; one filed by an older toolkit is updated; a skill of the same id that
+    the toolkit did not file (the user's own) is kept unless ``force``."""
+    rf = _fortiagent_runtime()
+    if not rf.is_file():
+        raise SystemExit(f"FortiAgent is not running here (no {rf}). Start FortiAgent, then run this again.")
+    rt = json.loads(rf.read_text(encoding="utf-8"))
+    have = {}
+    for s in (_engine(rt, "GET", "/skills").get("skills") or []):
+        if isinstance(s, dict) and s.get("id"):
+            have[s["id"]] = s
+    try:
+        from importlib.metadata import version
+        ver = version("fsr-agentic-toolkit")
+    except Exception:  # noqa: BLE001
+        ver = "dev"
+    mine, this = "fsr-toolkit", "fsr-toolkit-v" + re.sub(r"[^a-z0-9]+", "-", ver.lower()).strip("-")
+    out = []
+    for name, src in bundled().items():
+        md = (src / "SKILL.md").read_text(encoding="utf-8")
+        cur = have.get(name)
+        tags = set((cur or {}).get("tags") or [])
+        if cur is not None and this in tags and not force:
+            out.append(f"unchanged  {name}")
+            continue
+        if cur is not None and mine not in tags and not force:
+            out.append(f"kept       {name} (not installed by this toolkit; --force to replace)")
+            continue
+        meta = {"id": name, "name": name, "description": _description(src / "SKILL.md"),
+                "autoLoad": True, "requires": {"devices": [], "mcpServers": []},
+                "tags": ["fortisoar", mine, this]}
+        try:
+            res = _engine(rt, "POST", "/skills/import", {"skillMd": md, "metadata": meta})
+            if res.get("status") == "pending":
+                _engine(rt, "POST", f"/skills/proposals/{res['proposalId']}/apply",
+                        {"expectedRevision": res["revision"]})
+            out.append(f"{'updated' if cur else 'installed':10} {name}")
+        except Exception as exc:  # noqa: BLE001 - report each skill, keep going
+            out.append(f"failed     {name}: {str(exc)[:160]}")
+    return out
+
+
+_CLIENT_DIRS = {"claude": ".claude/skills", "codex": ".agents/skills", "opencode": ".agents/skills"}
+
+
 def cmd_skills(args: argparse.Namespace) -> int:
+    client = getattr(args, "client", None)
+    if client == "fortiagent":
+        lines = install_fortiagent(force=args.force)
+        print("\n".join(lines))
+        print("Open a new FortiAgent chat to use them (Skills in the sidebar lists them).")
+        return 1 if any(x.startswith("failed") for x in lines) else 0
+    if client in ("codex", "opencode"):
+        args.install = True
+        args.dir = args.dir if args.dir != ".claude/skills" else _CLIENT_DIRS[client]
+        args.agents_md = args.agents_md or "AGENTS.md"
+    elif client == "claude":
+        args.install = True
+
     if not args.install and not args.agents_md:
         for name, src in bundled().items():
             print(f"{name:22} {_description(src / 'SKILL.md')}")
@@ -100,5 +203,8 @@ def build_subparser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--install", action="store_true", help="copy the skills into --dir")
     p.add_argument("--dir", default=".claude/skills", help="skills folder (default .claude/skills, Claude Code)")
     p.add_argument("--force", action="store_true", help="replace installed skills that differ")
+    p.add_argument("--client", choices=["claude", "codex", "opencode", "fortiagent"],
+                   help="install for this agent: claude (.claude/skills), codex/opencode "
+                        "(.agents/skills + AGENTS.md), fortiagent (into the running FortiAgent)")
     p.add_argument("--agents-md", metavar="PATH", help="add/refresh a skills block in this AGENTS.md (Codex, OpenCode)")
     p.set_defaults(func=cmd_skills)

@@ -381,7 +381,7 @@ wheels = [
 
 [[package]]
 name = "fsr-agentic-toolkit"
-version = "0.3.0"
+version = "0.3.6"
 source = { editable = "." }
 dependencies = [
     { name = "fsr-playbooks" },
@@ -402,10 +402,10 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fsr-playbooks", specifier = ">=0.10.1" },
-    { name = "mcp", specifier = ">=2.0,<3" },
+    { name = "fsr-playbooks", specifier = ">=0.14.0" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2" },
-    { name = "pyfsr", specifier = ">=0.32.0" },
+    { name = "pyfsr", specifier = ">=0.37.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
     { name = "pyyaml", specifier = ">=6" },
@@ -415,7 +415,7 @@ provides-extras = ["test", "dev"]
 
 [[package]]
 name = "fsr-playbooks"
-version = "0.10.1"
+version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jinja2" },
@@ -424,7 +424,7 @@ dependencies = [
     { name = "ruamel-yaml" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/00/42/4f30080f66a66631427c8e0007e2ff0258ba40a34d39e00deaad1c50fb3d/fsr_playbooks-0.10.1-py3-none-any.whl", hash = "sha256:fb721f6dd50c37791f16f3df242c63ab22075ca4653d9c66796a36a6baebd420", size = 1628700, upload-time = "2026-11-02T23:52:13.338Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/2a/fa222fc4594772435b22ef53e198bb5b80eeaff9ae4a7975d1ef449ba4c7/fsr_playbooks-0.14.0-py3-none-any.whl", hash = "sha256:3581b2c68a17bb4b430b80ed426ea1076de7dc1bc8a5859ad17f4f2d74ccf412", size = 1667784, upload-time = "2026-11-27T21:49:37.868Z" },
 ]
 
 [[package]]
@@ -887,16 +887,16 @@ wheels = [
 
 [[package]]
 name = "pyfsr"
-version = "0.32.0"
+version = "0.37.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/df/dc/d67945e72df0acfed9fa94ccda52cd873a171550561bfe62fcbc98016e63/pyfsr-0.32.0.tar.gz", hash = "sha256:ddea876db272d24b3c37261112456921c7b367fc1493ddf301d107c3e42e18ff", size = 2086377, upload-time = "2026-11-02T19:40:31.338Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3e/9e/dff4cae4e45ccc102889ea0ed7ecb8c0ad3f0bfb37d43535978fbb483056/pyfsr-0.37.0.tar.gz", hash = "sha256:d32d08a103762cc8e2ece123441eb79cb6109b72492d489a62d96800e2ce6dd0", size = 2410599, upload-time = "2026-12-02T22:58:46.197Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/e7/82f45129cad249110a36a9edc771d6ada4f0751f2265bc4336ec510ec7c0/pyfsr-0.32.0-py3-none-any.whl", hash = "sha256:b9faea1cf63c1e908941350b6d1677b53647e9095364f31b8e7bd05708f9b659", size = 1026796, upload-time = "2026-11-02T19:40:29.691Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/f5/4d173c75cf5bc0a4578fb63fa56d2207756eb3536098f4841833759d43ef/pyfsr-0.37.0-py3-none-any.whl", hash = "sha256:8ddae0298027f6b22cdb3fd2549553d83a441ebf058b9349b81bf0edf08db69c", size = 1186743, upload-time = "2026-12-02T22:58:44.096Z" },
 ]
 
 [[package]]

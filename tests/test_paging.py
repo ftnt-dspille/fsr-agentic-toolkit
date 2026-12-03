@@ -7,7 +7,7 @@ from fsr_agentic_toolkit.verbs import tools as T
 def _client(n):
     names = [f"connector-{i:03d} -- A connector with a long enough label v1.0.0" for i in range(n)]
     cn = [SimpleNamespace(name=x) for x in names]
-    return SimpleNamespace(connectors=SimpleNamespace(list_configured=lambda: cn)), names
+    return SimpleNamespace(connectors=SimpleNamespace(list_configured=lambda refresh=False: cn)), names
 
 
 def test_every_item_is_reachable_by_following_next_offset(monkeypatch):

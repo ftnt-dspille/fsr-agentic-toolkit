@@ -12,13 +12,57 @@ description: >-
 ## The loop
 
 1. `survey_box(goal=..., modules=[...])`: the real field names, picklist values and
-   your access. Never guess a field name.
+   your access. Never guess a field name. To find one field in a big module, filter instead of
+   paging: `describe_module(module="alerts", match="ip", compact=true)` lists every IP-like field in one call.
 2. `playbook_yaml_reference(topic=<step type>)` for any step you have not written before.
 3. Write the YAML, then `compile_playbook_yaml`. Fix every `errors`, `required_fixes`
    entry, read every warning, and compile again until `ok` is true.
 4. `publish_playbook` (or `run_playbook_yaml` for a one-off test run that cleans up).
 5. Prove it: create a test record that should trigger it, `wait_for_playbook_run`,
    then read the record back. The read-back is the proof, not the run status.
+
+## A complete playbook to start from
+
+This compiles as is. Change the module, the filter and the step; keep the shape.
+
+```yaml
+collection: Agent Lab
+description: Agent Lab playbooks
+visible: true
+playbooks:
+  - name: Tag Agent Lab Alerts
+    description: Append a note to alerts whose name starts with "Agent Lab".
+    is_active: true
+    steps:
+      - name: On Alert Created
+        type: start_on_create          # also start_on_update, start_on_delete; manual: start + module
+        module: alerts
+        when:
+          logic: AND
+          filters:
+            - field: name
+              op: like                 # eq, neq, in, like ("%" is the wildcard), ...
+              value: "Agent Lab%"
+        next: Tag Alert
+      - name: Tag Alert
+        type: update_record
+        module: alerts
+        record: "{{ vars.input.records[0]['@id'] }}"   # the triggering record
+        fields:
+          description: "{{ (vars.input.records[0].description or '') ~ '\nTriaged by the playbook' }}"
+        next: Done
+      - name: Done
+        type: end
+```
+
+- An empty field renders as the text `None`: write `(field or '')` before you join text to it.
+- `vars.input.records[0]` is the record that triggered the run; an earlier step's
+  output is `vars.steps.<Step_Name>` (spaces become underscores).
+- Every step but the last names its `next`; a step with no path to it never runs.
+- Look up only what this example lacks, by exact topic: `playbook_yaml_reference(topic=
+  "<step type>")` for a step type you have not used (create_record, find_record,
+  code_snippet, connector, decision, set_variable, manual_input...), "Variables and
+  Jinja" for expressions. Do not read the whole reference first.
 
 ## Traps that compile clean and fail on the box
 

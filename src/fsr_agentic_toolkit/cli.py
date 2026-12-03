@@ -53,7 +53,8 @@ def _print_result(out: Any, as_json: bool) -> int:
 
     if as_json or not isinstance(out, dict) or "workflow" not in out:
         print(json.dumps(out, indent=2, default=str))
-        return 0 if not (isinstance(out, dict) and "error" in out) else 1
+        # A result that only carries an empty error field (describe_module's "error": null) is a success.
+        return 1 if isinstance(out, dict) and out.get("error") else 0
     result = WorkflowResult.model_validate({k: v for k, v in out.items() if k != "ok"})
     print(render_text(result))
     return 0 if result.status != "blocked" else 1
