@@ -26,7 +26,7 @@ def _field(client, module: str, name: str) -> dict[str, Any]:
     raise ValueError(f"module {module!r} has no field {name!r}. Fields include: {names}")
 
 
-def _h_count_by(client, *, module: str, field: str, where: str = "") -> Any:
+def _h_count_by(client, *, module: str, field: str, where: str = "", top: int = 0) -> Any:
     f = _field(client, module, field)
     picklist = str(f.get("form_type") or "").lower() == "picklist" or str(f.get("type") or "").lower().startswith("picklist")
     key = f"{field}.itemValue" if picklist else field
@@ -35,16 +35,26 @@ def _h_count_by(client, *, module: str, field: str, where: str = "") -> Any:
                           {"operator": "groupby", "field": key, "alias": "grp"}]
     resp = client.post(f"/api/query/{module}", body)
     members = (resp or {}).get("hydra:member") or []
-    groups = [{"value": m.get("grp") if m.get("grp") not in (None, "") else None, "count": int(m.get("total") or 0)}
-              for m in members]
-    groups.sort(key=lambda g: (-g["count"], str(g["value"])))
-    out = {"module": module, "field": field, "where": where or None, "groups": groups,
-           "total": sum(g["count"] for g in groups), "count_of_groups": len(groups)}
+    merged: dict[Any, int] = {}
+    for m in members:  # the platform returns an empty value as null AND as "": one group to a reader
+        v = m.get("grp")
+        v = None if v is None or (isinstance(v, str) and not v.strip()) else v
+        merged[v] = merged.get(v, 0) + int(m.get("total") or 0)
+    groups = [{"value": v, "count": n} for v, n in merged.items()]
+    groups.sort(key=lambda g: (-g["count"], g["value"] is None, str(g["value"])))
+    total = sum(g["count"] for g in groups)
+    out = {"module": module, "field": field, "where": where or None, "total": total, "count_of_groups": len(groups)}
+    if top and len(groups) > top:  # the platform ignores a limit on a group-by, so cut here
+        rest = groups[top:]
+        groups = groups[:top]
+        out["omitted_groups"] = len(rest)
+        out["omitted_count"] = sum(g["count"] for g in rest)
+    out["groups"] = groups
     if len(members) >= _GROUP_LIMIT:
         out["truncated"] = True
         out["warning"] = f"the platform truncates a group-by at {_GROUP_LIMIT} groups; this result is partial"
     if any(g["value"] is None for g in groups):
-        out["note"] = "value null means the field is empty on those records"
+        out["note"] = "value null means the field is empty on those records (null and blank are merged)"
     return out
 
 
@@ -58,7 +68,8 @@ QUERY_SPECS: tuple[ToolSpec, ...] = (
         "values before you build the widget's query.",
         _obj({"module": _MODULE,
               "field": {"type": "string", "description": "Field to group by, e.g. severity."},
-              "where": {"type": "string", "description": "Terse predicate; empty counts all."}},
+              "where": {"type": "string", "description": "Terse predicate; empty counts all."},
+              "top": {"type": "integer", "description": "Keep only the largest N groups (the rest are summed in omitted_*)."}},
              ["module", "field"]),
         _h_count_by,
     ),

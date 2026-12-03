@@ -304,3 +304,12 @@ def test_reading_the_record_from_the_page_address_is_warned(widget):
         "var pass = 0;", "var rid = $window.location.href.match(/[0-9a-f-]{36}/)[0]; var pass = 0;"))
     assert "record-from-url" in rules(widget, "warnings")
     assert "record-from-url" not in rules(widget, "errors")
+
+
+def test_a_date_filter_built_from_an_epoch_number_is_warned_but_an_iso_string_is_not(widget):
+    bad = ('var f = { field: "createDate", operator: "gte", value: Date.now() / 1000 - 86400 };\n')
+    good = ('var f = { field: "createDate", operator: "gte", value: new Date(Date.now() - 86400000).toISOString() };\n')
+    edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s + "\n" + bad)
+    assert "date-filter-epoch" in rules(widget, "warnings")
+    edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s.replace(bad, good))
+    assert "date-filter-epoch" not in rules(widget, "warnings")

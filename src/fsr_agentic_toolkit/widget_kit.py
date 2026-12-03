@@ -451,6 +451,14 @@ def _lint_js(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
                     "reads the page address, probably to learn which record is open. The open record is "
                     "$state.params.module and $state.params.id; a parsed address breaks when the route changes.",
                     _first_line(raw, re.compile(r"location")))
+        for dm in re.finditer(r"""["']?field["']?\s*:\s*["'](?:createDate|modifyDate|[A-Za-z]+Date|@timestamp)["']""", code):
+            obj = _enclosing_object(code, dm.start()) or ""
+            if re.search(r"Date\.now\(\)|getTime\(\)|/\s*1000", obj) and "toISOString" not in obj:
+                rep.add("warning", "date-filter-epoch", rel,
+                        "a date filter is built from an epoch number. The platform wants an ISO UTC string "
+                        "(new Date(ms).toISOString()): an epoch integer silently returns a count of 0 and a "
+                        "float is an HTTP 500.", _first_line(raw, re.compile(r"createDate|modifyDate|Date[\"']")))
+                break
         if re.search(r"""operator["']?\s*:\s*["']neq["']""", code):
             rep.add("warning", "neq-drops-empty", rel,
                     "operator neq silently drops records whose value is empty (a field with 19 empty of 44 "

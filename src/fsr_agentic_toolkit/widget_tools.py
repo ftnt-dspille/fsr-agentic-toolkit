@@ -7,6 +7,7 @@ refuses to upload anything that fails it. ``verify_widget`` reads the install ba
 """
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,52 @@ def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float 
                    "read it back, then check the number or view it shows against an independent count "
                    "(count_by or count_records), and look at it on a real dashboard")
     return out
+
+
+def _h_place_widget(client, *, dashboard: str, widget: str, version: str, title: str = "",
+                    config: dict[str, Any] | None = None) -> Any:
+    """Add an installed widget to a dashboard (created when it does not exist) as a new row.
+
+    The placement carries a fresh ``wid``, the key the platform uses to match a saved setting to
+    its widget. Returns the dashboard uuid and the wid so the saved settings can be read back later.
+    """
+    wid = str(uuid.uuid4())
+    cfg = {**(config or {}), "wid": wid}
+    if title:
+        cfg["title"] = title
+    row = {"columns": [{"widgets": [{"type": f"{widget}-{version}", "config": cfg}], "style": "col-lg-6"}],
+           "wid": str(uuid.uuid4()), "collapsible": False, "collapsibleIndex": 0, "_collapsed": False}
+    found = (client.get("/api/3/dashboard", params={"displayName": dashboard, "$limit": 5}) or {}).get("hydra:member") or []
+    existing = next((d for d in found if d.get("displayName") == dashboard), None)
+    if existing:
+        body = client.get(f"/api/3/dashboard/{existing['uuid']}")
+        rows = list((body.get("config") or {}).get("rows") or [])
+        body["config"] = {**(body.get("config") or {}), "rows": rows + [row]}
+        saved = client.put(f"/api/3/dashboard/{existing['uuid']}", body)
+        dash_uuid = existing["uuid"]
+    else:
+        saved = client.post("/api/3/dashboard", {"displayName": dashboard, "type": "rows", "templateType": "dashboard",
+                                                 "isDefault": False, "hidden": False, "filterArray": [],
+                                                 "config": {"rows": [row]}})
+        dash_uuid = (saved or {}).get("uuid")
+    return {"dashboard": dashboard, "uuid": dash_uuid, "wid": wid, "type": f"{widget}-{version}",
+            "created": existing is None,
+            "next": "open the dashboard, open the widget's settings, save them, then reload: the widget must show "
+                    "its data and read_dashboard_widget must show its settings with this wid still in place"}
+
+
+def _h_read_dashboard_widget(client, *, dashboard: str, widget: str) -> Any:
+    """What the dashboard actually stored for a widget (its type and config), to prove settings persisted."""
+    found = (client.get("/api/3/dashboard", params={"displayName": dashboard, "$limit": 5}) or {}).get("hydra:member") or []
+    d = next((x for x in found if x.get("displayName") == dashboard), None)
+    if not d:
+        return {"found": False, "dashboard": dashboard}
+    body = client.get(f"/api/3/dashboard/{d['uuid']}")
+    hits = [w for r in (body.get("config") or {}).get("rows") or [] for c in r.get("columns") or []
+            for w in c.get("widgets") or [] if str(w.get("type", "")).startswith(f"{widget}-")]
+    return {"found": True, "uuid": d["uuid"], "placements": [{"type": w["type"], "config": w.get("config") or {},
+            "has_wid": bool((w.get("config") or {}).get("wid")),
+            "has_settings": len([k for k in (w.get("config") or {}) if k not in ("wid", "title")]) > 0} for w in hits]}
 
 
 def _h_verify_widget(client, *, name: str, expect_version: str | None = None) -> Any:
@@ -141,6 +188,31 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _h_deploy_widget,
         mutating=True,
         destructive=True,
+    ),
+    ToolSpec(
+        "place_widget",
+        "Put an installed widget on a dashboard as a new row (the dashboard is created when it does not "
+        "exist). Use it to see a widget in the real platform: it returns the dashboard and the placement's "
+        "wid. Open it, set the widget's settings, save, reload; then call read_dashboard_widget to confirm "
+        "the settings persisted with the wid intact. Changes a dashboard, so it needs confirm=true; use a "
+        "test dashboard on an experimental box.",
+        _obj({"dashboard": {"type": "string", "description": "Dashboard name."},
+              "widget": {"type": "string", "description": "Widget name, e.g. 'openAlertCount'."},
+              "version": {"type": "string", "description": "Installed version, e.g. '1.0.0'."},
+              "title": {"type": "string", "description": "Optional tile title."},
+              "config": {"type": "object", "description": "Optional initial config for the widget."}},
+             ["dashboard", "widget", "version"]),
+        _h_place_widget,
+        mutating=True,
+    ),
+    ToolSpec(
+        "read_dashboard_widget",
+        "Read what a dashboard actually stored for a widget: its placements, each with config, whether the "
+        "wid is still there and whether any settings are saved. This is the check that a settings save "
+        "persisted (a save that drops the wid leaves only the wid or nothing).",
+        _obj({"dashboard": {"type": "string", "description": "Dashboard name."},
+              "widget": {"type": "string", "description": "Widget name."}}, ["dashboard", "widget"]),
+        _h_read_dashboard_widget,
     ),
     ToolSpec(
         "verify_widget",

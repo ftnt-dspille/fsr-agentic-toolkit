@@ -50,6 +50,19 @@ coding. Facts that bite:
   the body is silently ignored (you get one total), and a group-by on a picklist field without
   `.itemValue` is an HTTP 500. Do not hand-roll it while exploring: `count_by` (module, field,
   optional `where`) does it in one call and is also your independent check for the widget's numbers.
+- **Date filters take ISO UTC strings, never epoch numbers.** `{"field":"createDate","operator":"gte",
+  "value":"2026-11-05T01:38:16.000Z"}` works (`gte` and `lt` give rolling windows; `new Date(ms).toISOString()`).
+  `createDate` reads back as an epoch float, which makes epoch the natural wrong guess: an epoch
+  integer returns a count of 0 with no error, a float is an HTTP 500. `createDate` cannot be set on
+  create or update, so you cannot plant aged test records; make the pure logic take `now` as an
+  argument and test the buckets by passing a shifted `now` to both the widget's query builder and
+  your independent count.
+- **A top-N or breakdown is a group-by, and the platform ignores `limit` on it.** Sort and cut
+  client-side (`count_by` with `top` does the same). Empty values come back as `null` AND `""`:
+  merge them, never show them as a row, and report how many were left out. A picklist groups on
+  `<field>.itemValue`, any other field on its name.
+- `describe_module` shows 16 fields at a time (it reports `field_count`); page it with `offset`, or
+  ask `survey_box` for the fields you care about.
 - Aggregates silently truncate at 5000 on group-by results.
 - The module list in an edit form comes from `appModulesService.load(true)` (items have
   `.type`, `.name`, `.system`). A module's picklist fields and their values come from
@@ -108,7 +121,7 @@ dashboard count widget; a record-context widget is the scaffold plus these.
 tests and fail on a box. Fix every error; read every warning. Each finding has a rule, a file,
 a line and the fix. `deploy_widget` runs it and will not upload a widget that has an error.
 Logic tests: `npm install` once, then `npx jest` in the widget folder (the scaffold includes
-them). A test for a fix
+them). Run jest from the widget folder (cwd), not with `--rootDir` from elsewhere. A test for a fix
 must be shown failing without the fix.
 
 ## 6. Install and read back
@@ -118,9 +131,13 @@ must be shown failing without the fix.
    findings and nothing is uploaded.
 2. `verify_widget` with `name` and `expect_version` (the version just installed). `ok: true` means that version
    is live (installed, not a draft). The box reports no separate active flag.
-3. Open the dashboard or report, add the widget, save its settings, reopen them, and check the
-   saved config persisted (the dashboard record's widget entry carries the settings). A widget
-   that renders in a harness has not proved its settings save.
+3. `place_widget` (dashboard name, widget, version; `confirm: true`) puts it on a test dashboard
+   and returns the `wid`. Have the tile opened, its settings saved and the page reloaded (a person,
+   or a browser tool if you have one), then `read_dashboard_widget`: the placement must still hold
+   the `wid` AND the settings you saved (`has_wid` and `has_settings` both true). A widget that
+   renders in a harness, or that only passed `verify_widget`, has not proved its settings save.
+   Placements pin the version in their type (`<name>-<version>`), so a dashboard keeps the old
+   version until the widget is placed again at the new one.
 
 With the widget devkit you can also run mock browser tests (`make test-e2e-spec`) and live
 specs against a box; `make widget-push` there is a faster install loop.
