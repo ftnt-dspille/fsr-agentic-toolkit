@@ -4,7 +4,7 @@ from __future__ import annotations
 from fsr_agentic_toolkit import skills_cmd as S
 
 EXPECTED = {"alert-investigation", "box-onboarding", "connector-building", "connector-secrets",
-            "debug-and-repair", "playbook-authoring", "prove-the-work", "use-case-building",
+            "debug-and-repair", "module-building", "playbook-authoring", "prove-the-work", "use-case-building",
             "widget-building"}
 
 
@@ -48,3 +48,30 @@ def test_agents_md_block_is_added_once_and_refreshed(tmp_path):
     text = md.read_text()
     assert text.count(S._BEGIN) == 1 and "Keep this." in text
     assert "playbook-authoring" in text
+
+
+def test_fortiagent_install_keeps_user_skills_and_updates_old_toolkit_copies(monkeypatch, tmp_path):
+    import json
+
+    from fsr_agentic_toolkit import skills_cmd
+
+    rt = tmp_path / "runtime.json"
+    rt.write_text(json.dumps({"host": "127.0.0.1", "port": 1, "token": "t"}))
+    monkeypatch.setenv("FORTIAGENT_RUNTIME", str(rt))
+    calls = []
+
+    def fake(_rt, method, path, body=None):
+        calls.append((method, path, body))
+        if path == "/skills":
+            return {"skills": [{"id": "prove-the-work", "tags": ["fsr-toolkit", "fsr-toolkit-v0-0-1"]},
+                               {"id": "box-onboarding", "tags": ["mine"]}]}
+        if path == "/skills/import":
+            return {"proposalId": "p1", "status": "pending", "revision": 1}
+        return {}
+
+    monkeypatch.setattr(skills_cmd, "_engine", fake)
+    out = {line.split()[1]: line.split()[0] for line in skills_cmd.install_fortiagent()}
+    assert out["prove-the-work"] == "updated"
+    assert out["box-onboarding"] == "kept"
+    assert out["module-building"] == "installed"
+    assert ("POST", "/skills/proposals/p1/apply", {"expectedRevision": 1}) in calls
