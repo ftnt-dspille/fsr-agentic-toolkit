@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.request
 from importlib import resources
@@ -106,11 +107,19 @@ def _engine(rt: dict, method: str, path: str, body: dict | None = None) -> dict:
         f"http://{rt['host']}:{rt['port']}/v1{path}", method=method,
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {rt['token']}", "content-type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            text = r.read().decode()
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"{method} {path} answered {exc.code}: {exc.read().decode()[:900]}") from None
+    # The engine can be slow to answer for a while after it restarts or updates (live 1.0.2: GET /skills took
+    # 11 s, and an earlier call ran past 30 s). Retry a timeout or a refused connection; an HTTP answer is final.
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:  # noqa: S310 - the local engine only
+                text = r.read().decode()
+            break
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"{method} {path} answered {exc.code}: {exc.read().decode()[:900]}") from None
+        except (TimeoutError, ConnectionError, urllib.error.URLError):
+            if attempt == 3:
+                raise
+            time.sleep(5 * (attempt + 1))
     return json.loads(text) if text else {}
 
 
