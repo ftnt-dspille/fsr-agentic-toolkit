@@ -13,8 +13,9 @@ $(VENV):
 	python3 -m venv $(VENV)
 	$(PIP) install --quiet --upgrade pip
 
-install: $(VENV) ## Editable install with dev deps (pytest + ruff) into .venv
+install: $(VENV) ## Editable install with dev deps (pytest + ruff) into .venv, plus the pre-push hook
 	$(PIP) install --quiet -e ".[dev]"
+	@python3 scripts/install_hooks.py
 
 test: install ## Run the full test suite (what CI runs)
 	$(PY) -m pytest -q

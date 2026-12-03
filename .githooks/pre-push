@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Local copy of the CI gate (tests.yml): ruff check, then the test suite. Both take seconds here and
+# minutes to find in CI. `make install` puts this in .git/hooks, where the machine's global hooks chain to it.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+py="$root/.venv/bin/python"
+[ -x "$py" ] || { echo "pre-push: no .venv in this checkout; run 'make install' first" >&2; exit 1; }
+echo "pre-push: ruff check" >&2
+"$py" -m ruff check "$root" -q || { echo "pre-push: ruff failed (CI's lint job would too). Try: make fix" >&2; exit 1; }
+echo "pre-push: pytest" >&2
+cd "$root"
+if ! out="$("$py" -m pytest -q -x -p no:cacheprovider 2>&1)"; then
+  printf '%s\n' "$out" | tail -25 >&2
+  echo "pre-push: tests failed (CI's test job would too)" >&2
+  exit 1
+fi
+printf '%s\n' "$out" | tail -1 >&2
