@@ -31,6 +31,7 @@ message and self-correct.
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import os
