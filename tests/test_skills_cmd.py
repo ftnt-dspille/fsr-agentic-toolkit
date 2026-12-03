@@ -112,3 +112,38 @@ def test_describe_module_filters():
     assert tools._h_describe_module(C(), module="alerts", match=["sever"], compact=True)["fields"] == [
         {"name": "severity", "title": "Severity", "type": "picklists", "required": False}]
     assert len(tools._h_describe_module(C(), module="alerts")["fields"]) == 3
+
+
+def test_reference_finds_triggers_and_batches_topics():
+    from fsr_agentic_toolkit.verbs import tools
+
+    for t in ("start_manual", "on_create trigger", "record trigger", "Triggers"):
+        assert tools._h_playbook_yaml_reference(None, topic=t)["heading"].startswith("Triggers"), t
+    assert "for_each" in tools._h_playbook_yaml_reference(None, topic="loop")["heading"]
+    out = tools._h_playbook_yaml_reference(None, topics=["Triggers", "update_record", "no-such-topic"])["sections"]
+    assert out[0]["heading"].startswith("Triggers") and "update_record" in out[1]["heading"] and "closest topics" in out[2]["error"]
+
+
+def test_connector_operations_and_runs_filter():
+    from fsr_agentic_toolkit.verbs import tools
+
+    class Op(dict):
+        pass
+
+    class C:
+        class connectors:
+            @staticmethod
+            def operations(c, version=None):
+                return [Op(operation="block_ip", title="Block IP", description="Block an IP", parameters=[]),
+                        Op(operation="get_status", title="Get Status", description="", parameters=[])]
+
+        class playbooks:
+            @staticmethod
+            def execution_history(playbook=None, limit=20):
+                return [{"pk": "1", "name": "a", "status": "failed", "error_message": "boom", "debug": True},
+                        {"pk": "2", "name": "b", "status": "finished", "debug": True}]
+
+    assert [o["operation"] for o in tools._h_list_connector_operations(C(), connector="x", match="block")["operations"]] == ["block_ip"]
+    assert tools._h_list_connector_operations(C(), connector="x", names_only=True)["operations"][1] == {"operation": "get_status", "title": "Get Status"}
+    runs = tools._h_list_playbook_runs(C(), status="failed", compact=True)
+    assert runs["runs"] == [{"pk": "1", "name": "a", "status": "failed", "error_message": "boom"}] and runs["count"] == 1

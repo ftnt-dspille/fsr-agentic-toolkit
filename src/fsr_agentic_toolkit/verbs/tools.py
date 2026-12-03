@@ -586,9 +586,19 @@ def _h_get_agent_session(client, *, session_id, limit=200, connector=_AGENT_CONN
     )
 
 
-def _h_list_playbook_runs(client, *, playbook=None, limit=20) -> Any:
-    runs = client.playbooks.execution_history(playbook=playbook, limit=limit)
-    return {"runs": to_jsonable(runs)}
+_RUN_KEYS = ("pk", "name", "status", "created", "modified", "error_message", "parent_wf", "source")
+
+
+def _h_list_playbook_runs(client, *, playbook=None, limit=20, status=None, compact=False) -> Any:
+    runs = to_jsonable(client.playbooks.execution_history(playbook=playbook, limit=limit))
+    rows = runs if isinstance(runs, list) else (runs.get("members") or runs.get("hydra:member") or []) if isinstance(runs, dict) else []
+    if status:
+        want = {str(x).lower() for x in ([status] if isinstance(status, str) else status)}
+        rows = [r for r in rows if isinstance(r, dict) and str(r.get("status", "")).lower() in want]
+    if compact:
+        # 50 full runs are ~20k chars; a status list is what "did it run / did it fail" needs.
+        rows = [{k: r[k] for k in _RUN_KEYS if isinstance(r, dict) and k in r and r[k] not in (None, "", [], {})} for r in rows]
+    return {"runs": rows, "count": len(rows), **({"status": status} if status else {})}
 
 
 def _h_get_playbook_run(client, *, run_pk) -> Any:
@@ -736,8 +746,9 @@ def _flatten_operation_params(params: list, when: str | None = None) -> list[dic
     return out
 
 
-def _h_list_connector_operations(client, *, connector, version=None) -> Any:
+def _h_list_connector_operations(client, *, connector, version=None, match=None, names_only=False) -> Any:
     ops = client.connectors.operations(connector, version=version)
+    terms = [str(t).lower() for t in ([match] if isinstance(match, str) else (match or [])) if str(t).strip()]
     slim = []
     for op in ops:
         d = op.model_dump() if hasattr(op, "model_dump") else dict(op)
@@ -747,6 +758,11 @@ def _h_list_connector_operations(client, *, connector, version=None) -> Any:
             "description": d.get("description"),
             "parameters": _flatten_operation_params(d.get("parameters") or []),
         }
+        if terms and not any(t in " ".join(str(entry.get(k) or "") for k in ("operation", "title", "description")).lower()
+                             for t in terms):
+            continue
+        if names_only:
+            entry = {"operation": entry["operation"], "title": entry.get("title")}
         slim.append({k: v for k, v in entry.items() if v not in (None, "")})
     return {"connector": connector, "operations": slim, "count": len(slim)}
 
@@ -1488,7 +1504,27 @@ def _paged(out: dict[str, Any], text: str, part: int) -> dict[str, Any]:
     return out
 
 
-def _h_playbook_yaml_reference(client, *, topic="", part=1) -> Any:
+# Words agents use for a section whose heading says it differently (live: FortiAgent asked for "loop", "start_manual",
+# "on_create trigger", "record trigger" -- the last three had no section and came back as an error).
+_TOPIC_ALIASES = {
+    "trigger": "Triggers", "triggers": "Triggers", "start": "Triggers", "start_manual": "Triggers",
+    "start_scheduled": "Triggers", "manual trigger": "Triggers", "schedule": "Triggers", "on_create": "Triggers",
+    "loop": "for_each", "loops": "for_each", "foreach": "for_each", "python": "code_snippet", "code": "code_snippet",
+    "upsert": "on_conflict", "comment": "message", "picklist": "Picklist values", "picklists": "Picklist values",
+    "errors": "Common errors", "examples": "Worked examples",
+}
+
+
+def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
+    if topics:
+        # Several sections in one call (an agent read up to 10 topics one call at a time). Parts stay per topic.
+        out: list[dict] = []
+        for t in [x for x in topics if str(x).strip()][:8]:
+            try:
+                out.append(_h_playbook_yaml_reference(client, topic=str(t)))
+            except ValueError as exc:
+                out.append({"topic": t, "error": str(exc)})
+        return {"sections": out}
     sections = _authoring_sections()
     norm = lambda h: re.sub(r"[`/()]", " ", h).lower().split()
     topics = [h for _lv, h, _b in sections]
@@ -1498,7 +1534,12 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1) -> Any:
                "hint": "Pass topic= a heading or a step type (create_record, decision, for_each, ...)."}
         return _paged(out, body, part)
     want = topic.strip().strip("`").lower()
+    alias = _TOPIC_ALIASES.get(want) or next((v for k, v in _TOPIC_ALIASES.items() if " " not in k and k in want.split()), None)
+    if alias and not any(want in norm(h) for _lv, h, _b in sections):
+        want = alias.lower()
     hit = next((i for i, (_lv, h, _b) in enumerate(sections) if want in norm(h)), None)
+    if hit is None and " " in want:
+        hit = next((i for i, (_lv, h, _b) in enumerate(sections) if want == h.lower()), None)
     if hit is None:
         hit = next((i for i, (_lv, h, _b) in enumerate(sections) if want in h.lower()), None)
     out: dict[str, Any] = {"topic": topic}
@@ -1515,7 +1556,11 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1) -> Any:
     except ImportError:
         pass
     if "reference" not in out and "friendly_form" not in out:
-        raise ValueError(f"no reference for {topic!r}; topics: {', '.join(topics)}")
+        # Suggest the nearest headings by shared words, not the whole list of 40.
+        words = set(re.findall(r"[a-z_]+", want))
+        near = sorted(topics, key=lambda h: -len(words & set(norm(h))))
+        near = [h for h in near if words & set(norm(h))][:5] or [h for lv, h, _b in sections if lv == 2][:8]
+        raise ValueError(f"no reference for {topic!r}; closest topics: {', '.join(near)}")
     return out
 
 
@@ -2039,13 +2084,18 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "list_playbook_runs",
-        "List recent playbook runs (live + historical, newest first). Scope to one playbook by name.",
+        "List recent playbook runs (live + historical, newest first). Scope to one playbook by name; "
+        "status=[\"failed\"] keeps only those runs; compact=true returns id/name/status/times only (50 full "
+        "runs are ~20k chars).",
         _obj(
             {
                 "playbook": {
                     "type": "string",
                     "description": "Playbook name to scope to (optional).",
                 },
+                "status": {"description": "Keep runs with this status (e.g. failed, finished, active), or a list.",
+                           "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "compact": {"type": "boolean", "description": "Only id, name, status and times per run."},
                 "limit": _LIMIT,
             }
         ),
@@ -2709,11 +2759,16 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "list_connector_operations",
         "List a connector's operations LIVE from the appliance: operation name, title, "
         "description, and each parameter's name/type/required. Use after list_connectors to "
-        "discover what a connector can do and what run_connector_operation expects in params.",
+        "discover what a connector can do and what run_connector_operation expects in params. A big connector "
+        "(FortiGate: ~47k chars) is cheaper filtered: match=\"block\" keeps operations whose name, title or "
+        "description contains it; names_only=true lists just operation and title.",
         _obj(
             {
                 "connector": _CONNECTOR,
                 "version": {"type": "string", "description": "Connector version (resolved if omitted)."},
+                "match": {"description": "Keep operations whose name, title or description contains this text, or any of a list.",
+                          "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "names_only": {"type": "boolean", "description": "Only operation and title (no parameters)."},
             },
             ["connector"],
         ),
@@ -2790,9 +2845,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "The playbook YAML authoring reference: top-level shape, step types, universal step "
         "keys, variables and Jinja, routing, looping, and each step type with examples. "
         "Without topic: the overview and the list of topics. With topic (a heading or a step "
-        "type such as create_record, decision, manual_input): that section, plus the step's "
-        "accepted YAML keys. Long sections come in parts: follow next. Read this before writing a playbook.",
+        "type such as Triggers, create_record, decision, manual_input): that section, plus the step's "
+        "accepted YAML keys. Pass topics=[...] to read several sections in one call. Long sections come in parts: follow next. Read this before writing a playbook.",
         _obj({"topic": {"type": "string", "description": "A heading or step type; omit for the overview."},
+              "topics": {"type": "array", "items": {"type": "string"},
+                         "description": "Several topics in one call (up to 8), e.g. [\"Triggers\", \"update_record\", \"for_each\"]."},
               "part": {"type": "integer", "description": "Page of a long section (see parts/next)."}}),
         _h_playbook_yaml_reference,
     ),
