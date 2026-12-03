@@ -3108,6 +3108,11 @@ def _add_next_action(exc: Exception, err: dict[str, Any]) -> None:
             err["retry_after_seconds"] = after
     elif isinstance(exc, TypeError):
         err["next_action"] = "The arguments do not match the tool's schema. Re-read it and fix the call."
+    elif isinstance(exc, TimeoutError) and "has no runs" in text:
+        err["next_action"] = ("No run of this playbook started in that time; the box answered. "
+                              "Check the trigger matches the record you made (list_playbook_runs, "
+                              "diagnose_playbook_run). Right after a publish the first trigger can "
+                              "take a minute or two, so one retry with a longer timeout is reasonable.")
     elif isinstance(exc, (TimeoutError, ConnectionError)) or "timed out" in text:
         err["next_action"] = "The appliance did not answer in time. Wait, then retry once."
         err["retry_after_seconds"] = 30

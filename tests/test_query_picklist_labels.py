@@ -17,3 +17,9 @@ def test_label_values_on_a_picklist_go_to_item_value():
     assert out[1]["field"] == "name"
     assert out[2]["field"] == "status"
     assert out[3]["filters"][0]["field"] == "status.itemValue"
+
+
+def test_no_run_timeout_is_not_called_an_unanswering_appliance():
+    from fsr_agentic_toolkit.verbs.tools import _agent_error
+    err = _agent_error(TimeoutError("playbook 'X' has no runs newer than 'T' within 5s"), tool="wait_for_playbook_run")["error"]
+    assert "No run of this playbook started" in err["next_action"]

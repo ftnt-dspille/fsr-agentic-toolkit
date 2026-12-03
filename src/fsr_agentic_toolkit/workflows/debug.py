@@ -27,7 +27,11 @@ _BAD_RENDER = frozenset({"render_error", "render_threw", "empty_render", "step_m
 # from the published library). These -- and only these -- warrant reading the
 # failure straight off the run record by name. Terminal codes like
 # `no_failed_runs` mean there is nothing to debug and must block.
-_DECOMPILE_UNUSABLE_CODES = frozenset({"decompile_import_failed", "decompile_failed"})
+# `no_failed_run_provider`: the MCP server never registers fsr_playbooks' by-name
+# run lookup, so "debug the 'X' playbook" blocked and the agent had to find the pk
+# itself (live: FortiAgent on 0.3.1). The by-name read below needs no provider.
+_DECOMPILE_UNUSABLE_CODES = frozenset({"decompile_import_failed", "decompile_failed",
+                                       "no_failed_run_provider"})
 
 
 _DOUBLE_IRI = re.compile(r"/api/3/[A-Za-z0-9_]+/+/?api/3/")
