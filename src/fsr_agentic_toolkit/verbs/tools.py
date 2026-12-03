@@ -214,6 +214,43 @@ def _picklist_fields(client, module) -> set[str]:
     return out
 
 
+def _module_field_names(client, module) -> set[str]:
+    try:
+        desc = client.describe_module(module)
+    except Exception:  # noqa: BLE001 - no schema: do not second-guess the filters
+        return set()
+    rows = getattr(desc, "fields", None) or (desc.get("fields") if isinstance(desc, dict) else None) or []
+    return {(f.get("name") if isinstance(f, dict) else getattr(f, "name", None)) for f in rows} - {None}
+
+
+def _filter_fields(filters) -> list[str]:
+    out: list[str] = []
+    for f in filters or []:
+        if isinstance(f, dict) and isinstance(f.get("filters"), list):
+            out += _filter_fields(f["filters"])
+        elif isinstance(f, dict) and f.get("field"):
+            out.append(str(f["field"]).split(".")[0])
+    return out
+
+
+def _check_filter_fields(client, module, filters) -> None:
+    """Refuse a filter on a field the module does not have, with the closest real names. Live (8.0.1): a query on
+    alerts.hostIPAddress came back as an opaque "Internal Server Error" (HTTP 400), and the agent could not tell why."""
+    used = [f for f in _filter_fields(filters) if f not in ("@id", "uuid", "id")]
+    if not used:
+        return
+    names = _module_field_names(client, module)
+    bad = [f for f in used if names and f not in names]
+    if bad:
+        import difflib
+
+        near = {b: difflib.get_close_matches(b, sorted(names), n=4, cutoff=0.5)
+                or [n for n in sorted(names) if b.lower()[:4] in n.lower()][:4] for b in bad}
+        raise ValueError(f"{module} has no field {', '.join(repr(b) for b in bad)}; closest: "
+                         + "; ".join(f"{b} -> {', '.join(v) or 'none'}" for b, v in near.items())
+                         + f". describe_module(module='{module}', match='<word>', compact=true) lists matching fields.")
+
+
 def _friendly_picklist_filters(client, module, filters):
     """Point a picklist filter with a label value ("Open", ["High", "Critical"]) at
     ``<field>.itemValue``. Live-verified: ``criticality in [High, Critical]`` matched 0
@@ -244,6 +281,7 @@ def _h_query_records(
     client, *, module, filters=None, logic="AND", sort=None, limit=30, fields=None, summary=True
 ) -> Any:
     # pyfsr's records().query refuses filters the box would widen or 500 on.
+    _check_filter_fields(client, module, filters)
     body: dict[str, Any] = {"logic": logic,
                             "filters": _friendly_picklist_filters(client, module, filters or [])}
     if sort:
@@ -262,6 +300,7 @@ def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=Non
     knows the Hydra schema. Empty ``where`` lists the module.
     """
     body = client.records(module).where_body(where, sort=sort)
+    _check_filter_fields(client, module, body.get("filters") or [])
     body["filters"] = _friendly_picklist_filters(client, module, body.get("filters") or [])
     if limit:
         body["limit"] = limit
@@ -518,7 +557,7 @@ def _h_resolve_picklist(client, *, value, picklist=None, module=None, field=None
 _CONNECTOR_LIST_FIELDS = ("name", "label", "version", "category", "active", "config_count")
 
 
-def _h_list_connectors(client) -> Any:
+def _h_list_connectors(client, *, match=None, limit=None) -> Any:
     """List configured connectors as one compact line each.
 
     The full ``InstalledConnector`` is ~10 KB apiece (93% base64 icons), so a
@@ -550,7 +589,14 @@ def _h_list_connectors(client) -> Any:
         if d.get("active") is False:
             line += " [inactive]"
         out.append(line)
-    return {"connectors": sorted(out), "count": len(out)}
+    rows = sorted(out)
+    terms = [str(t).lower() for t in ([match] if isinstance(match, str) else (match or [])) if str(t).strip()]
+    if terms:
+        rows = [r for r in rows if any(t in r.lower() for t in terms)]
+    total = len(rows)
+    if limit:
+        rows = rows[: int(limit)]
+    return {"connectors": rows, "count": len(rows), **({"total": total} if total != len(rows) else {})}
 
 
 def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
@@ -1535,6 +1581,8 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
         return _paged(out, body, part)
     want = topic.strip().strip("`").lower()
     alias = _TOPIC_ALIASES.get(want) or next((v for k, v in _TOPIC_ALIASES.items() if " " not in k and k in want.split()), None)
+    if not alias and (want.startswith("start") or "trigger" in want) and "tenant" not in want:
+        alias = "Triggers"   # start_on_create / start_on_update / start_on_delete: the registry has no friendly form for them
     if alias and not any(want in norm(h) for _lv, h, _b in sections):
         want = alias.lower()
     hit = next((i for i, (_lv, h, _b) in enumerate(sections) if want in norm(h)), None)
@@ -1965,8 +2013,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "list_connectors",
-        "List installed + configured connectors with their versions and configurations.",
-        _obj({}),
+        "List installed + configured connectors with their versions and configurations. match=\"virus\" keeps "
+        "connectors whose name or label contains it; limit=N caps the list.",
+        _obj({"match": {"description": "Keep connectors whose name or label contains this text, or any of a list.",
+                        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+              "limit": _LIMIT}),
         _h_list_connectors,
     ),
     ToolSpec(

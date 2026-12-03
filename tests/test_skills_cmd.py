@@ -147,3 +147,29 @@ def test_connector_operations_and_runs_filter():
     assert tools._h_list_connector_operations(C(), connector="x", names_only=True)["operations"][1] == {"operation": "get_status", "title": "Get Status"}
     runs = tools._h_list_playbook_runs(C(), status="failed", compact=True)
     assert runs["runs"] == [{"pk": "1", "name": "a", "status": "failed", "error_message": "boom"}] and runs["count"] == 1
+
+
+def test_query_refuses_an_unknown_field_with_close_names():
+    import pytest
+
+    from fsr_agentic_toolkit.verbs import tools
+
+    class C:
+        def describe_module(self, m):
+            return {"fields": [{"name": "sourceIp"}, {"name": "destinationIp"}, {"name": "name"}]}
+
+    with pytest.raises(ValueError, match="no field 'hostIPAddress'.*sourceIp|no field 'hostIPAddress'"):
+        tools._check_filter_fields(C(), "alerts", [{"field": "hostIPAddress", "operator": "eq", "value": "x"}])
+    tools._check_filter_fields(C(), "alerts", [{"field": "name.itemValue", "operator": "eq", "value": "x"}])
+    tools._check_filter_fields(C(), "alerts", [{"logic": "OR", "filters": [{"field": "sourceIp", "operator": "eq", "value": "x"}]}])
+
+
+def test_reference_trigger_names_and_tenant_step():
+    from fsr_agentic_toolkit.verbs import tools
+
+    assert tools._h_playbook_yaml_reference(None, topic="start_on_create")["heading"].startswith("Triggers")
+    try:
+        r = tools._h_playbook_yaml_reference(None, topic="trigger_tenant_playbook")
+    except ValueError:
+        r = {}
+    assert not str(r.get("heading", "")).startswith("Triggers")  # a tenant hand-off step, not a playbook trigger

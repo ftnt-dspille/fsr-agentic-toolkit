@@ -17,6 +17,25 @@ from . import access as A
 from .result import WorkflowResult, WorkflowRun
 
 _PICKLIST_VALUES = 5  # picklist fields per module whose values are listed
+_ALL_FIELDS_UP_TO = 30  # a module with more fields shows only the goal's and the required ones
+
+
+def _relevant_fields(attrs: list[dict], goal: str, module: str = "") -> dict[str, Any]:
+    """The fields a goal's words name (field name or title), plus required fields, as name -> type. The module's own
+    name is not a field word ("alerts" in the goal matched every alertXxx field)."""
+    own = {module.lower(), module.lower().rstrip("s")}
+    words = {w for w in (goal or "").lower().replace("-", " ").replace(",", " ").split()
+             if len(w) > 2 and w not in _STOP and w.rstrip("s") not in own and w not in own}
+    out: dict[str, Any] = {}
+    for a in attrs:
+        name = a.get("name")
+        if not name:
+            continue
+        hay = f"{name} {a.get('title') or ''}".lower().replace("_", " ")
+        stems = {w.rstrip("s") for w in words}
+        if (a.get("validation") or {}).get("required") or a.get("required") or any(w in hay for w in stems):
+            out[name] = a.get("type")
+    return out
 
 
 def _module_meta(client: Any, module: str) -> tuple[dict | None, int | None]:
@@ -126,19 +145,29 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
         fields = {a["name"]: a.get("type") for a in attrs if a.get("name")}
         from fsr_playbooks.mcp_server.tools_verify import note_live_module
         note_live_module(module, fields)
+        # Every survey of a big module overflowed the 4000-char cap (live: 21 of 21 clipped, alerts = 121 fields sent three
+        # times). Send the fields the goal or a required flag points at; a big module points at describe_module(match=...).
+        shown = _relevant_fields(attrs, goal, module) if len(fields) > _ALL_FIELDS_UP_TO else fields
         schema_ev = run.evidence("schema", module,
-                                 ", ".join(f"{k}:{v}" for k, v in list(fields.items())[:40]))
-        info: dict[str, Any] = {"fields": fields, "picklists": {}}
+                                 f"{len(fields)} fields; " + ", ".join(f"{k}:{v}" for k, v in list(shown.items())[:15]))
+        info: dict[str, Any] = {"field_count": len(fields), "fields": shown, "picklists": {}}
+        if len(shown) < len(fields):
+            info["fields_note"] = (f"{len(shown)} of {len(fields)} fields: the ones the goal names, plus required ones. "
+                                   f"describe_module(module='{module}', match='<word>', compact=true) finds any other.")
+            run.next(f"describe_module(module='{module}', match='<word>', compact=true)",
+                     f"find a field of {module} the goal did not name (cheaper than the full {len(fields)})", 2)
         from fsr_playbooks.mcp_server.tools_records import (
             _field_picklist,
             _picklist_items,
         )
         for a in attrs:
             pl = _field_picklist(a)
-            if pl and len(info["picklists"]) < _PICKLIST_VALUES:
+            # The picklists of the fields shown (the goal's), not the module's first five.
+            if pl and a.get("name") in shown and len(info["picklists"]) < _PICKLIST_VALUES:
                 info["picklists"][a["name"]] = [i["itemValue"] for i in _picklist_items(client, pl)]
-        run.finding(f"{module} has {len(fields)} fields: "
-                    + ", ".join(list(fields)[:25]), [schema_ev], "high")
+        run.finding(f"{module} has {len(fields)} fields: " + ", ".join(fields) if len(shown) == len(fields)
+                    else f"{module} has {len(fields)} fields; relevant to the goal: {', '.join(shown) or 'none named'}",
+                    [schema_ev], "high")
         if info["picklists"]:
             run.finding(f"{module} picklist values: " + "; ".join(
                 f"{k}={v}" for k, v in info["picklists"].items()), [schema_ev], "high")
@@ -178,7 +207,8 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
             elif goal:
                 run.unknown(f"no configured connector's name or label matches {goal!r}; "
                             "list_connectors shows everything installed")
-            run.data["connectors"] = out
+            # The full rows are ~1.8k chars; the matches (if any) and the names answer "what can I use".
+            run.data["connectors"] = {"configured": names, "matches": [r for r in rows if r["name"] in out["matches"]]}
         except Exception as exc:  # noqa: BLE001
             run.unknown(f"connectors could not be listed: {exc}")
     return run.result()
