@@ -600,7 +600,11 @@ def _h_list_connectors(client, *, match=None, limit=None) -> Any:
 
 
 def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
-    return client.connectors.healthcheck(connector, config=config)
+    out = to_jsonable(client.connectors.healthcheck(connector, config=config))
+    # The server's reply can leave config_id null; say which configuration was checked so the agent can confirm it.
+    if isinstance(out, dict):
+        out["checked_config"] = config or "default"
+    return out
 
 
 def _h_republish_connector(client, *, connector) -> Any:
@@ -611,6 +615,18 @@ def _h_republish_connector(client, *, connector) -> Any:
 
 
 def _h_run_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
+    # A guessed operation name reaches the box as an opaque failure; refuse it here with the real names.
+    try:
+        known = [getattr(o, "operation", None) or (o.get("operation") if isinstance(o, dict) else None)
+                 for o in client.connectors.operations(connector)]
+    except Exception:
+        known = []
+    known = [k for k in known if k]
+    if known and operation not in known:
+        close = difflib.get_close_matches(str(operation), known, n=3, cutoff=0.4)
+        raise ValueError(f"{connector} has no operation {operation!r}; "
+                         + (f"closest: {', '.join(close)}; " if close else "")
+                         + f"its operations: {', '.join(sorted(known)[:40])}")
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out

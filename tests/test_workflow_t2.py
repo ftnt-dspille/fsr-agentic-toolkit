@@ -320,3 +320,21 @@ def test_connector_reads_skip_the_client_cache():
     for mod in (tools, orient, connector_setup):
         src = inspect.getsource(mod)
         assert "list_configured()" not in src, f"{mod.__name__} reads the cached connector list"
+
+
+def test_run_connector_operation_refuses_a_guessed_name():
+    from types import SimpleNamespace
+    import pytest
+    from fsr_agentic_toolkit.verbs.tools import _h_run_connector_operation
+    ops = [SimpleNamespace(operation="whois_ip")]
+    client = SimpleNamespace(connectors=SimpleNamespace(operations=lambda c: ops, execute=lambda *a, **k: {"ran": True}))
+    with pytest.raises(ValueError, match="closest: whois_ip"):
+        _h_run_connector_operation(client, connector="whois-rdap", operation="whois_lookup")
+    assert _h_run_connector_operation(client, connector="whois-rdap", operation="whois_ip") == {"ran": True}
+
+
+def test_healthcheck_names_the_checked_config():
+    from types import SimpleNamespace
+    from fsr_agentic_toolkit.verbs.tools import _h_healthcheck_connector
+    client = SimpleNamespace(connectors=SimpleNamespace(healthcheck=lambda c, config=None: {"status": "Available", "config_id": None}))
+    assert _h_healthcheck_connector(client, connector="x", config="default")["checked_config"] == "default"
