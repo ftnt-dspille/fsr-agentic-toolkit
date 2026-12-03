@@ -107,7 +107,7 @@ class DiagnoseClient:
 def test_dispatch_diagnose_run():
     client = DiagnoseClient(
         definition=_definition(
-            "u1",
+            "5f0e2b1c-3d4a-4e6f-8a9b-0c1d2e3f4a5b",
             "Block IP",
             [_step("Start", "cybersponse.abstract_trigger"), _step("Block", "Connectors")],
         ),
@@ -123,7 +123,7 @@ def test_dispatch_diagnose_run():
             )
         },
     )
-    out = tools.dispatch(client, "diagnose_playbook_run", {"playbook_uuid": "u1"})
+    out = tools.dispatch(client, "diagnose_playbook_run", {"playbook_uuid": "5f0e2b1c-3d4a-4e6f-8a9b-0c1d2e3f4a5b"})
     assert out["verdict"] == "failed"
     assert out["failing_step"] == "Block"
     assert out["error_message"] == "boom"
