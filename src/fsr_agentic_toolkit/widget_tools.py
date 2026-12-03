@@ -191,7 +191,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "test). It already follows the platform's patterns: version-digit controller names, the "
         "saved config carried through the edit modal, the platform filter builder. Change the "
         "logic and templates from there; call lint_widget after every change.",
-        _obj({"directory": {"type": "string", "description": "An empty or new directory."},
+        _obj({"directory": {"type": "string", "description": "An empty or new directory, as an absolute path: a relative one resolves against this server's folder, which may not be yours. The result gives the absolute path."},
               "name": {"type": "string", "description": "camelCase widget name, e.g. 'openAlertCount'."},
               "title": {"type": "string", "description": "Display title (default: the name)."}},
              ["directory", "name"]),

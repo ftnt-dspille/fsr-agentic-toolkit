@@ -471,14 +471,17 @@ def _lint_js(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
         if raw is None:
             continue
         code = _strip_js_comments(raw)
-        for m in re.finditer(r"\bfilters\s*:", code) if widget_queries else ():
+        # A key, not a property read: `x.filters : []` is the else side of a ternary.
+        for m in re.finditer(r"(?<![.\w$])filters\s*:", code) if widget_queries else ():
             obj = _enclosing_object(code, m.start())
             if obj is not None and not re.search(r"\blogic\b|\.\.\.", obj):
+                shown = re.sub(r"\s+", " ", obj)[:120]
                 rep.add("error", "query-filter-no-logic", rel,
-                        "an object with `filters:` has no `logic:` beside it, and this widget calls /api/query. "
-                        "Without `logic: \"AND\"` (or \"OR\") the platform SILENTLY DROPS the filters and returns "
-                        "the unfiltered result, so a count is wrong with no error. Add `logic` next to `filters`.",
-                        _first_line(raw, re.compile(r"\bfilters\s*:")))
+                        f"this object has `filters:` but no `logic:` beside it: {shown}. This widget calls "
+                        "/api/query, and without `logic: \"AND\"` (or \"OR\") the platform SILENTLY DROPS the "
+                        "filters and returns the unfiltered result, so a count is wrong with no error. Add `logic` "
+                        "next to `filters` in this object.",
+                        code[:m.start()].count("\n") + 1)  # comments are stripped line for line
                 break
         if re.search(r"(?:\$window|window|\$location)\s*\.\s*(?:location\s*\.\s*(?:href|pathname|hash)|(?:absUrl|path|url)\s*\()", code):
             rep.add("warning", "record-from-url", rel,
@@ -1071,7 +1074,8 @@ def scaffold_widget_dir(directory: str | Path, name: str, title: str) -> dict[st
     """
     if not NAME_RE.match(name or ""):
         raise ValueError("name must be camelCase letters and digits, starting lowercase, for example 'openAlertCount'")
-    dest = Path(directory).expanduser()
+    # Absolute, because a relative path resolves against the MCP server's folder, not the agent's.
+    dest = Path(directory).expanduser().resolve()
     if dest.exists() and any(dest.iterdir()):
         raise ValueError(f"{dest} is not empty; scaffold into an empty or new directory")
     title = (title or name).strip()
