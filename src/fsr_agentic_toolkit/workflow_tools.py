@@ -227,7 +227,9 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         ""
         "code safety/robustness) and "
         "returns each blocking issue plus the next call; re-run it after each edit. Deploying is "
-        "a separate pyfsr deploy_connector call. Needs no box until deploy.",
+        "a separate pyfsr deploy_connector call -- pass config={...} there (or follow with "
+        "setup_connector), because an installed connector without a configuration cannot "
+        "healthcheck or run. Needs no box until deploy.",
         _obj({"directory": {**_STR, "description": "Connector directory (existing or to scaffold)."},
               "name": {**_STR, "description": "Machine name when scaffolding (defaults to the dir name)."},
               "scaffold": {"type": "object",

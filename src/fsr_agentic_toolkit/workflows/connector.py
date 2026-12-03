@@ -92,7 +92,9 @@ def build_connector(directory: str, *, name: str = "",
     verb = "The scaffolded" if did_scaffold else "This"
     run.unknown(f"{verb} connector is statically sound but UNVERIFIED at runtime -- its "
                 "handlers' real request/response behaviour is not checked here.")
-    run.next("pyfsr: deploy_connector(client, directory) to package, install and healthcheck "
-             "on a box (bumps the version on reupload to avoid a ghost connector)",
-             "install and smoke-test the connector live", tier=3)
+    run.next("pyfsr: deploy_connector(client, directory, config={...}) to package, install, "
+             "configure and healthcheck on a box (bumps the version on reupload to avoid a "
+             "ghost connector; without config= it installs UNCONFIGURED and cannot run -- "
+             "then follow with setup_connector for secret-by-reference fields)",
+             "install, configure and smoke-test the connector live", tier=3)
     return run.result("answered")
