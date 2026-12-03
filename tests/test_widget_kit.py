@@ -1,0 +1,196 @@
+"""The offline widget linter and scaffold: every rule is a bug that passed unit tests and failed on a box."""
+from __future__ import annotations
+
+import re
+import tarfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from fsr_agentic_toolkit.verbs import tools
+from fsr_agentic_toolkit.widget_kit import lint_widget_dir, scaffold_widget_dir
+
+FIXTURES = Path(__file__).parent / "fixtures"
+# Built at run time: the repo forbids address literals in tracked files, and the rule under test is
+# about exactly such a literal in a widget.
+LAB_IP = ".".join(["10", "1", "2", "3"])  # noqa: FLY002 (an address literal is forbidden in tracked files)
+
+
+@pytest.fixture
+def widget(tmp_path):
+    d = tmp_path / "openAlertCount"
+    scaffold_widget_dir(d, "openAlertCount", "Open Alert Count")
+    return d
+
+
+def edit(widget: Path, rel: str, fn):
+    p = widget / "widget" / rel
+    p.write_text(fn(p.read_text()), encoding="utf-8")
+
+
+def rules(widget: Path, kind: str = "errors") -> set[str]:
+    return {f["rule"] for f in lint_widget_dir(widget)[kind]}
+
+
+# ----------------------------------------------------------------------------- scaffold
+
+def test_the_scaffold_is_lint_clean_with_no_warnings(widget):
+    r = lint_widget_dir(widget)
+    assert r["ok"] and r["errors"] == [] and r["warnings"] == []
+
+
+def test_the_scaffold_names_follow_the_version_and_it_refuses_bad_input(tmp_path):
+    out = scaffold_widget_dir(tmp_path / "w", "openAlertCount", "Open Alert Count")
+    src = (tmp_path / "w/widget/edit.controller.js").read_text()
+    assert "editOpenAlertCount100DevCtrl" in src and out["version"] == "1.0.0" and out["lint"]["ok"]
+    with pytest.raises(ValueError, match="not empty"):
+        scaffold_widget_dir(tmp_path / "w", "again", "Again")
+    for bad in ("Bad", "has space", "", "1x"):
+        with pytest.raises(ValueError, match="camelCase"):
+            scaffold_widget_dir(tmp_path / "x", bad, "t")
+
+
+def test_a_tgz_is_linted_like_a_folder(widget, tmp_path):
+    tgz = tmp_path / "w.tgz"
+    with tarfile.open(tgz, "w:gz") as tar:
+        tar.add(widget / "widget", arcname="openAlertCount-1.0.0")
+    assert lint_widget_dir(tgz)["ok"]
+
+
+# ------------------------------------------- the bug that never saved: close without the config
+
+def test_the_real_widget_that_never_saved_its_config_is_an_error_on_the_close_line(tmp_path):
+    w = tmp_path / "multiModuleCount" / "widget"
+    w.mkdir(parents=True)
+    (w / "edit.controller.js").write_text((FIXTURES / "widget_edit_closes_without_wid.js").read_text())
+    (w / "info.json").write_text('{"name": "multiModuleCount", "version": "1.0.1", "title": "t", "metadata": {"pages": ["Dashboard"]}}')
+    found = [f for f in lint_widget_dir(w)["errors"] if f["rule"] == "edit-close-drops-platform-config"]
+    assert len(found) == 1 and "wid" in found[0]["message"]
+    src = (FIXTURES / "widget_edit_closes_without_wid.js").read_text().splitlines()
+    assert "close(" in src[found[0]["line"] - 1]
+
+
+def test_closing_with_a_fresh_object_is_an_error_but_extending_the_injected_config_passes(widget):
+    edit(widget, "edit.controller.js", lambda s: s.replace(
+        "$scope.config = angular.extend({ title: \"\", module: null, query: { logic: \"AND\", filters: [] } }, config);",
+        "$scope.config = { title: config.title, module: config.module, query: config.query };"))
+    assert "edit-close-drops-platform-config" in rules(widget)
+
+
+@pytest.mark.parametrize("close,ok", [
+    ("$uibModalInstance.close($scope.config);", False),  # $scope.config built from scratch above
+    ("$uibModalInstance.close(angular.extend(angular.copy(config), $scope.config));", True),
+    ("$uibModalInstance.close({ ...config, title: $scope.config.title });", True),
+    ("$uibModalInstance.close(Object.assign({}, config, $scope.config));", True),
+])
+def test_the_close_forms(widget, close, ok):
+    def fresh(s):
+        s = s.replace("angular.extend({ title: \"\", module: null, query: { logic: \"AND\", filters: [] } }, config)",
+                      "{ title: \"\", module: null, query: { logic: \"AND\", filters: [] } }")
+        return s.replace("$uibModalInstance.close($scope.config);", close)
+    edit(widget, "edit.controller.js", fresh)
+    assert ("edit-close-drops-platform-config" not in rules(widget)) is ok
+
+
+def test_the_allow_comment_opts_out_of_the_close_rule(widget):
+    edit(widget, "edit.controller.js", lambda s: s.replace(
+        "angular.extend({ title: \"\", module: null, query: { logic: \"AND\", filters: [] } }, config)",
+        "{ a: 1 }").replace("function edit", "// lint-allow: edit-config-keys\nfunction edit", 1))
+    assert "edit-close-drops-platform-config" not in rules(widget)
+
+
+# ------------------------------------------------------------------------------ other rules
+
+def test_each_error_rule_fires_on_a_mutated_scaffold(widget, tmp_path):
+    cases = {
+        "edit-modal-locals-via-injector": ("edit.controller.js", lambda s: s.replace(
+            "$scope.page =", "var c = $injector.get('config');\n    $scope.page =", 1)),
+        "inject-array": ("view.controller.js", lambda s: re.sub(r"\n  \w+\.\$inject = \[[^\]]*\];", "", s)),
+        "edit-config-inject": ("edit.controller.js", lambda s: s.replace('"Entity", "config"]', '"Entity"]')),
+        "edit-modal-shell": ("edit.html", lambda s: s.replace("modal-footer", "x-footer")),
+        "edit-no-save": ("edit.html", lambda s: s.replace('type="submit"', 'type="button"').replace("ng-submit=\"save()\"", "")),
+        "controller-form": ("view.controller.js", lambda s: s.replace("openAlertCount100DevCtrl", "openAlertCount200DevCtrl")),
+        "edit-controller-form": ("edit.controller.js", lambda s: s.replace("editOpenAlertCount100DevCtrl", "editOpenAlertCountDevCtrl")),
+        "html-tag-imbalance": ("view.html", lambda s: s + "\n<div>"),
+        "ng-controller-unregistered": ("view.html", lambda s: s.replace('<div class="openAlertCount-view"', '<div ng-controller="nope" class="openAlertCount-view"')),
+        "broken-asset-path": ("view.html", lambda s: s + '\n<script src="widgetAssets/js/missing.js"></script>'),
+        "query-filter-no-logic": ("view.controller.js", lambda s: s.replace(
+            "$http.post(", "$http.post(API.QUERY + 'alerts', { filters: [] }); $http.post(", 1)),
+        "subtitle-capitalization": ("info.json", lambda s: s.replace('"subTitle"', '"subtitle"')),
+        "info-pages": ("info.json", lambda s: s.replace('"pages": ["Dashboard", "Reports"]', '"pages": []')),
+        "drawer-needs-standalone": ("info.json", lambda s: s.replace('"standalone": false', '"standalone": false, "contexts": ["drawer"]')),
+        "enablefor-page-label": ("info.json", lambda s: s.replace('"standalone": false', '"standalone": false, "view": {"enableFor": ["Dashboard"]}')),
+        "trigger-endpoint-misuse": ("view.controller.js", lambda s: s.replace("var pass = 0;", "var u = API.ACTION_TRIGGER + playbookUuid; var pass = 0;")),
+        "info-version": ("info.json", lambda s: s.replace('"1.0.0"', '"one"')),
+    }
+    for rule, (rel, fn) in cases.items():
+        d = tmp_path / ("w_" + rule)
+        scaffold_widget_dir(d, "openAlertCount", "Open Alert Count")
+        edit(d, rel, fn)
+        assert rule in rules(d), f"{rule} did not fire"
+
+
+def test_a_umd_wrapper_that_calls_define_is_an_error(widget):
+    p = widget / "widget/widgetAssets/js/lib.js"
+    p.write_text('(function(r,f){"function"===typeof define&&define.amd?define([],f):r.x=f()})(this,function(){});')
+    assert "umd-anonymous-define" in rules(widget)
+
+
+def test_warnings_are_advisory_and_do_not_block(widget):
+    edit(widget, "edit.html", lambda s: s.replace('data-ng-model="config.title"', 'ng-model="title"'))
+    edit(widget, "view.html", lambda s: s.replace("<div class=\"openAlertCount-view\"", "<style>\n.card { color: red; }\n</style>\n<div class=\"openAlertCount-view\"", 1))
+    edit(widget, "view.controller.js", lambda s: s.replace("var pass = 0;", f"var host = '{LAB_IP}'; var pass = 0;", 1))
+    r = lint_widget_dir(widget)
+    assert r["ok"]
+    assert {"ng-model-dot-rule", "unscoped-generic-css", "lab-detail-in-widget"} <= {w["rule"] for w in r["warnings"]}
+
+
+def test_documentation_addresses_and_comments_are_not_flagged(widget):
+    edit(widget, "view.controller.js", lambda s: s.replace("var pass = 0;", f"// e.g. {LAB_IP}\n    var doc = '192.0.2.7'; var pass = 0;", 1))
+    assert "lab-detail-in-widget" not in rules(widget, "warnings")
+
+
+def test_the_installed_asset_path_form_resolves_inside_the_widget(widget):
+    edit(widget, "view.html", lambda s: s + '\n<script src="openAlertCount-1.0.0/widgetAssets/js/openAlertCount.js"></script>')
+    assert "broken-asset-path" not in rules(widget)
+
+
+# --------------------------------------------------------------------------- the tools
+
+class _Widgets:
+    def __init__(self):
+        self.deployed = None
+
+    def deploy(self, path, *, replace=True, wait=True, timeout=60.0):
+        self.deployed = path
+        return SimpleNamespace(name="openAlertCount", version="1.0.0", title="t", installed=True, draft=False, metadata={})
+
+
+def test_deploy_never_uploads_a_widget_that_has_a_lint_error(widget):
+    edit(widget, "edit.controller.js", lambda s: s.replace(
+        "angular.extend({ title: \"\", module: null, query: { logic: \"AND\", filters: [] } }, config)", "{}"))
+    c = SimpleNamespace(widgets=_Widgets())
+    out = tools.dispatch(c, "deploy_widget", {"path": str(widget), "confirm": True})
+    assert c.widgets.deployed is None
+    assert out["deployed"] is False and out["ok"] is False
+    assert any(f["rule"] == "edit-close-drops-platform-config" for f in out["lint"]["errors"])
+
+
+def test_deploy_uploads_a_clean_widget_and_reports_warnings(widget):
+    edit(widget, "view.controller.js", lambda s: s.replace("var pass = 0;", f"var host = '{LAB_IP}'; var pass = 0;", 1))
+    c = SimpleNamespace(widgets=_Widgets())
+    out = tools.dispatch(c, "deploy_widget", {"path": str(widget), "confirm": True})
+    assert c.widgets.deployed == str(widget) and out["deployed"] is True
+    assert any(w["rule"] == "lab-detail-in-widget" for w in out["lint_warnings"])
+
+
+def test_lint_and_scaffold_tools(tmp_path):
+    assert not tools.REGISTRY["lint_widget"].mutating
+    sc = tools.REGISTRY["scaffold_widget"]
+    assert sc.mutating and not sc.destructive
+    c = SimpleNamespace()
+    out = tools.dispatch(c, "scaffold_widget", {"directory": str(tmp_path / "w"), "name": "openAlertCount"})
+    assert out["lint"]["ok"] and "next" in out
+    assert tools.dispatch(c, "lint_widget", {"path": str(tmp_path / "w")})["ok"] is True
+    assert tools.dispatch(c, "lint_widget", {"path": str(tmp_path / "missing")})["ok"] is False
