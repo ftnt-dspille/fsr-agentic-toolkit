@@ -29,3 +29,24 @@ def test_default_probe_fills_required_fields():
 def test_default_probe_falls_back_when_no_required_fields():
     assert provision._default_probe([{"name": "note", "type": "text"}]) == {"name": "provision probe"}
     assert provision._default_probe(None) == {"name": "provision probe"}
+
+
+def test_probe_uses_live_schema_required_fields_when_no_fields_passed():
+    from fsr_agentic_toolkit.workflows import provision
+
+    class C:
+        def describe_module(self, module):
+            return {"fields": [{"name": "hostname", "form_type": "text", "required": True},
+                               {"name": "notes", "form_type": "richtext", "required": False}]}
+
+    assert provision._default_probe(provision._schema_fields(C(), "m")) == {"hostname": "provision-probe"}
+
+
+def test_schema_fields_tolerates_a_failing_describe():
+    from fsr_agentic_toolkit.workflows import provision
+
+    class C:
+        def describe_module(self, module):
+            raise RuntimeError("403")
+
+    assert provision._default_probe(provision._schema_fields(C(), "m")) == {"name": "provision probe"}
