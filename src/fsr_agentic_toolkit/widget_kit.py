@@ -25,11 +25,9 @@ _CONTROLLER_RE = re.compile(r"\.controller\(\s*['\"]([^'\"]+)['\"]")
 _INJECT_ARRAY_RE = re.compile(r"\.\$inject\s*=\s*\[([^\]]*)\]")
 _DASHES = re.compile("[–—]")
 _EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
-# A UMD wrapper that calls define on its AMD branch dies in the platform's RequireJS shell.
-_UMD_AMD_ACTIVE = re.compile(
-    r"""(?:["']function["']\s*===?\s*typeof\s+define|typeof\s+define\s*===?\s*["']function["'])"""
-    r"""\s*&&\s*[\w.$]*define\.amd\s*\?\s*[\w.$]*define\("""
-)
+# Any call to define() in an asset dies in the platform's RequireJS shell ("mismatched anonymous
+# define"), whatever guard wraps it: a UMD wrapper's AMD branch included.
+_DEFINE_CALL = re.compile(r"(?<![\w$.])define\s*\(")
 # `config` as the injected local: not after a dot, so `$scope.config` does not count.
 _INJECTED = r"(?<![.\w$])config\b"
 _CARRIES_CONFIG = [
@@ -75,6 +73,27 @@ def _first_line(src: str, pattern: re.Pattern[str]) -> int:
     return 1
 
 
+def _close_argument(src: str, start: int) -> str:
+    """Text inside the parentheses of the call whose ``(`` is at ``start - 1``."""
+    depth, i = 1, start
+    while i < len(src) and depth:
+        depth += {"(": 1, ")": -1}.get(src[i], 0)
+        i += 1
+    return src[start:i - 1]
+
+
+def _carried(src: str) -> tuple[bool, set[str]]:
+    """Whether $scope.config / vm.config start from the injected config, and the local names that do."""
+    scope = any(rx.search(src) for rx in _CARRIES_CONFIG[:3])
+    names: set[str] = set()
+    for _ in range(2):  # a name copied from a carried name is carried too
+        tokens = [_INJECTED] + ([r"\$scope\.config", r"\bvm\.config"] if scope else []) + sorted(map(re.escape, names))
+        rx = re.compile(r"\b(\w+)\s*=\s*(?:angular\.(?:copy|extend|merge)|Object\.assign)\s*\([^;]*?(?:"
+                        + "|".join(tokens) + r")(?![\w$]|\s*[.\[])")
+        names |= {m.group(1) for m in rx.finditer(src)}
+    return scope, names
+
+
 def edit_close_drops_config_line(src: str) -> int:
     """Line of a modal close whose result is not built from the injected ``config``, else 0.
 
@@ -83,13 +102,53 @@ def edit_close_drops_config_line(src: str) -> int:
     (``wid`` ties the save to the right widget on the dashboard). A result built from scratch
     drops them: the dashboard save matches no widget and the settings never persist, while the
     harness, unit tests and every other lint stay green.
+
+    What is checked is the argument of close(): it must reference the injected config, a
+    $scope.config that started from it, or a local copied from one of those, as a whole value
+    (``$scope.config.title`` read inside a fresh object literal does not count).
     """
     close = re.compile(r"\$uibModalInstance\s*\.\s*close\s*\(")
-    lines = src.splitlines()
-    idx = next((i for i, line in enumerate(lines) if close.search(line)), -1)
-    if idx < 0 or re.search(r"lint-allow:\s*edit-config-keys", src):
+    m = close.search(src)
+    if not m or re.search(r"lint-allow:\s*edit-config-keys", src):
         return 0
-    return 0 if any(rx.search(src) for rx in _CARRIES_CONFIG) else idx + 1
+    line = src.count("\n", 0, m.start()) + 1
+    arg = _close_argument(src, m.end())
+    scope, names = _carried(src)
+    whole = ([_INJECTED] + ([r"(?<![\w$.])\$scope\.config", r"(?<![\w$.])vm\.config"] if scope else [])
+             + [rf"(?<![\w$.]){re.escape(n)}" for n in sorted(names)])
+    ok = re.compile(r"(?:" + "|".join(whole) + r")(?![\w$]|\s*[.\[])")
+    spread_tokens = [r"config", r"\$scope\.config" if scope else None, r"vm\.config" if scope else None,
+                     *[re.escape(n) for n in sorted(names)]]
+    spread = re.compile(r"\.\.\.\s*(?:" + "|".join(t for t in spread_tokens if t) + r")(?![\w$]|\s*[.\[])")
+    if ok.search(arg) or spread.search(arg):
+        return 0
+    # A bare parameter of a wrapper (`function closeModal(result) { ...close(result) }`): follow it to
+    # the wrapper's call sites and accept it when they pass the config.
+    bare = arg.strip()
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", bare):
+        for fn in re.finditer(r"function\s+(\w+)\s*\(([^)]*)\)", src[:m.start()]):
+            params = [p.strip() for p in fn.group(2).split(",")]
+            if bare in params:
+                at = params.index(bare)
+                calls = re.finditer(r"(?<![\w$.])" + re.escape(fn.group(1)) + r"\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)", src)
+                for c in calls:
+                    if c.start() == fn.start() + len("function "):
+                        continue  # the declaration itself
+                    given = [a.strip() for a in c.group(1).split(",")]
+                    if at < len(given) and (ok.search(given[at]) or spread.search(given[at])):
+                        return 0
+    return line
+
+
+def _controller_params(src: str) -> list[str] | None:
+    """Parameters of the function named by ``X.$inject = [...]``'s owner (the same ``X``)."""
+    m = re.search(r"(\w+)\.\$inject\s*=", src)
+    if not m:
+        return None
+    fn = re.search(r"function\s+" + re.escape(m.group(1)) + r"\s*\(([^)]*)\)", src)
+    if not fn:
+        return None
+    return [p.strip() for p in fn.group(1).split(",") if p.strip()]
 
 
 def _injected_names(src: str) -> list[str] | None:
@@ -168,6 +227,24 @@ def _lint_controllers(root: Path, info: dict[str, Any] | None, rep: _Report) -> 
             rep.add("error", "inject-array", fname,
                     "the controller has no $inject array; the platform minifies widget code and "
                     "implicit injection breaks.", _first_line(src, _CONTROLLER_RE))
+        injected = _injected_names(src)
+        params = _controller_params(src)
+        if injected is not None and params is not None and _inject_mismatch(injected, params):
+            rep.add("error", "inject-param-mismatch", fname,
+                    f"$inject lists {injected} but the controller function takes {params}. Angular binds by "
+                    "position, so a missing name or a platform service ($scope, $http, ...) in the wrong "
+                    "place hands the wrong service to a parameter and the controller fails at run time.",
+                    _first_line(src, _INJECT_ARRAY_RE))
+
+
+def _inject_mismatch(injected: list[str], params: list[str]) -> bool:
+    """Counts must match; a `$`-named platform service must sit at the same position as its parameter.
+
+    Other names may be aliased (``'myService'`` injected, ``svc`` taken), which Angular allows.
+    """
+    if len(injected) != len(params):
+        return True
+    return any(a.startswith("$") and b.startswith("$") and a != b for a, b in zip(injected, params))
 
 
 def _lint_edit(root: Path, rep: _Report) -> None:
@@ -219,11 +296,15 @@ def _lint_assets(root: Path, rep: _Report) -> None:
         return
     for path in sorted(assets.rglob("*.js")):
         src = _read(path)
-        if src and _UMD_AMD_ACTIVE.search(src):
+        code = _strip_js_comments(src) if src else ""
+        # A library whose AMD branch is already neutralized (`false?define(...)`) never calls it.
+        code = re.sub(r"(?:\bfalse|\b0|!1)\s*(?:\?|&&)\s*define\s*\(", "(", code)
+        if code and _DEFINE_CALL.search(code):
             rep.add("error", "umd-anonymous-define", str(path.relative_to(root)),
-                    "a UMD wrapper that calls define on its AMD branch collides with the platform's "
-                    "RequireJS shell and aborts widget bootstrap. Use a plain global plus module.exports, "
-                    "with no AMD branch.", _first_line(src, _UMD_AMD_ACTIVE))
+                    "this asset calls define(), which collides with the platform's RequireJS shell and "
+                    "aborts widget bootstrap (a UMD wrapper's AMD branch is the usual source). Use a "
+                    "plain global plus module.exports, with no AMD branch.",
+                    _first_line(src, _DEFINE_CALL))
 
 
 def _lint_text(root: Path, rep: _Report) -> None:
@@ -312,23 +393,111 @@ def _lint_html(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
                 rep.add("error", "broken-asset-path", fname, f"references {ref}, which is not in the widget.")
 
 
+def _enclosing_object(code: str, pos: int) -> str | None:
+    """The text of the ``{...}`` literal that contains ``pos``, or None when it cannot be found."""
+    depth = 0
+    i = pos
+    while i > 0:
+        i -= 1
+        if code[i] == "}":
+            depth += 1
+        elif code[i] == "{":
+            if depth == 0:
+                break
+            depth -= 1
+    else:
+        return None
+    start, depth, j = i, 0, i
+    while j < len(code):
+        depth += {"{": 1, "}": -1}.get(code[j], 0)
+        j += 1
+        if depth == 0:
+            return code[start:j]
+    return None
+
+
+def _lint_groupby_limit(root: Path, rep: _Report) -> None:
+    """A group-by returns only 30 groups unless the request URL carries $limit, and says nothing about it."""
+    codes = {p: _strip_js_comments(_read(p) or "") for p in _js_files(root)}
+    grouping = [p for p, c in codes.items() if re.search(r"""["']groupby["']""", c, re.IGNORECASE)]
+    if grouping and not any(re.search(r"\$limit\s*=|[?&]limit=|[\"']\$limit[\"']", c) for c in codes.values()):
+        rep.add("warning", "groupby-no-limit", str(grouping[0].relative_to(root)),
+                "this widget groups with a group-by aggregate but no request carries $limit. The platform then "
+                "returns only the first 30 groups, with no error, so counts for a field with more values are "
+                "silently wrong. Put $limit=5000 in the query URL (/api/query/<module>?$limit=5000).",
+                _first_line(_read(grouping[0]) or "", re.compile(r"groupby", re.IGNORECASE)))
+
+
+def _lint_locales(root: Path, rep: _Report) -> None:
+    if not (root / "widgetAssets" / "locales" / "en.json").is_file():
+        rep.add("warning", "locales-missing", "widgetAssets/locales/en.json",
+                "the platform requests widgetAssets/locales/en.json for every widget. Without it the request is "
+                "answered with the app shell (HTML) and the console logs 'file for the \"en\" language contains "
+                "invalid JSON' on every load. Add {\"<widgetName>\": {\"TITLE\": \"...\"}}.")
+
+
+def _lint_picklist_shape(root: Path, rep: _Report) -> None:
+    """A picklist test written for REST metadata (type "picklists") never matches an Entity field (type "picklist")."""
+    for p in _js_files(root):
+        code = _strip_js_comments(_read(p) or "")
+        if re.search(r"""===?\s*["']picklists["']""", code) and not re.search(r"""(?:^|[.\s(!])type\s*===?\s*["']picklist["']""", code):
+            rep.add("warning", "picklist-type-shape", str(p.relative_to(root)),
+                    "tests for a picklist with type \"picklists\" or formType \"picklist\" only. That is the REST "
+                    "metadata shape; the edit modal's Entity fields say type \"picklist\" (singular) with no "
+                    "formType, so on an Entity field this never matches and a picklist is treated as plain text. If this "
+                    "code reads REST metadata it is right; if it reads Entity fields, accept both, and do not store "
+                    "a derived flag.", _first_line(_read(p) or "", re.compile(r"picklists")))
+            return
+
+
+def _lint_view_panel(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
+    pages = ((info or {}).get("metadata") or {}).get("pages") or []
+    if "View Panel" not in pages:
+        return
+    if not any("$state.params" in (_read(p) or "") for p in _js_files(root) if p.name != "edit.controller.js"):
+        rep.add("warning", "view-panel-no-state-params", "view.controller.js",
+                "this widget goes on a record's View Panel but never reads $state.params, so it cannot know "
+                "which record is open (module is $state.params.module, record is $state.params.id).")
+
+
 def _lint_js(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
+    # A widget that queries the API may build the body in a logic file and post it from a controller,
+    # so "does this widget query" is decided across all of its JS, and every file's bodies are checked.
+    widget_queries = any(
+        re.search(r"/api/query|API\.QUERY", _strip_js_comments(_read(q) or "")) for q in _js_files(root))
     for p in _js_files(root):
         rel = str(p.relative_to(root))
         raw = _read(p)
         if raw is None:
             continue
         code = _strip_js_comments(raw)
-        if "/api/query" in code or "API.QUERY" in code:
-            for m in re.finditer(r"\bfilters\s*:", code):
-                win = code[max(0, m.start() - 500): m.start() + 500]
-                if re.search(r"/api/query|API\.QUERY", win) and not re.search(r"\blogic\s*:", win):
-                    rep.add("error", "query-filter-no-logic", rel,
-                            "a /api/query body has `filters:` but no sibling `logic:`. Without `logic: \"AND\"` (or "
-                            "\"OR\") the platform SILENTLY DROPS the filters and returns the unfiltered result, so a "
-                            "count is wrong with no error. Add `logic` next to `filters`.",
-                            _first_line(raw, re.compile(r"\bfilters\s*:")))
-                    break
+        for m in re.finditer(r"\bfilters\s*:", code) if widget_queries else ():
+            obj = _enclosing_object(code, m.start())
+            if obj is not None and not re.search(r"\blogic\b|\.\.\.", obj):
+                rep.add("error", "query-filter-no-logic", rel,
+                        "an object with `filters:` has no `logic:` beside it, and this widget calls /api/query. "
+                        "Without `logic: \"AND\"` (or \"OR\") the platform SILENTLY DROPS the filters and returns "
+                        "the unfiltered result, so a count is wrong with no error. Add `logic` next to `filters`.",
+                        _first_line(raw, re.compile(r"\bfilters\s*:")))
+                break
+        if re.search(r"(?:\$window|window|\$location)\s*\.\s*(?:location\s*\.\s*(?:href|pathname|hash)|(?:absUrl|path|url)\s*\()", code):
+            rep.add("warning", "record-from-url", rel,
+                    "reads the page address, probably to learn which record is open. The open record is "
+                    "$state.params.module and $state.params.id; a parsed address breaks when the route changes.",
+                    _first_line(raw, re.compile(r"location")))
+        for dm in re.finditer(r"""["']?field["']?\s*:\s*["'](?:createDate|modifyDate|[A-Za-z]+Date|@timestamp)["']""", code):
+            obj = _enclosing_object(code, dm.start()) or ""
+            if re.search(r"Date\.now\(\)|getTime\(\)|/\s*1000", obj) and "toISOString" not in obj:
+                rep.add("warning", "date-filter-epoch", rel,
+                        "a date filter is built from an epoch number. The platform wants an ISO UTC string "
+                        "(new Date(ms).toISOString()): an epoch integer silently returns a count of 0 and a "
+                        "float is an HTTP 500.", _first_line(raw, re.compile(r"createDate|modifyDate|Date[\"']")))
+                break
+        if re.search(r"""operator["']?\s*:\s*["']neq["']""", code):
+            rep.add("warning", "neq-drops-empty", rel,
+                    "operator neq silently drops records whose value is empty (a field with 19 empty of 44 "
+                    "gave 15, not 34). For \"not X\" use nin, even for a single value.",
+                    _first_line(raw, re.compile(r"""["']neq["']""")))
         m = re.search(r"ACTION_TRIGGER\s*\+\s*([^;,)\n]*?(?:uuid|getEndPathName)[^;,)\n]*)", re.sub(r"//[^\n]*", "", raw), re.IGNORECASE)
         if m:
             rep.add("error", "trigger-endpoint-misuse", rel,
@@ -418,6 +587,60 @@ def _widget_root(path: Path) -> Path | None:
     return None
 
 
+def _next_version(version: str, part: str) -> str:
+    major, minor, patch = (int(x) for x in version.split("."))
+    if part == "major":
+        return f"{major + 1}.0.0"
+    if part == "minor":
+        return f"{major}.{minor + 1}.0"
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def bump_widget_dir(path: str | Path, part: str = "patch") -> dict[str, Any]:
+    """Raise a widget folder's version and rename both controllers to match, in every file.
+
+    Rewrites ``info.json`` and each ``<name><digits>DevCtrl`` / ``edit<Name><digits>DevCtrl`` reference
+    (controller files and templates), so the version and the names never drift. Refuses a ``.tgz``
+    and a widget whose controller names do not already match its version.
+    """
+    if part not in ("patch", "minor", "major"):
+        raise ValueError("part must be patch, minor or major")
+    p = Path(path).expanduser()
+    root = _widget_root(p) if p.is_dir() else None
+    if root is None:
+        raise ValueError(f"{p} is not a widget folder; bump needs the folder, not a .tgz")
+    info_path = root / "info.json"
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    name, old = info["name"], info["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", old):
+        raise ValueError(f"version {old!r} is not major.minor.patch")
+    new = _next_version(old, part)
+    pairs = [
+        (derive_controller_name(name, old), derive_controller_name(name, new)),
+        (derive_edit_controller_name(name, old), derive_edit_controller_name(name, new)),
+    ]
+    for ctrl in ("view.controller.js", "edit.controller.js"):
+        f = root / ctrl
+        if f.is_file() and not any(o in f.read_text(encoding="utf-8") for o, _ in pairs):
+            raise ValueError(f"{ctrl} controller names are out of step with version {old}; fix them first")
+    changed = []
+    for f in sorted(root.rglob("*")):
+        if f.suffix not in (".js", ".html") or not f.is_file() or "node_modules" in f.parts:
+            continue
+        text = f.read_text(encoding="utf-8")
+        out = text
+        for o, n in pairs:
+            out = re.sub(rf"\b{re.escape(o)}\b", n, out)
+        if out != text:
+            f.write_text(out, encoding="utf-8")
+            changed.append(str(f.relative_to(root)))
+    info_path.write_text(
+        re.sub(r'("version"\s*:\s*")[^"]+(")', rf"\g<1>{new}\g<2>", info_path.read_text(encoding="utf-8"), count=1),
+        encoding="utf-8",
+    )
+    return {"name": name, "from": old, "to": new, "files": ["info.json", *changed]}
+
+
 def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     """Lint a widget folder (or the repo that holds ``widget/``) or a packaged ``.tgz``.
 
@@ -448,6 +671,10 @@ def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     _lint_assets(root, rep)
     _lint_html(root, info, rep)
     _lint_js(root, info, rep)
+    _lint_view_panel(root, info, rep)
+    _lint_locales(root, rep)
+    _lint_groupby_limit(root, rep)
+    _lint_picklist_shape(root, rep)
     _lint_css_and_hygiene(root, rep)
     _lint_text(root, rep)
     return {"ok": not rep.errors, "errors": rep.errors, "warnings": rep.warnings, "root": str(root)}
@@ -500,11 +727,30 @@ _LOGIC = """"use strict";
     return v;
   }
 
+  // The filter builder saves a condition the moment it is added, even with no value picked. Sent as is,
+  // `eq ""` matches nothing and the tile reads as "no records" with no hint why. A condition with no
+  // value is ignored (an "is null" test needs none), and a group left empty is dropped.
+  function isIncomplete(f) {
+    if (String(f.operator || "").toLowerCase() === "isnull") return false;
+    var v = f.value;
+    return v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+  }
+  function dropIncomplete(filters) {
+    var out = [];
+    filters.forEach(function (f) {
+      if (f && Array.isArray(f.filters)) {
+        var inner = dropIncomplete(f.filters);
+        if (inner.length) { var g = {}; Object.keys(f).forEach(function (k) { g[k] = f[k]; }); g.filters = inner; out.push(g); }
+      } else if (f && !isIncomplete(f)) out.push(f);
+    });
+    return out;
+  }
+
   // The filter group the platform's filter builder saves: {logic, filters}.
   function normalizeQuery(q) {
     var out = q && typeof q === "object" ? cloneClean(q) : {};
     out.logic = out.logic === "OR" ? "OR" : "AND";
-    out.filters = Array.isArray(out.filters) ? out.filters : [];
+    out.filters = dropIncomplete(Array.isArray(out.filters) ? out.filters : []);
     return out;
   }
 
@@ -745,6 +991,15 @@ _EDIT_HTML = """<!-- Copyright start
 </form>
 """
 
+# The platform asks every widget for widgetAssets/locales/en.json. Without the file it is served the app
+# shell (HTML), and logs 'file for the "en" language contains invalid JSON' on every load.
+_LOCALE = """{
+  "__NAME__": {
+    "TITLE": "__TITLE__"
+  }
+}
+"""
+
 _LOGIC_TEST = """"use strict";
 // Runs with plain jest: `npx jest` in this folder. No Angular, no appliance.
 const L = require("../widget/widgetAssets/js/__NAME__.js");
@@ -764,6 +1019,18 @@ describe("buildCountQuery", () => {
   test("drops Angular bookkeeping keys from the filters", () => {
     const q = L.buildCountQuery({ module: "alerts", query: { filters: [{ field: "a", operator: "eq", value: 1, $$hashKey: "x" }] } });
     expect(q.filters).toEqual([{ field: "a", operator: "eq", value: 1 }]);
+  });
+});
+
+describe("incomplete filter conditions", () => {
+  test("a condition with no value is ignored, an is-null test is kept, an emptied group is dropped", () => {
+    const q = L.buildCountQuery({ module: "alerts", query: { filters: [
+      { field: "type", operator: "eq", value: "" },
+      { field: "sev", operator: "eq", value: "/api/3/picklists/x" },
+      { field: "src", operator: "isnull", value: "" },
+      { logic: "OR", filters: [{ field: "a", operator: "in", value: [] }] },
+    ] } });
+    expect(q.filters.map((f) => f.field)).toEqual(["sev", "src"]);
   });
 });
 
@@ -824,6 +1091,7 @@ def scaffold_widget_dir(directory: str | Path, name: str, title: str) -> dict[st
         "widget/edit.controller.js": _EDIT_CTRL,
         f"widget/widgetAssets/js/{name}.js": _LOGIC,
         f"tests/{name}.logic.test.js": _LOGIC_TEST,
+        "widget/widgetAssets/locales/en.json": _LOCALE,
         "package.json": _PACKAGE_JSON,
     }
     written = []

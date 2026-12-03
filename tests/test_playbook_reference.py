@@ -1,6 +1,7 @@
 """playbook_yaml_reference: the authoring reference is reachable without a shell."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -59,7 +60,10 @@ def test_unknown_topic_lists_topics():
 _FW_DOC = Path.home() / "PycharmProjects/fsr-playbook-framework/docs/AUTHORING.md"
 
 
-@pytest.mark.skipif(not _FW_DOC.exists(), reason="framework checkout not present")
+# A local check against whatever branch the framework checkout is on, so CI (no checkout) and the
+# pre-push hook (which mirrors CI: TOOLKIT_LIKE_CI=1) skip it.
+@pytest.mark.skipif(not _FW_DOC.exists() or bool(os.environ.get("TOOLKIT_LIKE_CI")),
+                    reason="framework checkout not present, or running like CI")
 def test_bundled_reference_matches_framework_doc():
     from importlib.resources import files
 

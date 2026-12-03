@@ -100,6 +100,8 @@ def test_destructive_tools_are_exactly_the_documented_set():
         "delete_record",
         "delete_module",
         "deploy_widget",
+        "delete_dashboard",
+        "update_view_layout",
         "delete_schedule",
         "publish_module_changes",
         # privilege-raising, so confirm-gated like the deletes:
