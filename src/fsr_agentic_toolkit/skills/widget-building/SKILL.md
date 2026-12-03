@@ -225,6 +225,10 @@ warning and failed request that traces to your widget's scripts, with the reques
 request or console error from your widget makes `ok` false, even when the tile looks right (a design
 that sends a request it expects to fail shows a red error to every user who opens the console).
 Errors from other widgets on the page are listed apart and are not yours to fix.
+Open `settings_screenshot` and read it: every label and value must be readable. FortiSOAR's default
+theme is dark, so a section wrapped in a light-background class (`panel`, `well`, `card`, `bg-white`,
+or your own CSS with a fixed light background) shows pale text on white. Use plain `div`s with the
+form classes the scaffold uses and no fixed colors, then render again.
 To test saved settings, write them to the placement first (if `tools` does not list `update_dashboard`, read the dashboard with pyfsr `client.get('/api/3/dashboard/<uuid>')`, change the tile's config in place keeping its `wid`, and `client.put` the whole record back to the same path; the collection is singular, `/api/3/dashboard`) (`update_dashboard` with
 `set_widget_config`, keeping the `wid`), then render. That checks the view with those settings; it
 does not check what your edit form saves, so still read the edit controller against section 4a.
