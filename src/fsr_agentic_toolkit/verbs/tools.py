@@ -620,7 +620,7 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     try:
         known = [getattr(o, "operation", None) or (o.get("operation") if isinstance(o, dict) else None)
                  for o in client.connectors.operations(connector)]
-    except Exception:
+    except Exception:  # noqa: BLE001 -- an unlistable connector skips the check; execute reports its own error
         known = []
     known = [k for k in known if k]
     if known and operation not in known:
