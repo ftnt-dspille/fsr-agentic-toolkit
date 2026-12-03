@@ -427,3 +427,12 @@ def test_the_error_names_the_line_of_the_object_that_lacks_logic_not_the_first_f
     found = [e for e in lint_widget_dir(widget)["errors"] if e["rule"] == "query-filter-no-logic"]
     assert found and found[0]["line"] == before + 2
     assert "{ filters: [] }" in found[0]["message"]
+
+
+def test_scaffold_returns_absolute_directory(tmp_path, monkeypatch):
+    # The MCP server's working folder is not the agent's: a relative path must come back absolute,
+    # so the agent can find the files it asked for.
+    monkeypatch.chdir(tmp_path)
+    out = scaffold_widget_dir("relWidget", "relWidget", "Rel")
+    assert Path(out["directory"]).is_absolute()
+    assert Path(out["directory"]) == (tmp_path / "relWidget").resolve()

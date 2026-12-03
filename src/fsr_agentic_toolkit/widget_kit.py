@@ -1074,7 +1074,8 @@ def scaffold_widget_dir(directory: str | Path, name: str, title: str) -> dict[st
     """
     if not NAME_RE.match(name or ""):
         raise ValueError("name must be camelCase letters and digits, starting lowercase, for example 'openAlertCount'")
-    dest = Path(directory).expanduser()
+    # Absolute, because a relative path resolves against the MCP server's folder, not the agent's.
+    dest = Path(directory).expanduser().resolve()
     if dest.exists() and any(dest.iterdir()):
         raise ValueError(f"{dest} is not empty; scaffold into an empty or new directory")
     title = (title or name).strip()
