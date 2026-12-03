@@ -135,7 +135,7 @@ Both of these passed lint, jest and an independent API count, and failed on a re
   dark theme: do not draw an empty bar as a full white one. Order a picklist by its own order
   (severity: Critical, High, Medium, Low), not by count.
 - The platform's own default layouts cannot be saved in place (Save is disabled for them). To put a
-  record-page widget on one, use "Save as New Template", or `update_view_layout` on a custom template.
+  record-page widget on one, use "Save as New Template", or `update_view_layout` on a custom template when `tools` lists it.
 
 ## 4b. A widget on a record's page (View Panel) is told which record it is on
 
@@ -211,7 +211,7 @@ has the version you are deploying (it says `bumped_from`), so a redeploy after a
 A new version installs beside the old one. A placement's type names a version (`<name>-<version>`),
 but a page was seen loading only the newest installed version's scripts for a tile that named an older
 one: do not assume the old row runs old code. `verify_widget` with `render: true` reports
-`versions_loaded`; place the new version and remove the old row (`update_dashboard` with `remove_widget`).
+`versions_loaded`; place the new version and remove the old row (`update_dashboard` with `remove_widget` (if `tools` does not list `update_dashboard`, read the dashboard with pyfsr `client.get('/api/3/dashboard/<uuid>')`, change the tile's config in place keeping its `wid`, and `client.put` the whole record back to the same path; the collection is singular, `/api/3/dashboard`)).
 
 ## See it on the page: `verify_widget` with `render: true`
 
@@ -225,7 +225,7 @@ warning and failed request that traces to your widget's scripts, with the reques
 request or console error from your widget makes `ok` false, even when the tile looks right (a design
 that sends a request it expects to fail shows a red error to every user who opens the console).
 Errors from other widgets on the page are listed apart and are not yours to fix.
-To test saved settings, write them to the placement first (`update_dashboard` with
+To test saved settings, write them to the placement first (if `tools` does not list `update_dashboard`, read the dashboard with pyfsr `client.get('/api/3/dashboard/<uuid>')`, change the tile's config in place keeping its `wid`, and `client.put` the whole record back to the same path; the collection is singular, `/api/3/dashboard`) (`update_dashboard` with
 `set_widget_config`, keeping the `wid`), then render. That checks the view with those settings; it
 does not check what your edit form saves, so still read the edit controller against section 4a.
 Needs the optional extra: `pip install 'fsr-agentic-toolkit[render]'` and `playwright install chromium`.
