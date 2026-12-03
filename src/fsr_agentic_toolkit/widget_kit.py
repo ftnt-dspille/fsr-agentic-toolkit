@@ -416,6 +416,18 @@ def _enclosing_object(code: str, pos: int) -> str | None:
     return None
 
 
+def _lint_groupby_limit(root: Path, rep: _Report) -> None:
+    """A group-by returns only 30 groups unless the request URL carries $limit, and says nothing about it."""
+    codes = {p: _strip_js_comments(_read(p) or "") for p in _js_files(root)}
+    grouping = [p for p, c in codes.items() if re.search(r"""["']groupby["']""", c, re.IGNORECASE)]
+    if grouping and not any(re.search(r"\$limit\s*=|[?&]limit=|[\"']\$limit[\"']", c) for c in codes.values()):
+        rep.add("warning", "groupby-no-limit", str(grouping[0].relative_to(root)),
+                "this widget groups with a group-by aggregate but no request carries $limit. The platform then "
+                "returns only the first 30 groups, with no error, so counts for a field with more values are "
+                "silently wrong. Put $limit=5000 in the query URL (/api/query/<module>?$limit=5000).",
+                _first_line(_read(grouping[0]) or "", re.compile(r"groupby", re.IGNORECASE)))
+
+
 def _lint_locales(root: Path, rep: _Report) -> None:
     if not (root / "widgetAssets" / "locales" / "en.json").is_file():
         rep.add("warning", "locales-missing", "widgetAssets/locales/en.json",
@@ -607,6 +619,7 @@ def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     _lint_js(root, info, rep)
     _lint_view_panel(root, info, rep)
     _lint_locales(root, rep)
+    _lint_groupby_limit(root, rep)
     _lint_picklist_shape(root, rep)
     _lint_css_and_hygiene(root, rep)
     _lint_text(root, rep)

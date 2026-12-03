@@ -354,3 +354,10 @@ def test_the_scaffold_logic_ignores_a_filter_condition_with_no_value():
         out = subprocess.run([node, "-e", js, str(Path(tmp) / "w/widget/widgetAssets/js/openAlertCount.js")],
                              capture_output=True, text=True, check=True).stdout.strip()
     assert out == '["sev","src"]'
+
+
+def test_a_group_by_with_no_limit_in_the_request_is_warned_because_the_platform_stops_at_30_groups(widget):
+    edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s + '\nvar agg = { operator: "groupby", field: "type", alias: "grp" };\n')
+    assert "groupby-no-limit" in rules(widget, "warnings")
+    edit(widget, "view.controller.js", lambda s: s.replace("var pass = 0;", 'var u = "/api/query/alerts?$limit=5000"; var pass = 0;'))
+    assert "groupby-no-limit" not in rules(widget, "warnings")

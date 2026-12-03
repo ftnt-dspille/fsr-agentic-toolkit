@@ -75,7 +75,10 @@ coding. Facts that bite:
   config: decide at query time, and if a group-by comes back 400/500, retry once with the other form.
 - `describe_module` shows 16 fields at a time (it reports `field_count`); page it with `offset`, or
   ask `survey_box` for the fields you care about.
-- Aggregates silently truncate at 5000 on group-by results.
+- **A group-by returns only its first 30 groups unless the request URL carries `$limit`**, and it
+  says nothing: counts for those groups are wrong and the rest are missing (a field with 43
+  values summed to 31 of 44 records). Post to `/api/query/<module>?$limit=5000`, in the URL, not in
+  the body. Even then results are cut at 5000 groups; `count_by` does both and flags the cut.
 - The module list in an edit form comes from `appModulesService.load(true)` (items have
   `.type`, `.name`, `.system`). A module's picklist fields and their values come from
   `GET api/3/model_metadatas?type=<module>&$relationships=true` (without `$relationships=true` it

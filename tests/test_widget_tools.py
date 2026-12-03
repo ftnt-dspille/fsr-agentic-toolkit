@@ -229,3 +229,11 @@ def test_deploy_does_not_leave_its_package_in_the_source_folder(tmp_path):
     _h_deploy_widget(SimpleNamespace(widgets=_Widgets()), path=str(tmp_path / "w"))
     assert not list((tmp_path / "w" / "widget").glob("openAlertCount-*.tgz"))
     assert (tmp_path / "w" / "widget" / "mine.tgz").exists(), "a file that was there before is never deleted"
+
+
+def test_count_by_asks_for_every_group_because_the_platform_returns_only_30_by_default():
+    from fsr_agentic_toolkit.query_tools import _h_count_by
+
+    c = _GroupClient([{"grp": "a", "total": 1}], [{"name": "type", "type": "string", "form_type": "text"}])
+    _h_count_by(c, module="alerts", field="type")
+    assert "$limit=5000" in c.sent[0], c.sent[0]
