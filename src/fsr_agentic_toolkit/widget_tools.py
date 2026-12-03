@@ -7,6 +7,7 @@ refuses to upload anything that fails it. ``verify_widget`` reads the install ba
 """
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from typing import Any
 from pyfsr.projection import to_jsonable
 
 from .spec import ToolSpec, _obj
-from .widget_kit import _widget_root, lint_widget_dir, scaffold_widget_dir
+from .widget_kit import _widget_root, bump_widget_dir, lint_widget_dir, scaffold_widget_dir
 
 
 def _h_find_widgets(client, *, query: str = "", limit: int = 20) -> Any:
@@ -51,11 +52,38 @@ def _h_scaffold_widget(client, *, directory: str, name: str, title: str = "") ->
     return out
 
 
-def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float = 60.0) -> Any:
+def _h_bump_widget(client, *, path: str, part: str = "patch") -> Any:
+    """Raise the widget's version and rename its controllers to match. Writes files only."""
+    out = bump_widget_dir(path, part)
+    out["next"] = "call lint_widget, then deploy_widget (it installs the new version beside the old one)"
+    return out
+
+
+def _auto_bump(client, target: Path, bump: str) -> dict[str, Any]:
+    """Bump a folder before upload when asked to, or (auto) when the box already has its version."""
+    if bump == "none" or not target.is_dir():
+        return {}
+    root = _widget_root(target)
+    if root is None:
+        return {}
+    info = json.loads((root / "info.json").read_text(encoding="utf-8"))
+    if bump == "auto":
+        have = {r.version for r in client.widgets.list(name=info["name"])}
+        if info["version"] not in have:
+            return {}
+        bump = "patch"
+    done = bump_widget_dir(root, bump)
+    return {"bumped_from": done["from"]}
+
+
+def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float = 60.0, bump: str = "auto") -> Any:
     """Lint, then pack (a folder) or take (a .tgz), upload, publish and wait until it is live.
 
     A widget with any lint error is never uploaded: it comes back with the findings instead.
     """
+    if bump not in ("auto", "none", "patch", "minor", "major"):
+        raise ValueError("bump must be auto, none, patch, minor or major")
+    bumped = _auto_bump(client, Path(path).expanduser(), bump)
     lint = lint_widget_dir(path)
     if not lint["ok"]:
         return {"deployed": False, "ok": False, "lint": lint,
@@ -76,6 +104,7 @@ def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float 
                     f.unlink(missing_ok=True)
     out = _record(rec)
     out["deployed"] = True
+    out.update(bumped)
     if lint["warnings"]:
         out["lint_warnings"] = lint["warnings"]
     out["next"] = (f"call verify_widget {{name: \"{out['name']}\", expect_version: \"{out['version']}\"}} to "
@@ -185,6 +214,18 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _h_lint_widget,
     ),
     ToolSpec(
+        "bump_widget",
+        "Raise a widget folder's version (patch, minor or major) and rename both controllers to match, in "
+        "every file. Never edit a version or a controller name by hand: they must move together or the "
+        "widget breaks on the box. deploy_widget does this by itself when the box already has the version; "
+        "call this to choose a minor or major bump or to bump before a release.",
+        _obj({"path": {"type": "string", "description": "Widget folder (or the repo holding widget/)."},
+              "part": {"type": "string", "enum": ["patch", "minor", "major"], "description": "Default patch."}},
+             ["path"]),
+        _h_bump_widget,
+        mutating=True,
+    ),
+    ToolSpec(
         "deploy_widget",
         "Install a widget on the appliance: pass a widget folder (it is packed first) or a .tgz. "
         "Runs lint_widget first and uploads nothing that has a lint error (the findings come "
@@ -193,7 +234,10 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "customer or demo box. Follow with verify_widget.",
         _obj({"path": {"type": "string", "description": "Widget folder or .tgz on this machine."},
               "replace": {"type": "boolean", "description": "Replace an existing same-version install (default true)."},
-              "timeout": {"type": "number", "description": "Max seconds to wait for it to go live (default 60)."}},
+              "timeout": {"type": "number", "description": "Max seconds to wait for it to go live (default 60)."},
+              "bump": {"type": "string", "enum": ["auto", "none", "patch", "minor", "major"],
+                       "description": "auto (default): raise the patch version first when the box already has "
+                                      "this version, so you never edit a version by hand. none: deploy as is."}},
              ["path"]),
         _h_deploy_widget,
         mutating=True,

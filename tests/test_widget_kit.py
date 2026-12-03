@@ -162,6 +162,9 @@ class _Widgets:
     def __init__(self):
         self.deployed = None
 
+    def list(self, *, installed=None, name=None):
+        return []
+
     def deploy(self, path, *, replace=True, wait=True, timeout=60.0):
         self.deployed = path
         return SimpleNamespace(name="openAlertCount", version="1.0.0", title="t", installed=True, draft=False, metadata={})
@@ -361,3 +364,47 @@ def test_a_group_by_with_no_limit_in_the_request_is_warned_because_the_platform_
     assert "groupby-no-limit" in rules(widget, "warnings")
     edit(widget, "view.controller.js", lambda s: s.replace("var pass = 0;", 'var u = "/api/query/alerts?$limit=5000"; var pass = 0;'))
     assert "groupby-no-limit" not in rules(widget, "warnings")
+
+
+# ------------------------------------------------------------------ bumping a version without hand edits
+
+def names_in(widget: Path) -> set[str]:
+    out = set()
+    for f in ("view.controller.js", "edit.controller.js"):
+        out |= set(re.findall(r"\b(?:openAlertCount|editOpenAlertCount)\d+DevCtrl\b", (widget / "widget" / f).read_text()))
+    return out
+
+
+@pytest.mark.parametrize("part,new,digits", [("patch", "1.0.1", "101"), ("minor", "1.1.0", "110"), ("major", "2.0.0", "200")])
+def test_bump_rewrites_the_version_and_every_controller_name_together_and_stays_lint_clean(widget, part, new, digits):
+    from fsr_agentic_toolkit.widget_kit import bump_widget_dir
+
+    out = bump_widget_dir(widget, part)
+    assert out["from"] == "1.0.0" and out["to"] == new
+    assert f'"version": "{new}"' in (widget / "widget/info.json").read_text()
+    assert names_in(widget) == {f"openAlertCount{digits}DevCtrl", f"editOpenAlertCount{digits}DevCtrl"}
+    assert not re.search(r"lertCount100DevCtrl", "".join(p.read_text() for p in (widget / "widget").glob("*.*")))
+    r = lint_widget_dir(widget)
+    assert r["ok"] and r["errors"] == []
+
+
+def test_bump_also_rewrites_an_ng_controller_reference_in_the_html_and_refuses_a_bad_part(widget):
+    from fsr_agentic_toolkit.widget_kit import bump_widget_dir
+
+    edit(widget, "view.html", lambda s: s.replace('<div class="openAlertCount-view"', '<div data-ng-controller="openAlertCount100DevCtrl" class="openAlertCount-view"', 1))
+    bump_widget_dir(widget, "patch")
+    assert "openAlertCount101DevCtrl" in (widget / "widget/view.html").read_text()
+    with pytest.raises(ValueError, match="part must be"):
+        bump_widget_dir(widget, "huge")
+
+
+def test_bump_refuses_a_tgz_and_a_widget_whose_controller_names_are_already_out_of_step(widget, tmp_path):
+    from fsr_agentic_toolkit.widget_kit import bump_widget_dir
+
+    edit(widget, "view.controller.js", lambda s: s.replace("openAlertCount100DevCtrl", "openAlertCount999DevCtrl"))
+    with pytest.raises(ValueError, match="out of step"):
+        bump_widget_dir(widget, "patch")
+    tgz = tmp_path / "w.tgz"
+    tgz.write_bytes(b"x")
+    with pytest.raises(ValueError, match="folder"):
+        bump_widget_dir(tgz, "patch")

@@ -587,6 +587,60 @@ def _widget_root(path: Path) -> Path | None:
     return None
 
 
+def _next_version(version: str, part: str) -> str:
+    major, minor, patch = (int(x) for x in version.split("."))
+    if part == "major":
+        return f"{major + 1}.0.0"
+    if part == "minor":
+        return f"{major}.{minor + 1}.0"
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def bump_widget_dir(path: str | Path, part: str = "patch") -> dict[str, Any]:
+    """Raise a widget folder's version and rename both controllers to match, in every file.
+
+    Rewrites ``info.json`` and each ``<name><digits>DevCtrl`` / ``edit<Name><digits>DevCtrl`` reference
+    (controller files and templates), so the version and the names never drift. Refuses a ``.tgz``
+    and a widget whose controller names do not already match its version.
+    """
+    if part not in ("patch", "minor", "major"):
+        raise ValueError("part must be patch, minor or major")
+    p = Path(path).expanduser()
+    root = _widget_root(p) if p.is_dir() else None
+    if root is None:
+        raise ValueError(f"{p} is not a widget folder; bump needs the folder, not a .tgz")
+    info_path = root / "info.json"
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    name, old = info["name"], info["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", old):
+        raise ValueError(f"version {old!r} is not major.minor.patch")
+    new = _next_version(old, part)
+    pairs = [
+        (derive_controller_name(name, old), derive_controller_name(name, new)),
+        (derive_edit_controller_name(name, old), derive_edit_controller_name(name, new)),
+    ]
+    for ctrl in ("view.controller.js", "edit.controller.js"):
+        f = root / ctrl
+        if f.is_file() and not any(o in f.read_text(encoding="utf-8") for o, _ in pairs):
+            raise ValueError(f"{ctrl} controller names are out of step with version {old}; fix them first")
+    changed = []
+    for f in sorted(root.rglob("*")):
+        if f.suffix not in (".js", ".html") or not f.is_file() or "node_modules" in f.parts:
+            continue
+        text = f.read_text(encoding="utf-8")
+        out = text
+        for o, n in pairs:
+            out = re.sub(rf"\b{re.escape(o)}\b", n, out)
+        if out != text:
+            f.write_text(out, encoding="utf-8")
+            changed.append(str(f.relative_to(root)))
+    info_path.write_text(
+        re.sub(r'("version"\s*:\s*")[^"]+(")', rf"\g<1>{new}\g<2>", info_path.read_text(encoding="utf-8"), count=1),
+        encoding="utf-8",
+    )
+    return {"name": name, "from": old, "to": new, "files": ["info.json", *changed]}
+
+
 def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     """Lint a widget folder (or the repo that holds ``widget/``) or a packaged ``.tgz``.
 

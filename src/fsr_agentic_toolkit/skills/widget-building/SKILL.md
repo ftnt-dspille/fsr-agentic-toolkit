@@ -200,3 +200,13 @@ A widget that renders proves only that it drew.
 - No lab IPs, hostnames, credentials or capture dates in files that ship. Credentials come
   from the env loader (`FortiSOAR.from_env_file`), never hand-parsed.
 - Commit as the user, no AI attribution lines.
+
+
+## Versions: never edit them by hand
+
+The version in `info.json` and the two controller names (`<name><digits>DevCtrl`, `edit<Name><digits>DevCtrl`)
+must move together; a hand edit that misses one breaks the widget on the box. Call `bump_widget`
+(patch, minor or major). `deploy_widget` also bumps the patch version by itself when the box already
+has the version you are deploying (it says `bumped_from`), so a redeploy after a fix needs no extra step.
+A new version installs beside the old one, and a dashboard placement pins the version in its type:
+place the new version and remove the old row (`update_dashboard` with `remove_widget`).
