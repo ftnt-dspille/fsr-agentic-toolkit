@@ -194,3 +194,99 @@ def test_lint_and_scaffold_tools(tmp_path):
     assert out["lint"]["ok"] and "next" in out
     assert tools.dispatch(c, "lint_widget", {"path": str(tmp_path / "w")})["ok"] is True
     assert tools.dispatch(c, "lint_widget", {"path": str(tmp_path / "missing")})["ok"] is False
+
+
+# ------------------------------- gaps found by mutation-testing the published lint (one bug at a time)
+
+def test_closing_with_a_hand_built_object_is_an_error_even_when_config_is_carried_elsewhere(widget):
+    # The scaffold starts $scope.config from the injected config, so a file-wide "carries config"
+    # check passes; the bug is what close() receives.
+    edit(widget, "edit.controller.js", lambda s: s.replace(
+        "$uibModalInstance.close($scope.config);",
+        "$uibModalInstance.close({ title: $scope.config.title, module: $scope.config.module });"))
+    assert "edit-close-drops-platform-config" in rules(widget)
+
+
+@pytest.mark.parametrize("close,ok", [
+    ("var out = { title: $scope.config.title }; $uibModalInstance.close(out);", False),
+    ("var out = angular.copy($scope.config); out.x = 1; $uibModalInstance.close(out);", True),
+    ("var base = angular.copy(config); $uibModalInstance.close(angular.extend(base, { x: 1 }));", True),
+    ("$uibModalInstance.close(angular.extend({}, config, { x: 1 }));", True),
+    ("$uibModalInstance.close({ ...$scope.config, x: 1 });", True),
+    ("$uibModalInstance.close(config);", True),
+])
+def test_close_argument_forms_with_config_carried_in_the_scaffold(widget, close, ok):
+    edit(widget, "edit.controller.js", lambda s: s.replace("$uibModalInstance.close($scope.config);", close))
+    assert ("edit-close-drops-platform-config" not in rules(widget)) is ok
+
+
+@pytest.mark.parametrize("src", [
+    "(function(r,f){ if (typeof define === 'function' && define.amd) { define([], f); } r.x=f(); })(this,function(){});",
+    "(function(r,f){ if (typeof define === 'function' && define.amd) define(['a'], f); })(this,function(){});",
+    "define(function(){ return {}; });",
+])
+def test_any_define_call_in_an_asset_is_an_error(widget, src):
+    (widget / "widget/widgetAssets/js/lib.js").write_text(src)
+    assert "umd-anonymous-define" in rules(widget)
+
+
+def test_a_define_word_in_a_comment_or_property_is_not_flagged(widget):
+    (widget / "widget/widgetAssets/js/lib.js").write_text(
+        "// do not call define( here\nvar o = { define: 1 }; o.define(2); function define2(){}\n")
+    assert "umd-anonymous-define" not in rules(widget)
+
+
+def test_a_query_body_in_a_logic_file_without_logic_is_an_error_when_the_widget_queries(widget):
+    # The scaffold keeps the body in the logic file and the URL in the controller.
+    edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s.replace("      logic: c.query.logic,\n", ""))
+    assert "query-filter-no-logic" in rules(widget)
+
+
+def test_filters_with_logic_in_a_logic_file_are_clean_and_unrelated_logic_nearby_does_not_hide_it(widget):
+    assert "query-filter-no-logic" not in rules(widget)
+    # `logic` appears nearby, but not in the same object as `filters`.
+    edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s.replace(
+        "      logic: c.query.logic,\n", "").replace(
+        "  function buildCountQuery(config) {", "  var logic = 'AND';\n  function buildCountQuery(config) {"))
+    assert "query-filter-no-logic" in rules(widget)
+
+
+def test_inject_names_must_match_the_function_parameters_in_order(widget):
+    edit(widget, "view.controller.js", lambda s: s.replace(
+        '["$scope", "$http", "$timeout", "$window", "API", "config"]',
+        '["$scope", "$http", "$window", "$timeout", "API", "config"]'))
+    assert "inject-param-mismatch" in rules(widget)
+
+
+def test_a_missing_inject_name_is_a_mismatch(widget):
+    edit(widget, "edit.controller.js", lambda s: s.replace('"$uibModalInstance", ', "", 1))
+    assert "inject-param-mismatch" in rules(widget)
+
+
+def test_the_neq_operator_is_a_warning_because_it_drops_records_with_an_empty_value(widget):
+    edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s.replace(
+        "filters: c.query.filters,",
+        'filters: c.query.filters.concat([{ field: "status.itemValue", operator: "neq", value: "Closed" }]),'))
+    assert "neq-drops-empty" in rules(widget, "warnings")
+    assert "neq-drops-empty" not in rules(widget, "errors")
+
+
+def test_an_aliased_service_parameter_is_fine_and_a_neutralized_amd_branch_is_not_flagged(widget):
+    edit(widget, "view.controller.js", lambda s: s.replace('"API", "config"]', '"API", "config", "someService"]').replace(
+        "$window, API, config)", "$window, API, config, svc)"))
+    assert "inject-param-mismatch" not in rules(widget)
+    (widget / "widget/widgetAssets/js/lib.js").write_text(
+        '!function(e,t){"object"==typeof exports?t(exports):false?define(["exports"],t):t(e.x={})}(this,function(){});')
+    assert "umd-anonymous-define" not in rules(widget)
+
+
+@pytest.mark.parametrize("arg,ok", [("$scope.config", True), ("{ title: 'x' }", False)])
+def test_a_close_wrapper_is_judged_by_what_its_callers_pass(tmp_path, arg, ok):
+    d = tmp_path / "w"
+    scaffold_widget_dir(d, "openAlertCount", "Open Alert Count")
+    wrapper = (
+        "function closeModal(result, dismiss) { if (dismiss) { $uibModalInstance.dismiss('cancel'); }"
+        " else { $uibModalInstance.close(result); } }\n    $scope.save = function () { return closeModal(%s, false); };")
+    edit(d, "edit.controller.js", lambda s: re.sub(
+        r"\$scope\.save = function \(\) \{[^}]*\};", lambda _: wrapper % arg, s, count=1, flags=re.DOTALL))
+    assert ("edit-close-drops-platform-config" not in rules(d)) is ok

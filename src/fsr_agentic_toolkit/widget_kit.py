@@ -25,11 +25,9 @@ _CONTROLLER_RE = re.compile(r"\.controller\(\s*['\"]([^'\"]+)['\"]")
 _INJECT_ARRAY_RE = re.compile(r"\.\$inject\s*=\s*\[([^\]]*)\]")
 _DASHES = re.compile("[–—]")
 _EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
-# A UMD wrapper that calls define on its AMD branch dies in the platform's RequireJS shell.
-_UMD_AMD_ACTIVE = re.compile(
-    r"""(?:["']function["']\s*===?\s*typeof\s+define|typeof\s+define\s*===?\s*["']function["'])"""
-    r"""\s*&&\s*[\w.$]*define\.amd\s*\?\s*[\w.$]*define\("""
-)
+# Any call to define() in an asset dies in the platform's RequireJS shell ("mismatched anonymous
+# define"), whatever guard wraps it: a UMD wrapper's AMD branch included.
+_DEFINE_CALL = re.compile(r"(?<![\w$.])define\s*\(")
 # `config` as the injected local: not after a dot, so `$scope.config` does not count.
 _INJECTED = r"(?<![.\w$])config\b"
 _CARRIES_CONFIG = [
@@ -75,6 +73,27 @@ def _first_line(src: str, pattern: re.Pattern[str]) -> int:
     return 1
 
 
+def _close_argument(src: str, start: int) -> str:
+    """Text inside the parentheses of the call whose ``(`` is at ``start - 1``."""
+    depth, i = 1, start
+    while i < len(src) and depth:
+        depth += {"(": 1, ")": -1}.get(src[i], 0)
+        i += 1
+    return src[start:i - 1]
+
+
+def _carried(src: str) -> tuple[bool, set[str]]:
+    """Whether $scope.config / vm.config start from the injected config, and the local names that do."""
+    scope = any(rx.search(src) for rx in _CARRIES_CONFIG[:3])
+    names: set[str] = set()
+    for _ in range(2):  # a name copied from a carried name is carried too
+        tokens = [_INJECTED] + ([r"\$scope\.config", r"\bvm\.config"] if scope else []) + sorted(map(re.escape, names))
+        rx = re.compile(r"\b(\w+)\s*=\s*(?:angular\.(?:copy|extend|merge)|Object\.assign)\s*\([^;]*?(?:"
+                        + "|".join(tokens) + r")(?![\w$]|\s*[.\[])")
+        names |= {m.group(1) for m in rx.finditer(src)}
+    return scope, names
+
+
 def edit_close_drops_config_line(src: str) -> int:
     """Line of a modal close whose result is not built from the injected ``config``, else 0.
 
@@ -83,13 +102,53 @@ def edit_close_drops_config_line(src: str) -> int:
     (``wid`` ties the save to the right widget on the dashboard). A result built from scratch
     drops them: the dashboard save matches no widget and the settings never persist, while the
     harness, unit tests and every other lint stay green.
+
+    What is checked is the argument of close(): it must reference the injected config, a
+    $scope.config that started from it, or a local copied from one of those, as a whole value
+    (``$scope.config.title`` read inside a fresh object literal does not count).
     """
     close = re.compile(r"\$uibModalInstance\s*\.\s*close\s*\(")
-    lines = src.splitlines()
-    idx = next((i for i, line in enumerate(lines) if close.search(line)), -1)
-    if idx < 0 or re.search(r"lint-allow:\s*edit-config-keys", src):
+    m = close.search(src)
+    if not m or re.search(r"lint-allow:\s*edit-config-keys", src):
         return 0
-    return 0 if any(rx.search(src) for rx in _CARRIES_CONFIG) else idx + 1
+    line = src.count("\n", 0, m.start()) + 1
+    arg = _close_argument(src, m.end())
+    scope, names = _carried(src)
+    whole = ([_INJECTED] + ([r"(?<![\w$.])\$scope\.config", r"(?<![\w$.])vm\.config"] if scope else [])
+             + [rf"(?<![\w$.]){re.escape(n)}" for n in sorted(names)])
+    ok = re.compile(r"(?:" + "|".join(whole) + r")(?![\w$]|\s*[.\[])")
+    spread_tokens = [r"config", r"\$scope\.config" if scope else None, r"vm\.config" if scope else None,
+                     *[re.escape(n) for n in sorted(names)]]
+    spread = re.compile(r"\.\.\.\s*(?:" + "|".join(t for t in spread_tokens if t) + r")(?![\w$]|\s*[.\[])")
+    if ok.search(arg) or spread.search(arg):
+        return 0
+    # A bare parameter of a wrapper (`function closeModal(result) { ...close(result) }`): follow it to
+    # the wrapper's call sites and accept it when they pass the config.
+    bare = arg.strip()
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", bare):
+        for fn in re.finditer(r"function\s+(\w+)\s*\(([^)]*)\)", src[:m.start()]):
+            params = [p.strip() for p in fn.group(2).split(",")]
+            if bare in params:
+                at = params.index(bare)
+                calls = re.finditer(r"(?<![\w$.])" + re.escape(fn.group(1)) + r"\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)", src)
+                for c in calls:
+                    if c.start() == fn.start() + len("function "):
+                        continue  # the declaration itself
+                    given = [a.strip() for a in c.group(1).split(",")]
+                    if at < len(given) and (ok.search(given[at]) or spread.search(given[at])):
+                        return 0
+    return line
+
+
+def _controller_params(src: str) -> list[str] | None:
+    """Parameters of the function named by ``X.$inject = [...]``'s owner (the same ``X``)."""
+    m = re.search(r"(\w+)\.\$inject\s*=", src)
+    if not m:
+        return None
+    fn = re.search(r"function\s+" + re.escape(m.group(1)) + r"\s*\(([^)]*)\)", src)
+    if not fn:
+        return None
+    return [p.strip() for p in fn.group(1).split(",") if p.strip()]
 
 
 def _injected_names(src: str) -> list[str] | None:
@@ -168,6 +227,24 @@ def _lint_controllers(root: Path, info: dict[str, Any] | None, rep: _Report) -> 
             rep.add("error", "inject-array", fname,
                     "the controller has no $inject array; the platform minifies widget code and "
                     "implicit injection breaks.", _first_line(src, _CONTROLLER_RE))
+        injected = _injected_names(src)
+        params = _controller_params(src)
+        if injected is not None and params is not None and _inject_mismatch(injected, params):
+            rep.add("error", "inject-param-mismatch", fname,
+                    f"$inject lists {injected} but the controller function takes {params}. Angular binds by "
+                    "position, so a missing name or a platform service ($scope, $http, ...) in the wrong "
+                    "place hands the wrong service to a parameter and the controller fails at run time.",
+                    _first_line(src, _INJECT_ARRAY_RE))
+
+
+def _inject_mismatch(injected: list[str], params: list[str]) -> bool:
+    """Counts must match; a `$`-named platform service must sit at the same position as its parameter.
+
+    Other names may be aliased (``'myService'`` injected, ``svc`` taken), which Angular allows.
+    """
+    if len(injected) != len(params):
+        return True
+    return any(a.startswith("$") and b.startswith("$") and a != b for a, b in zip(injected, params))
 
 
 def _lint_edit(root: Path, rep: _Report) -> None:
@@ -219,11 +296,15 @@ def _lint_assets(root: Path, rep: _Report) -> None:
         return
     for path in sorted(assets.rglob("*.js")):
         src = _read(path)
-        if src and _UMD_AMD_ACTIVE.search(src):
+        code = _strip_js_comments(src) if src else ""
+        # A library whose AMD branch is already neutralized (`false?define(...)`) never calls it.
+        code = re.sub(r"(?:\bfalse|\b0|!1)\s*(?:\?|&&)\s*define\s*\(", "(", code)
+        if code and _DEFINE_CALL.search(code):
             rep.add("error", "umd-anonymous-define", str(path.relative_to(root)),
-                    "a UMD wrapper that calls define on its AMD branch collides with the platform's "
-                    "RequireJS shell and aborts widget bootstrap. Use a plain global plus module.exports, "
-                    "with no AMD branch.", _first_line(src, _UMD_AMD_ACTIVE))
+                    "this asset calls define(), which collides with the platform's RequireJS shell and "
+                    "aborts widget bootstrap (a UMD wrapper's AMD branch is the usual source). Use a "
+                    "plain global plus module.exports, with no AMD branch.",
+                    _first_line(src, _DEFINE_CALL))
 
 
 def _lint_text(root: Path, rep: _Report) -> None:
@@ -312,23 +393,54 @@ def _lint_html(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
                 rep.add("error", "broken-asset-path", fname, f"references {ref}, which is not in the widget.")
 
 
+def _enclosing_object(code: str, pos: int) -> str | None:
+    """The text of the ``{...}`` literal that contains ``pos``, or None when it cannot be found."""
+    depth = 0
+    i = pos
+    while i > 0:
+        i -= 1
+        if code[i] == "}":
+            depth += 1
+        elif code[i] == "{":
+            if depth == 0:
+                break
+            depth -= 1
+    else:
+        return None
+    start, depth, j = i, 0, i
+    while j < len(code):
+        depth += {"{": 1, "}": -1}.get(code[j], 0)
+        j += 1
+        if depth == 0:
+            return code[start:j]
+    return None
+
+
 def _lint_js(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
+    # A widget that queries the API may build the body in a logic file and post it from a controller,
+    # so "does this widget query" is decided across all of its JS, and every file's bodies are checked.
+    widget_queries = any(
+        re.search(r"/api/query|API\.QUERY", _strip_js_comments(_read(q) or "")) for q in _js_files(root))
     for p in _js_files(root):
         rel = str(p.relative_to(root))
         raw = _read(p)
         if raw is None:
             continue
         code = _strip_js_comments(raw)
-        if "/api/query" in code or "API.QUERY" in code:
-            for m in re.finditer(r"\bfilters\s*:", code):
-                win = code[max(0, m.start() - 500): m.start() + 500]
-                if re.search(r"/api/query|API\.QUERY", win) and not re.search(r"\blogic\s*:", win):
-                    rep.add("error", "query-filter-no-logic", rel,
-                            "a /api/query body has `filters:` but no sibling `logic:`. Without `logic: \"AND\"` (or "
-                            "\"OR\") the platform SILENTLY DROPS the filters and returns the unfiltered result, so a "
-                            "count is wrong with no error. Add `logic` next to `filters`.",
-                            _first_line(raw, re.compile(r"\bfilters\s*:")))
-                    break
+        for m in re.finditer(r"\bfilters\s*:", code) if widget_queries else ():
+            obj = _enclosing_object(code, m.start())
+            if obj is not None and not re.search(r"\blogic\b|\.\.\.", obj):
+                rep.add("error", "query-filter-no-logic", rel,
+                        "an object with `filters:` has no `logic:` beside it, and this widget calls /api/query. "
+                        "Without `logic: \"AND\"` (or \"OR\") the platform SILENTLY DROPS the filters and returns "
+                        "the unfiltered result, so a count is wrong with no error. Add `logic` next to `filters`.",
+                        _first_line(raw, re.compile(r"\bfilters\s*:")))
+                break
+        if re.search(r"""operator["']?\s*:\s*["']neq["']""", code):
+            rep.add("warning", "neq-drops-empty", rel,
+                    "operator neq silently drops records whose value is empty (a field with 19 empty of 44 "
+                    "gave 15, not 34). For \"not X\" use nin, even for a single value.",
+                    _first_line(raw, re.compile(r"""["']neq["']""")))
         m = re.search(r"ACTION_TRIGGER\s*\+\s*([^;,)\n]*?(?:uuid|getEndPathName)[^;,)\n]*)", re.sub(r"//[^\n]*", "", raw), re.IGNORECASE)
         if m:
             rep.add("error", "trigger-endpoint-misuse", rel,
