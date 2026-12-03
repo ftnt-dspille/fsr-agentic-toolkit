@@ -138,8 +138,78 @@ def _open_dashboard(page, origin: str, name: str) -> None:
         raise ValueError(f"no dashboard named {name!r} in the picker")
 
 
+# The smallest element whose Angular scope carries this tile's config.wid: the tile alone, for a screenshot.
+_MARK_TILE = """(wid) => {
+  // A tile's own elements carry config.wid in their scope; its .widget-placement wrapper is an isolated
+  // scope that does not. So look inside each placement and mark the placement.
+  const mine = (el) => { try { const sc = window.angular.element(el).scope();
+    return !!(sc && sc.config && sc.config.wid === wid); } catch (e) { return false; } };
+  const box = Array.from(document.querySelectorAll('.widget-placement'))
+    .filter((pl) => Array.from(pl.querySelectorAll('div, table')).slice(0, 40).some(mine))
+    .sort((a, b) => a.getBoundingClientRect().height - b.getBoundingClientRect().height)[0];
+  if (!box) return false;
+  box.setAttribute('data-render-tile', wid); return true;
+}"""
+
+# Each control in the settings form with its label and what it holds now (a select's chosen option,
+# not its whole list), plus the filter rows the builder shows.
+_FORM_VALUES = """(m) => {
+  const out = [];
+  m.querySelectorAll('input, select, textarea').forEach((el) => {
+    if (el.type === 'hidden' || el.offsetParent === null) return;
+    const g = el.closest('.form-group') || el.parentElement;
+    const lab = (g && g.querySelector('label') ? g.querySelector('label').innerText : el.name || el.id || '').trim();
+    let v = el.tagName === 'SELECT' ? (el.selectedIndex >= 0 ? el.options[el.selectedIndex].text : '')
+          : (el.type === 'checkbox' ? String(el.checked) : el.value);
+    out.push({label: lab.slice(0, 60), value: String(v || '').slice(0, 80),
+              options: el.tagName === 'SELECT' ? el.options.length : undefined});
+  });
+  return out.slice(0, 25);
+}"""
+
+
+def _open_dashboard_menu(page, entry: str) -> None:
+    toggle = "ul.button-navbar a.dropdown-toggle:has(span.icon-dashboard-settings)"
+    for _ in range(4):
+        page.locator(toggle).first.click()
+        try:
+            page.wait_for_function("""(e) => Array.from(document.querySelectorAll('.dropdown-menu a'))
+                .some((a) => a.offsetParent !== null && a.innerText.trim() === e)""", arg=entry, timeout=3000)
+            break
+        except Exception:  # noqa: BLE001 - the menu opens late on a slow box; try the toggle again
+            continue
+    if not page.evaluate("""(e) => { const a = Array.from(document.querySelectorAll('.dropdown-menu a'))
+        .find((x) => x.offsetParent !== null && x.innerText.trim() === e); if (a) { a.click(); return true; } return false; }""", entry):
+        raise RuntimeError(f"no {entry!r} entry in the dashboard menu")
+
+
+def _shoot_settings(page, wid: str, path: Path) -> dict[str, Any]:
+    """Open the tile's settings in dashboard edit mode, capture them, then close and revert: nothing saved."""
+    _open_dashboard_menu(page, "Edit Dashboard")
+    page.locator("#save-view-template").first.wait_for(state="visible", timeout=30_000)
+    btn = page.locator(f"#edit-widget-{wid}")
+    btn.first.wait_for(state="attached", timeout=20_000)
+    btn.first.evaluate("(b) => b.click()")
+    modal = page.locator(".modal-content").first
+    modal.wait_for(state="visible", timeout=20_000)
+    time.sleep(2.5)  # field lists load from metadata after the modal opens
+    modal.screenshot(path=str(path))
+    title = (modal.locator(".modal-title, .modal-header").first.inner_text() if modal.locator(".modal-title, .modal-header").count() else "")
+    fields = modal.evaluate(_FORM_VALUES)
+    closer = page.locator(".modal-content button").filter(has_text=re.compile(r"^\s*(Close|Cancel)\s*$"))
+    if closer.count():
+        closer.first.click()
+    else:
+        page.keyboard.press("Escape")
+    modal.wait_for(state="hidden", timeout=15_000)
+    revert = page.locator("#revert-view-template")
+    if revert.count() and revert.first.is_visible():
+        revert.first.click()
+    return {"settings_screenshot": str(path), "settings_title": title.strip()[:80], "settings_fields": fields}
+
+
 def render_widget(client, name: str, *, dashboard: str | None = None, width: int = 1440,
-                  settle: float = 4.0, out_dir: str | None = None) -> dict[str, Any]:
+                  settle: float = 4.0, out_dir: str | None = None, edit: bool = False) -> dict[str, Any]:
     """Open the dashboard that holds ``name``, wait for it to settle, and report what the page shows."""
     try:
         from playwright.sync_api import TimeoutError as PlaywrightTimeout
@@ -157,7 +227,10 @@ def render_widget(client, name: str, *, dashboard: str | None = None, width: int
                 + (f" named {dashboard!r}" if dashboard else "") + "; place it first with place_widget"}
     origin = str(client.base_url).rstrip("/")
     events: list[dict[str, Any]] = []
-    shot = Path(out_dir or tempfile.mkdtemp(prefix="widget-render-")) / f"{name}-{place['version']}.png"
+    folder = Path(out_dir or tempfile.mkdtemp(prefix="widget-render-"))
+    shot = folder / f"{name}-{place['version']}-page.png"
+    tile_shot = folder / f"{name}-{place['version']}-view.png"
+    extra: dict[str, Any] = {}
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -193,6 +266,17 @@ def render_widget(client, name: str, *, dashboard: str | None = None, width: int
                 "(p) => Array.from(new Set(performance.getEntriesByType('resource').map(e => e.name)"
                 ".filter(n => n.includes(p)).map(n => n.split(p)[1].split('/')[0])))", f"/widgets/installed/{name}-")
             page.screenshot(path=str(shot), full_page=True)
+            if place["wid"] and page.evaluate(_MARK_TILE, place["wid"]):
+                page.locator(f'[data-render-tile="{place["wid"]}"]').first.screenshot(path=str(tile_shot))
+                extra["view_screenshot"] = str(tile_shot)
+            else:
+                extra["view_screenshot"] = None
+                extra["view_note"] = "could not find the tile on the page; read the page screenshot"
+            if edit and place["wid"]:
+                try:
+                    extra.update(_shoot_settings(page, place["wid"], folder / f"{name}-{place['version']}-settings.png"))
+                except Exception as exc:  # noqa: BLE001 - report it, keep what was already captured
+                    extra["settings_problem"] = f"could not open the widget's settings: {exc}"[:300]
         finally:
             browser.close()
 
@@ -206,13 +290,18 @@ def render_widget(client, name: str, *, dashboard: str | None = None, width: int
         "rendered": True,
         "dashboard": place["dashboard"], "version": place["version"], "wid": place["wid"],
         "screenshot": str(shot),
-        "page_text": body[:3000],
-        "widget_problems": mine,
-        "other_problems": [e for e in tagged if not e["from_widget"]][:20],
+        **extra,
+        "page_text": body[:900],
+        "widget_problems": [{k: (v[:300] if isinstance(v, str) else v) for k, v in e.items()} for e in mine][:6],
+        # Other widgets' errors are context, not this widget's defects: a count and a short sample.
+        "other_problems": len([e for e in tagged if not e["from_widget"]]),
+        "other_sample": [f"{e['kind']} {e.get('status') or ''} {(e.get('url') or e.get('text') or '')[:90]}".strip()
+                         for e in tagged if not e["from_widget"]][:4],
         "http_calls_traced": len(trace),
         "versions_loaded": sorted(loaded),
         "ok": not any(e["kind"] in ("pageerror", "requestfailed", "http", "console.error") for e in mine),
-        "note": "page_text is the whole dashboard; read the screenshot to judge the tile itself"
+        "note": "page_text is the whole dashboard. Look at view_screenshot (the tile) and, with edit, "
+                "settings_screenshot (its settings form, opened and closed without saving)"
                 + ("" if not loaded or loaded == [place["version"]] else
                    f". The tile pins {place['version']} but the page loaded the code of {sorted(loaded)}: "
                    "the platform runs the newest installed version's scripts, so test that one"),

@@ -218,7 +218,9 @@ one: do not assume the old row runs old code. `verify_widget` with `render: true
 Lint, unit tests and an API count all passed for widgets that then failed on a real dashboard. After
 every deploy, place the widget on a test dashboard and call `verify_widget {name, render: true}`
 (optionally `dashboard`, and `width: 600` for a narrow tile). A headless browser logs in like a user
-and returns the page text, a screenshot path (read it), and `widget_problems`: each console error or
+and returns the page text, `view_screenshot` (the tile alone: open it and look), and with `edit: true`
+`settings_screenshot` plus `settings_fields` (each setting's label and current value, read from the
+real form, which is opened and closed without saving). It also returns `widget_problems`: each console error or
 warning and failed request that traces to your widget's scripts, with the request body. Any failing
 request or console error from your widget makes `ok` false, even when the tile looks right (a design
 that sends a request it expects to fail shows a red error to every user who opens the console).

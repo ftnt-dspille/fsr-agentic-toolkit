@@ -160,7 +160,7 @@ def _h_read_dashboard_widget(client, *, dashboard: str, widget: str) -> Any:
 
 
 def _h_verify_widget(client, *, name: str, expect_version: str | None = None, render: bool = False,
-                     dashboard: str | None = None, width: int = 1440) -> Any:
+                     dashboard: str | None = None, width: int = 1440, edit: bool = False) -> Any:
     records = client.widgets.list(name=name)
     if not records:
         return {"name": name, "found": False, "ok": False,
@@ -179,7 +179,7 @@ def _h_verify_widget(client, *, name: str, expect_version: str | None = None, re
     if render:
         from .widget_render import render_widget
 
-        shown = render_widget(client, name, dashboard=dashboard, width=width)
+        shown = render_widget(client, name, dashboard=dashboard, width=width, edit=edit)
         out["render"] = shown
         if not shown.get("rendered") or not shown.get("ok"):
             out["ok"] = False
@@ -294,6 +294,8 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
                          "username/password connection; place the widget first."},
               "dashboard": {"type": "string", "description": "Dashboard name or uuid (default: the first that holds it)."},
               "width": {"type": "integer", "description": "Browser width in px (try 600 for a narrow tile)."},
+              "edit": {"type": "boolean", "description": "With render: also open the widget's settings form and "
+                       "return its screenshot and text (closed and reverted, nothing saved)."},
               "expect_version": {"type": "string", "description": "Version that must be live."}},
              ["name"]),
         _h_verify_widget,
