@@ -185,11 +185,52 @@ def _h_search_records(client, *, module, term="", limit=30, fields=None, summary
     return to_jsonable(out) | {"search": ran}
 
 
+def _picklist_fields(client, module) -> set[str]:
+    try:
+        desc = client.describe_module(module)
+    except Exception:  # noqa: BLE001 - no schema: leave the filters as given
+        return set()
+    rows = getattr(desc, "fields", None) or (desc.get("fields") if isinstance(desc, dict) else None) or []
+    out = set()
+    for f in rows:
+        get = f.get if isinstance(f, dict) else (lambda k, f=f: getattr(f, k, None))
+        if "picklist" in str(get("type") or "").lower() or "picklist" in str(get("form_type") or "").lower():
+            out.add(get("name"))
+    return out
+
+
+def _friendly_picklist_filters(client, module, filters):
+    """Point a picklist filter with a label value ("Open", ["High", "Critical"]) at
+    ``<field>.itemValue``. Live-verified: ``criticality in [High, Critical]`` matched 0
+    rows while ``criticality.itemValue`` matched 2, with no error either way. An IRI
+    value (/api/3/picklists/...) is left on the field itself."""
+    if not filters:
+        return filters
+    names = None
+    out = []
+    for f in filters:
+        if isinstance(f, dict) and isinstance(f.get("filters"), list):
+            out.append({**f, "filters": _friendly_picklist_filters(client, module, f["filters"])})
+            continue
+        field = f.get("field") if isinstance(f, dict) else None
+        vals = f.get("value") if isinstance(f, dict) else None
+        vlist = vals if isinstance(vals, list) else [vals]
+        labels = all(isinstance(v, str) and v and not v.startswith("/api/") for v in vlist)
+        if field and "." not in field and labels:
+            if names is None:
+                names = _picklist_fields(client, module)
+            if field in names:
+                f = {**f, "field": f"{field}.itemValue"}
+        out.append(f)
+    return out
+
+
 def _h_query_records(
     client, *, module, filters=None, logic="AND", sort=None, limit=30, fields=None, summary=True
 ) -> Any:
     # pyfsr's records().query refuses filters the box would widen or 500 on.
-    body: dict[str, Any] = {"logic": logic, "filters": filters or []}
+    body: dict[str, Any] = {"logic": logic,
+                            "filters": _friendly_picklist_filters(client, module, filters or [])}
     if sort:
         body["sort"] = sort
     if limit:
@@ -206,6 +247,7 @@ def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=Non
     knows the Hydra schema. Empty ``where`` lists the module.
     """
     body = client.records(module).where_body(where, sort=sort)
+    body["filters"] = _friendly_picklist_filters(client, module, body.get("filters") or [])
     if limit:
         body["limit"] = limit
     return project(client.records(module).query(body), fields=fields, summary=summary)

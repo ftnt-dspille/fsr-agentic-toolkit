@@ -1,0 +1,19 @@
+from fsr_agentic_toolkit.verbs.tools import _friendly_picklist_filters
+
+
+class C:
+    def describe_module(self, module):
+        return {"fields": [{"name": "status", "type": "picklists"}, {"name": "name", "type": "string"}]}
+
+
+def test_label_values_on_a_picklist_go_to_item_value():
+    out = _friendly_picklist_filters(C(), "alerts", [
+        {"field": "status", "operator": "in", "value": ["Open", "Closed"]},
+        {"field": "name", "operator": "eq", "value": "x"},
+        {"field": "status", "operator": "eq", "value": "/api/3/picklists/abc"},
+        {"logic": "OR", "filters": [{"field": "status", "operator": "eq", "value": "Open"}]},
+    ])
+    assert out[0]["field"] == "status.itemValue"
+    assert out[1]["field"] == "name"
+    assert out[2]["field"] == "status"
+    assert out[3]["filters"][0]["field"] == "status.itemValue"
