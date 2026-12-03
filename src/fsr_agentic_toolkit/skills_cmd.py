@@ -111,7 +111,7 @@ def _engine(rt: dict, method: str, path: str, body: dict | None = None) -> dict:
     # 11 s, and an earlier call ran past 30 s). Retry a timeout or a refused connection; an HTTP answer is final.
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(req, timeout=90) as r:  # noqa: S310 - the local engine only
+            with urllib.request.urlopen(req, timeout=90) as r:
                 text = r.read().decode()
             break
         except urllib.error.HTTPError as exc:
