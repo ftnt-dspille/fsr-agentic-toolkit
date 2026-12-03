@@ -170,14 +170,13 @@ _FORM_VALUES = """(m) => {
 
 def _open_dashboard_menu(page, entry: str) -> None:
     toggle = "ul.button-navbar a.dropdown-toggle:has(span.icon-dashboard-settings)"
-    for _ in range(4):
+    shown = """(e) => Array.from(document.querySelectorAll('.dropdown-menu a'))
+        .some((a) => a.offsetParent !== null && a.innerText.trim() === e)"""
+    for _ in range(4):  # the menu opens late on a slow box: click the toggle again until the entry shows
         page.locator(toggle).first.click()
-        try:
-            page.wait_for_function("""(e) => Array.from(document.querySelectorAll('.dropdown-menu a'))
-                .some((a) => a.offsetParent !== null && a.innerText.trim() === e)""", arg=entry, timeout=3000)
+        page.wait_for_timeout(500)
+        if page.evaluate(shown, entry):
             break
-        except Exception:  # noqa: BLE001 - the menu opens late on a slow box; try the toggle again
-            continue
     if not page.evaluate("""(e) => { const a = Array.from(document.querySelectorAll('.dropdown-menu a'))
         .find((x) => x.offsetParent !== null && x.innerText.trim() === e); if (a) { a.click(); return true; } return false; }""", entry):
         raise RuntimeError(f"no {entry!r} entry in the dashboard menu")
