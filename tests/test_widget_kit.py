@@ -181,7 +181,7 @@ def test_deploy_uploads_a_clean_widget_and_reports_warnings(widget):
     edit(widget, "view.controller.js", lambda s: s.replace("var pass = 0;", f"var host = '{LAB_IP}'; var pass = 0;", 1))
     c = SimpleNamespace(widgets=_Widgets())
     out = tools.dispatch(c, "deploy_widget", {"path": str(widget), "confirm": True})
-    assert c.widgets.deployed == str(widget) and out["deployed"] is True
+    assert c.widgets.deployed == str(widget / "widget") and out["deployed"] is True
     assert any(w["rule"] == "lab-detail-in-widget" for w in out["lint_warnings"])
 
 

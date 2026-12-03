@@ -7,12 +7,13 @@ refuses to upload anything that fails it. ``verify_widget`` reads the install ba
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from pyfsr.projection import to_jsonable
 
 from .spec import ToolSpec, _obj
-from .widget_kit import lint_widget_dir, scaffold_widget_dir
+from .widget_kit import _widget_root, lint_widget_dir, scaffold_widget_dir
 
 
 def _h_find_widgets(client, *, query: str = "", limit: int = 20) -> Any:
@@ -42,8 +43,10 @@ def _h_lint_widget(client, *, path: str) -> Any:
 def _h_scaffold_widget(client, *, directory: str, name: str, title: str = "") -> Any:
     """Write a working, lint-clean widget into an empty directory."""
     out = scaffold_widget_dir(directory, name, title or name)
-    out["next"] = ("edit the widget, run lint_widget after every change, then deploy_widget with "
-                   "confirm and verify_widget; run `npx jest` in the folder for the logic tests")
+    out["next"] = ("edit the widget, run lint_widget after every change (path: the folder you gave), "
+                   "run `npm install` then `npx jest` in that folder for the logic tests, then "
+                   f"deploy_widget {{path: <that folder>, confirm: true}} and verify_widget "
+                   f"{{name: \"{out['name']}\", expect_version: \"{out['version']}\"}}")
     return out
 
 
@@ -56,13 +59,17 @@ def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float 
     if not lint["ok"]:
         return {"deployed": False, "ok": False, "lint": lint,
                 "message": f"not uploaded: {len(lint['errors'])} lint error(s). Fix them and call deploy_widget again."}
-    rec = client.widgets.deploy(path, replace=replace, wait=True, timeout=timeout)
+    target = Path(path).expanduser()
+    if target.is_dir():  # the repo that holds widget/ is accepted, as lint_widget accepts it
+        target = _widget_root(target) or target
+    rec = client.widgets.deploy(str(target), replace=replace, wait=True, timeout=timeout)
     out = _record(rec)
     out["deployed"] = True
     if lint["warnings"]:
         out["lint_warnings"] = lint["warnings"]
-    out["next"] = ("call verify_widget with this name and version to read it back, then "
-                   "check the number or view it shows against an independent count")
+    out["next"] = (f"call verify_widget {{name: \"{out['name']}\", expect_version: \"{out['version']}\"}} to "
+                   "read it back, then check the number or view it shows against an independent count "
+                   "(count_by or count_records), and look at it on a real dashboard")
     return out
 
 

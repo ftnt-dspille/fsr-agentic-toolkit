@@ -20,6 +20,10 @@ The toolkit does the whole job: `find_widgets`, `scaffold_widget`, `lint_widget`
 (`github.com/ftnt-dspille/fsr-widget-devkit`) is optional, for browser tests against a mock
 platform and for screenshots.
 
+From a shell: `fsr-agentic-toolkit call <tool> '<json>' --instance <alias>`. In a Python script:
+`from pyfsr import FortiSOAR; client = FortiSOAR.from_env_file(path)`, or the toolkit's own
+registry, `InstanceRegistry.load().client("<alias>")` (`fsr_agentic_toolkit.cli`).
+
 ## 1. Is a widget needed?
 
 The built-in dashboard widgets (Card Count, Chart, Grid, Card List) each bind to ONE
@@ -40,11 +44,20 @@ coding. Facts that bite:
   (a field with 19 empty of 44 gave 15, not 34). `nin` keeps them. Use `nin` even for one value.
 - A module the user cannot read, or that does not exist, returns HTTP 403 "Access Denied",
   not 404. Show that module as failed, never as 0.
+- **A breakdown ("by severity") is a group-by aggregate, and the wrong forms fail quietly.** The
+  form that works is an `aggregates` entry `{"operator":"groupby","field":"<field>.itemValue","alias":"grp"}`
+  next to the `countdistinct` total; each `hydra:member` is then `{grp, total}`. A `groupby` key on
+  the body is silently ignored (you get one total), and a group-by on a picklist field without
+  `.itemValue` is an HTTP 500. Do not hand-roll it while exploring: `count_by` (module, field,
+  optional `where`) does it in one call and is also your independent check for the widget's numbers.
 - Aggregates silently truncate at 5000 on group-by results.
 - The module list in an edit form comes from `appModulesService.load(true)` (items have
   `.type`, `.name`, `.system`). A module's picklist fields and their values come from
-  `GET api/3/model_metadatas?type=<module>` (`attributes[].dataSource.query`, posted to
-  `/api/query/picklists`).
+  `GET api/3/model_metadatas?type=<module>&$relationships=true` (without `$relationships=true` it
+  returns no attributes); an attribute's label is `descriptions.singular`, its `type` is
+  `picklists` and its `formType` `picklist`, and `attributes[].dataSource.query` is posted to
+  `/api/query/picklists` for the values. To explore a module while designing, `describe_module`
+  lists its fields and `survey_box` names the real picklist values.
 - Pass `$`-params baked into the URL string; the harness drops `$params` objects.
 
 ## 3. Scaffold
@@ -83,15 +96,16 @@ not start from a blank folder. Each widget is its own git repo; commit on a bran
 `lint_widget` on the folder. It is offline and fast, and it is the check for bugs that pass
 tests and fail on a box. Fix every error; read every warning. Each finding has a rule, a file,
 a line and the fix. `deploy_widget` runs it and will not upload a widget that has an error.
-Logic tests: `npx jest` in the widget folder (the scaffold includes them). A test for a fix
+Logic tests: `npm install` once, then `npx jest` in the widget folder (the scaffold includes
+them). A test for a fix
 must be shown failing without the fix.
 
 ## 6. Install and read back
 
-1. `deploy_widget` with the folder and `confirm: true`. It lints, packs, uploads, publishes and
+1. `deploy_widget` with the folder (or the repo that holds `widget/`) and `confirm: true`. It lints, packs, uploads, publishes and
    waits until the version is live. Experimental boxes only. If the lint fails you get the
    findings and nothing is uploaded.
-2. `verify_widget` with the name and the version just installed. `ok: true` means that version
+2. `verify_widget` with `name` and `expect_version` (the version just installed). `ok: true` means that version
    is live (installed, not a draft). The box reports no separate active flag.
 3. Open the dashboard or report, add the widget, save its settings, reopen them, and check the
    saved config persisted (the dashboard record's widget entry carries the settings). A widget

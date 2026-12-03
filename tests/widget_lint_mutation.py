@@ -1,7 +1,10 @@
 """Mutation test of the toolkit lint_widget (run by hand: python tests/widget_lint_mutation.py <scaffold> <outdir>): seed one known bug at a time into a
 lint-clean scaffold and record which rule (if any) fires. Misses are findings, not failures."""
-import json, shutil, sys, re
+import re
+import shutil
+import sys
 from pathlib import Path
+
 from fsr_agentic_toolkit.widget_kit import lint_widget_dir
 
 BASE = Path(sys.argv[1])
@@ -24,7 +27,7 @@ M = [
  ("controller version stale vs info.json", W+"info.json", r'"version": "1.0.0"', '"version": "1.0.1"', "bug"),
  ("subTitle not sentence case", W+"info.json", r'"subTitle": "A count', '"subTitle": "a count', "bug"),
  ("absolute host in a request", W+"view.controller.js", r'"use strict";', '"use strict"; var _h = "https://soar.example.com/api/3/alerts";', "smell"),
- ("lab IP literal", W+"view.controller.js", r'"use strict";', '"use strict"; var _ip = "' + ".".join(["10", "20", "30", "40"]) + '";', "smell"),
+ ("lab IP literal", W+"view.controller.js", r'"use strict";', '"use strict"; var _ip = "' + ".".join(["10", "20", "30", "40"]) + '";', "smell"),  # noqa: FLY002 (no address literal in tracked files)
  ("root height 100vh", W+"view.html", r'class="openAlerts-view"', 'class="openAlerts-view" style="height:100vh"', "smell"),
  ("emoji in analyst text", W+"view.html", r'Loading\.\.\.', 'Loading... \U0001F680', "smell"),
  ("em dash in analyst text", W+"view.html", r'Loading\.\.\.', 'Loading — please wait', "smell"),
@@ -42,7 +45,7 @@ for name, f, old, new, kind in M:
     p = d / f; s = p.read_text(); applied = True
     if old is None: s2 = s + new
     else:
-        s2, n = re.subn(old, new, s, count=1, flags=re.M)
+        s2, n = re.subn(old, new, s, count=1, flags=re.MULTILINE)
         applied = n > 0
     if not applied:
         rows.append((kind, name, "NOT APPLIED", [])); continue

@@ -1,6 +1,8 @@
 """find_widgets, deploy_widget and verify_widget: thin, honest wrappers over pyfsr."""
 from types import SimpleNamespace
 
+import pytest
+
 from fsr_agentic_toolkit.verbs import tools
 
 
@@ -49,7 +51,7 @@ def test_deploy_requires_confirm_and_then_reports_live(tmp_path):
     assert refused["error"]["type"] == "confirmation_required"
     assert c.widgets.deployed is None
     out = tools.dispatch(c, "deploy_widget", {"path": str(w), "confirm": True})
-    assert c.widgets.deployed[0] == str(w) and c.widgets.deployed[2] is True
+    assert c.widgets.deployed[0] == str(w / "widget") and c.widgets.deployed[2] is True
     assert out["live"] is True and out["version"] == "1.0.1" and out["deployed"] is True
 
 
@@ -69,3 +71,79 @@ def test_verify_fails_loudly_for_a_draft_a_wrong_version_and_a_missing_widget():
     assert not out["ok"] and "1.0.1" in out["problems"][0]
     out = tools.dispatch(client(), "verify_widget", {"name": "nope"})
     assert out["found"] is False and out["ok"] is False
+
+
+# ---------------------------------------------------------------- findings from a cold-agent run
+
+def test_deploy_accepts_the_repo_root_like_lint_does(tmp_path):
+    from fsr_agentic_toolkit.widget_kit import scaffold_widget_dir
+    from fsr_agentic_toolkit.widget_tools import _h_deploy_widget
+
+    scaffold_widget_dir(tmp_path / "w", "openAlertCount", "Open Alert Count")
+    seen = {}
+
+    class _Widgets:
+        def deploy(self, path, **kw):
+            seen["path"] = path
+            return SimpleNamespace(name="openAlertCount", version="1.0.0", title="t", installed=True, draft=False, metadata={})
+
+    out = _h_deploy_widget(SimpleNamespace(widgets=_Widgets()), path=str(tmp_path / "w"))
+    assert out["deployed"] and seen["path"].endswith("/w/widget")
+    assert 'expect_version: "1.0.0"' in out["next"]
+
+
+def test_the_scaffold_next_step_names_the_exact_arguments(tmp_path):
+    from fsr_agentic_toolkit.widget_tools import _h_scaffold_widget
+
+    out = _h_scaffold_widget(None, directory=str(tmp_path / "w"), name="openAlertCount", title="T")
+    assert "expect_version" in out["next"] and "npx jest" in out["next"] and "confirm: true" in out["next"]
+
+
+class _Records:
+    def where_body(self, where):
+        return {"logic": "AND", "filters": [{"field": "status", "operator": "neq", "value": "Closed"}]}
+
+
+class _GroupClient:
+    def __init__(self, members, fields):
+        self._members, self._fields, self.sent = members, fields, None
+
+    def describe_module(self, module):
+        return {"fields": self._fields}
+
+    def records(self, module):
+        return _Records()
+
+    def post(self, path, body):
+        self.sent = (path, body)
+        return {"hydra:member": self._members}
+
+
+def test_count_by_groups_a_picklist_by_its_value_and_sorts_largest_first():
+    from fsr_agentic_toolkit.query_tools import _h_count_by
+
+    c = _GroupClient([{"grp": "Low", "total": 17}, {"grp": "High", "total": 18}, {"grp": None, "total": 2}],
+                     [{"name": "severity", "type": "picklists", "form_type": "picklist"}])
+    out = _h_count_by(c, module="alerts", field="severity", where="status!=Closed")
+    agg = c.sent[1]["aggregates"]
+    assert {"operator": "groupby", "field": "severity.itemValue", "alias": "grp"} in agg
+    assert c.sent[1]["logic"] == "AND" and c.sent[1]["filters"], "the where clause is sent with its logic"
+    assert [g["value"] for g in out["groups"]] == ["High", "Low", None] and out["total"] == 37
+    assert "empty" in out["note"]
+
+
+def test_count_by_uses_the_plain_field_for_a_text_field_and_rejects_a_missing_field():
+    from fsr_agentic_toolkit.query_tools import _h_count_by
+
+    c = _GroupClient([{"grp": "x", "total": 1}], [{"name": "type", "type": "string", "form_type": "text"}])
+    _h_count_by(c, module="alerts", field="type")
+    assert c.sent[1]["aggregates"][1]["field"] == "type"
+    with pytest.raises(ValueError, match="no field 'nope'"):
+        _h_count_by(c, module="alerts", field="nope")
+
+
+def test_count_by_says_when_the_platform_truncated_the_groups():
+    from fsr_agentic_toolkit.query_tools import _h_count_by
+
+    c = _GroupClient([{"grp": str(i), "total": 1} for i in range(5000)], [{"name": "type", "type": "string"}])
+    assert _h_count_by(c, module="alerts", field="type")["truncated"] is True
