@@ -9,7 +9,7 @@ echo "pre-push: ruff check" >&2
 "$py" -m ruff check "$root" -q || { echo "pre-push: ruff failed (CI's lint job would too). Try: make fix" >&2; exit 1; }
 echo "pre-push: pytest" >&2
 cd "$root"
-if ! out="$("$py" -m pytest -q -x -p no:cacheprovider 2>&1)"; then
+if ! out="$(TOOLKIT_LIKE_CI=1 "$py" -m pytest -q -x -p no:cacheprovider 2>&1)"; then
   printf '%s\n' "$out" | tail -25 >&2
   echo "pre-push: tests failed (CI's test job would too)" >&2
   exit 1
