@@ -1021,10 +1021,30 @@ def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
         "published": True,
         "collection": compiled.get("name"),
         "playbooks": [w.get("name") for w in rows if isinstance(w, dict)],
+        # Read back from the box, so "is it there and active?" needs no second tool (live: an agent asked to confirm the
+        # playbook is active said no tool reads is_active, and read a run's diagnosis instead).
+        "on_box": _published_state(client, rows),
         "result": to_jsonable(report),
         "restored": restored,
         "note": "Verify with last_playbook_run / wait_for_playbook_run after triggering.",
     }
+
+
+def _published_state(client, rows: list) -> list[dict]:
+    out: list[dict] = []
+    for w in rows:
+        if not isinstance(w, dict) or not w.get("uuid"):
+            continue
+        entry: dict = {"name": w.get("name"), "uuid": w["uuid"]}
+        try:
+            rec = client.get(f"/api/3/workflows/{w['uuid']}")
+            entry["exists"] = True
+            entry["is_active"] = bool(rec.get("isActive")) if isinstance(rec, dict) else None
+        except Exception as exc:  # noqa: BLE001 - a read-back failure is reported, never raised over a done publish
+            entry["exists"] = None
+            entry["read_error"] = str(exc)[:200]
+        out.append(entry)
+    return out
 
 
 # -- module admin -----------------------------------------------------------
