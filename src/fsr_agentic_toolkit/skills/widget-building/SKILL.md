@@ -66,6 +66,13 @@ coding. Facts that bite:
   filters into yours, or an OR inside it changes meaning.
 - Data on a lab box changes while you verify. Snapshot the records before and after the widget's
   query and retry the comparison when they differ, or a record appearing mid-check reads as a bug.
+- **Two metadata shapes, and the wrong one fails silently.** REST metadata (`model_metadatas`) says
+  `type: "picklists"`, `formType: "picklist"`. The fields the edit modal gets from `Entity`
+  (`loadFields()` then `getFormFieldsArray()` or `entity.fields`) say `type: "picklist"` and carry no
+  `formType`. A check written for one never matches the other: a real widget treated every picklist
+  as text and every saved setting then sent a group-by on the plain field name (an HTTP 400 on the
+  box). Accept all three spellings. Better, do not store a flag derived from metadata in the saved
+  config: decide at query time, and if a group-by comes back 400/500, retry once with the other form.
 - `describe_module` shows 16 fields at a time (it reports `field_count`); page it with `offset`, or
   ask `survey_box` for the fields you care about.
 - Aggregates silently truncate at 5000 on group-by results.
@@ -108,6 +115,24 @@ not start from a blank folder. Each widget is its own git repo; commit on a bran
 - Analyst-facing text: no tool names, ids, enum values, JSON paths or status codes, no emoji,
   hyphens only. Handle failure per source: a failed module is shown as failed and the total
   marked partial; if everything fails show no total, never zero.
+
+## 4a. What a real dashboard shows that a unit test cannot
+
+Both of these passed lint, jest and an independent API count, and failed on a real dashboard:
+- **A widget that works unconfigured can break once its settings are saved.** The defaults, which
+  never go through the edit modal, hid a wrong picklist flag that the modal then saved. Test the
+  saved path: open the settings, change something, save, reload, and compare with the API, not
+  only the first render.
+- **The filter builder saves a condition the moment it is added, with no value.** `eq ""` matches
+  nothing, so the tile shows 0 and reads as "no records". Drop value-less conditions before
+  querying (the scaffold does; an "is null" test needs no value) and say so rather than showing 0.
+- Ship `widgetAssets/locales/en.json` (the scaffold does). Without it the platform is served HTML
+  for it and logs an "invalid JSON" warning on every load.
+- Bars must stay visible at 600px (give a track a min-width and test narrow), and must read on a
+  dark theme: do not draw an empty bar as a full white one. Order a picklist by its own order
+  (severity: Critical, High, Medium, Low), not by count.
+- The platform's own default layouts cannot be saved in place (Save is disabled for them). To put a
+  record-page widget on one, use "Save as New Template", or `update_view_layout` on a custom template.
 
 ## 4b. A widget on a record's page (View Panel) is told which record it is on
 

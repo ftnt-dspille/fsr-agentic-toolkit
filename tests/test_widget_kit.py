@@ -313,3 +313,44 @@ def test_a_date_filter_built_from_an_epoch_number_is_warned_but_an_iso_string_is
     assert "date-filter-epoch" in rules(widget, "warnings")
     edit(widget, "widgetAssets/js/openAlertCount.js", lambda s: s.replace(bad, good))
     assert "date-filter-epoch" not in rules(widget, "warnings")
+
+
+# ---------------------------------- findings from the real-UI checks of five cold-agent widgets
+
+def test_the_scaffold_ships_a_locale_file_the_platform_asks_for_and_lint_warns_when_it_is_missing(widget):
+    en = widget / "widget/widgetAssets/locales/en.json"
+    assert en.is_file() and "openAlertCount" in en.read_text()
+    assert "locales-missing" not in rules(widget, "warnings")
+    en.unlink()
+    assert "locales-missing" in rules(widget, "warnings")
+
+
+def test_a_picklist_check_that_only_knows_the_rest_metadata_shape_is_warned(widget):
+    # The edit modal's Entity fields say type "picklist"; only REST metadata says "picklists".
+    edit(widget, "edit.controller.js", lambda s: s + '\nvar isPick = function (f) { return f.formType === "picklist" || f.type === "picklists"; };\n')
+    assert "picklist-type-shape" in rules(widget, "warnings")
+    edit(widget, "edit.controller.js", lambda s: s.replace('f.type === "picklists"', 'f.type === "picklists" || f.type === "picklist"'))
+    assert "picklist-type-shape" not in rules(widget, "warnings")
+
+
+def test_the_scaffold_logic_ignores_a_filter_condition_with_no_value():
+    import shutil
+    import subprocess
+    import tempfile
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    with tempfile.TemporaryDirectory() as tmp:
+        scaffold_widget_dir(Path(tmp) / "w", "openAlertCount", "Open Alert Count")
+        js = (
+            'const L = require(process.argv[1]); const q = L.buildCountQuery({module:"alerts", query:{logic:"AND", filters:['
+            '{field:"type", operator:"eq", value:""},'
+            '{field:"sev", operator:"eq", value:"/api/3/picklists/x"},'
+            '{field:"src", operator:"isnull", value:""},'
+            '{logic:"OR", filters:[{field:"a", operator:"in", value:[]}]}]}});'
+            'console.log(JSON.stringify(q.filters.map(f => f.field || "group:" + f.filters.length)));'
+        )
+        out = subprocess.run([node, "-e", js, str(Path(tmp) / "w/widget/widgetAssets/js/openAlertCount.js")],
+                             capture_output=True, text=True, check=True).stdout.strip()
+    assert out == '["sev","src"]'

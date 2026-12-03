@@ -416,6 +416,28 @@ def _enclosing_object(code: str, pos: int) -> str | None:
     return None
 
 
+def _lint_locales(root: Path, rep: _Report) -> None:
+    if not (root / "widgetAssets" / "locales" / "en.json").is_file():
+        rep.add("warning", "locales-missing", "widgetAssets/locales/en.json",
+                "the platform requests widgetAssets/locales/en.json for every widget. Without it the request is "
+                "answered with the app shell (HTML) and the console logs 'file for the \"en\" language contains "
+                "invalid JSON' on every load. Add {\"<widgetName>\": {\"TITLE\": \"...\"}}.")
+
+
+def _lint_picklist_shape(root: Path, rep: _Report) -> None:
+    """A picklist test written for REST metadata (type "picklists") never matches an Entity field (type "picklist")."""
+    for p in _js_files(root):
+        code = _strip_js_comments(_read(p) or "")
+        if re.search(r"""===?\s*["']picklists["']""", code) and not re.search(r"""(?:^|[.\s(!])type\s*===?\s*["']picklist["']""", code):
+            rep.add("warning", "picklist-type-shape", str(p.relative_to(root)),
+                    "tests for a picklist with type \"picklists\" or formType \"picklist\" only. That is the REST "
+                    "metadata shape; the edit modal's Entity fields say type \"picklist\" (singular) with no "
+                    "formType, so on an Entity field this never matches and a picklist is treated as plain text. If this "
+                    "code reads REST metadata it is right; if it reads Entity fields, accept both, and do not store "
+                    "a derived flag.", _first_line(_read(p) or "", re.compile(r"picklists")))
+            return
+
+
 def _lint_view_panel(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
     pages = ((info or {}).get("metadata") or {}).get("pages") or []
     if "View Panel" not in pages:
@@ -584,6 +606,8 @@ def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     _lint_html(root, info, rep)
     _lint_js(root, info, rep)
     _lint_view_panel(root, info, rep)
+    _lint_locales(root, rep)
+    _lint_picklist_shape(root, rep)
     _lint_css_and_hygiene(root, rep)
     _lint_text(root, rep)
     return {"ok": not rep.errors, "errors": rep.errors, "warnings": rep.warnings, "root": str(root)}
@@ -636,11 +660,30 @@ _LOGIC = """"use strict";
     return v;
   }
 
+  // The filter builder saves a condition the moment it is added, even with no value picked. Sent as is,
+  // `eq ""` matches nothing and the tile reads as "no records" with no hint why. A condition with no
+  // value is ignored (an "is null" test needs none), and a group left empty is dropped.
+  function isIncomplete(f) {
+    if (String(f.operator || "").toLowerCase() === "isnull") return false;
+    var v = f.value;
+    return v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+  }
+  function dropIncomplete(filters) {
+    var out = [];
+    filters.forEach(function (f) {
+      if (f && Array.isArray(f.filters)) {
+        var inner = dropIncomplete(f.filters);
+        if (inner.length) { var g = {}; Object.keys(f).forEach(function (k) { g[k] = f[k]; }); g.filters = inner; out.push(g); }
+      } else if (f && !isIncomplete(f)) out.push(f);
+    });
+    return out;
+  }
+
   // The filter group the platform's filter builder saves: {logic, filters}.
   function normalizeQuery(q) {
     var out = q && typeof q === "object" ? cloneClean(q) : {};
     out.logic = out.logic === "OR" ? "OR" : "AND";
-    out.filters = Array.isArray(out.filters) ? out.filters : [];
+    out.filters = dropIncomplete(Array.isArray(out.filters) ? out.filters : []);
     return out;
   }
 
@@ -881,6 +924,15 @@ _EDIT_HTML = """<!-- Copyright start
 </form>
 """
 
+# The platform asks every widget for widgetAssets/locales/en.json. Without the file it is served the app
+# shell (HTML), and logs 'file for the "en" language contains invalid JSON' on every load.
+_LOCALE = """{
+  "__NAME__": {
+    "TITLE": "__TITLE__"
+  }
+}
+"""
+
 _LOGIC_TEST = """"use strict";
 // Runs with plain jest: `npx jest` in this folder. No Angular, no appliance.
 const L = require("../widget/widgetAssets/js/__NAME__.js");
@@ -900,6 +952,18 @@ describe("buildCountQuery", () => {
   test("drops Angular bookkeeping keys from the filters", () => {
     const q = L.buildCountQuery({ module: "alerts", query: { filters: [{ field: "a", operator: "eq", value: 1, $$hashKey: "x" }] } });
     expect(q.filters).toEqual([{ field: "a", operator: "eq", value: 1 }]);
+  });
+});
+
+describe("incomplete filter conditions", () => {
+  test("a condition with no value is ignored, an is-null test is kept, an emptied group is dropped", () => {
+    const q = L.buildCountQuery({ module: "alerts", query: { filters: [
+      { field: "type", operator: "eq", value: "" },
+      { field: "sev", operator: "eq", value: "/api/3/picklists/x" },
+      { field: "src", operator: "isnull", value: "" },
+      { logic: "OR", filters: [{ field: "a", operator: "in", value: [] }] },
+    ] } });
+    expect(q.filters.map((f) => f.field)).toEqual(["sev", "src"]);
   });
 });
 
@@ -960,6 +1024,7 @@ def scaffold_widget_dir(directory: str | Path, name: str, title: str) -> dict[st
         "widget/edit.controller.js": _EDIT_CTRL,
         f"widget/widgetAssets/js/{name}.js": _LOGIC,
         f"tests/{name}.logic.test.js": _LOGIC_TEST,
+        "widget/widgetAssets/locales/en.json": _LOCALE,
         "package.json": _PACKAGE_JSON,
     }
     written = []
