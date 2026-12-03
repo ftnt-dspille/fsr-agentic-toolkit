@@ -290,3 +290,17 @@ def test_a_close_wrapper_is_judged_by_what_its_callers_pass(tmp_path, arg, ok):
     edit(d, "edit.controller.js", lambda s: re.sub(
         r"\$scope\.save = function \(\) \{[^}]*\};", lambda _: wrapper % arg, s, count=1, flags=re.DOTALL))
     assert ("edit-close-drops-platform-config" not in rules(d)) is ok
+
+
+def test_a_view_panel_widget_that_never_reads_state_params_is_warned(widget):
+    edit(widget, "info.json", lambda s: s.replace('"pages": ["Dashboard", "Reports"]', '"pages": ["View Panel"]'))
+    assert "view-panel-no-state-params" in rules(widget, "warnings")
+    edit(widget, "view.controller.js", lambda s: s.replace("var pass = 0;", "var rid = $state.params.id; var pass = 0;"))
+    assert "view-panel-no-state-params" not in rules(widget, "warnings")
+
+
+def test_reading_the_record_from_the_page_address_is_warned(widget):
+    edit(widget, "view.controller.js", lambda s: s.replace(
+        "var pass = 0;", "var rid = $window.location.href.match(/[0-9a-f-]{36}/)[0]; var pass = 0;"))
+    assert "record-from-url" in rules(widget, "warnings")
+    assert "record-from-url" not in rules(widget, "errors")

@@ -416,6 +416,16 @@ def _enclosing_object(code: str, pos: int) -> str | None:
     return None
 
 
+def _lint_view_panel(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
+    pages = ((info or {}).get("metadata") or {}).get("pages") or []
+    if "View Panel" not in pages:
+        return
+    if not any("$state.params" in (_read(p) or "") for p in _js_files(root) if p.name != "edit.controller.js"):
+        rep.add("warning", "view-panel-no-state-params", "view.controller.js",
+                "this widget goes on a record's View Panel but never reads $state.params, so it cannot know "
+                "which record is open (module is $state.params.module, record is $state.params.id).")
+
+
 def _lint_js(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
     # A widget that queries the API may build the body in a logic file and post it from a controller,
     # so "does this widget query" is decided across all of its JS, and every file's bodies are checked.
@@ -436,6 +446,11 @@ def _lint_js(root: Path, info: dict[str, Any] | None, rep: _Report) -> None:
                         "the unfiltered result, so a count is wrong with no error. Add `logic` next to `filters`.",
                         _first_line(raw, re.compile(r"\bfilters\s*:")))
                 break
+        if re.search(r"(?:\$window|window|\$location)\s*\.\s*(?:location\s*\.\s*(?:href|pathname|hash)|(?:absUrl|path|url)\s*\()", code):
+            rep.add("warning", "record-from-url", rel,
+                    "reads the page address, probably to learn which record is open. The open record is "
+                    "$state.params.module and $state.params.id; a parsed address breaks when the route changes.",
+                    _first_line(raw, re.compile(r"location")))
         if re.search(r"""operator["']?\s*:\s*["']neq["']""", code):
             rep.add("warning", "neq-drops-empty", rel,
                     "operator neq silently drops records whose value is empty (a field with 19 empty of 44 "
@@ -560,6 +575,7 @@ def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     _lint_assets(root, rep)
     _lint_html(root, info, rep)
     _lint_js(root, info, rep)
+    _lint_view_panel(root, info, rep)
     _lint_css_and_hygiene(root, rep)
     _lint_text(root, rep)
     return {"ok": not rep.errors, "errors": rep.errors, "warnings": rep.warnings, "root": str(root)}

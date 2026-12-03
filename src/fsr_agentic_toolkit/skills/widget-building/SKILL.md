@@ -22,7 +22,7 @@ platform and for screenshots.
 
 From a shell: `fsr-agentic-toolkit call <tool> '<json>' --instance <alias>`. In a Python script:
 `from pyfsr import FortiSOAR; client = FortiSOAR.from_env_file(path)`, or the toolkit's own
-registry, `InstanceRegistry.load().client("<alias>")` (`fsr_agentic_toolkit.cli`).
+registry, `from pyfsr.instances import InstanceRegistry; InstanceRegistry.load().client("<alias>")`.
 
 ## 1. Is a widget needed?
 
@@ -90,6 +90,17 @@ not start from a blank folder. Each widget is its own git repo; commit on a bran
 - Analyst-facing text: no tool names, ids, enum values, JSON paths or status codes, no emoji,
   hyphens only. Handle failure per source: a failed module is shown as failed and the total
   marked partial; if everything fails show no total, never zero.
+
+## 4b. A widget on a record's page (View Panel) is told which record it is on
+
+Put `"View Panel"` in `info.json` `metadata.pages`. The open record is `$state.params.module` and
+`$state.params.id` (inject `$state`); never parse the address or default the module. To read the
+record, or related ones, use the same `POST /api/query/<module>`. To link a row to a record use
+`$state.go(appModulesService.getState(module), { module: module, id: id })` (inject
+`appModulesService`), never a hand-built URL. Exclude the open record from its own related list
+(`uuid nin [id]`). For "same value as this record" filters, say what you do when the open record's
+value is empty: show a notice, never match every record with an empty value. The scaffold is a
+dashboard count widget; a record-context widget is the scaffold plus these.
 
 ## 5. Lint, after every change
 
