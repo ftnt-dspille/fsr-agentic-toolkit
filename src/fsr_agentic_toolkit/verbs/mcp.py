@@ -259,7 +259,9 @@ only when no workflow fits.
 - Create a usable custom module -> provision_module (do NOT hand-roll
   create_module + publish_module_changes + a role grant + a probe write; provision_module does all
   of that, handles the post-publish settle, and verifies the caller can read/create).
-- A playbook run misbehaved -> debug_playbook_run, then repair_playbook with its result id.
+- A playbook run misbehaved -> debug_playbook_run, then get_playbook_yaml (the published playbook's YAML),
+  then repair_playbook with the debug result id and that YAML, then publish_playbook.
+- A schedule 'does not run' -> diagnose_schedule (it also reports a playbook switched off).
 - Author a playbook -> build_playbook, then publish_playbook, then verify_write.
 - Confirm a write actually landed -> verify_write (reads the record back).
 - Gather an alert's evidence -> investigate_alert.

@@ -1031,6 +1031,48 @@ def _grounded_required_fixes(yaml_text: str) -> list[dict[str, Any]] | None:
     return [f for f in (v.get("required_fixes") or []) if isinstance(f, dict)]
 
 
+def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None) -> Any:
+    """A published playbook as editable YAML, by name: the source repair_playbook and publish_playbook take.
+
+    Live: a student broke a playbook in the designer and asked the agent to fix it. debug_playbook_run named the
+    broken step, but repair_playbook needs the YAML, and no tool could read a published playbook back, so a playbook
+    built or edited in the UI could be diagnosed and never repaired.
+    """
+    import yaml as _yaml
+
+    rows = (client.get("/api/3/workflows", params={"name": playbook, "$limit": 20}) or {}).get("hydra:member") or []
+    rows = [r for r in rows if isinstance(r, dict) and r.get("name") == playbook]
+    colls = []
+    for r in rows:
+        c = r.get("collection")
+        iri = c.get("@id") if isinstance(c, dict) else c
+        if isinstance(iri, str) and iri:
+            colls.append(iri.rstrip("/").rsplit("/", 1)[-1])
+    if collection:
+        named = [c.uuid for c in client.workflow_collections.list() if getattr(c, "name", None) == collection]
+        colls = [c for c in colls if c in named] or named[:1]
+    if not colls:
+        return {"ok": False, "error": f"no published playbook named {playbook!r}"
+                + (f" in collection {collection!r}" if collection else ""),
+                "next": "list the collection's playbooks with find_records on module workflows, then retry with the exact name"}
+    if len(set(colls)) > 1:
+        return {"ok": False, "error": f"{playbook!r} exists in {len(set(colls))} collections; pass collection= to pick one"}
+    source = client.workflow_collections.export_to_yaml(colls[0])
+    doc = _yaml.safe_load(source) or {}
+    pbs = [pb for pb in (doc.get("playbooks") or []) if isinstance(pb, dict) and pb.get("name") == playbook]
+    if pbs:
+        doc["playbooks"] = pbs  # publishing only this one updates it in place; the collection's others are untouched
+    return {
+        "ok": True,
+        "collection": doc.get("collection") or doc.get("name"),
+        "playbook": playbook,
+        "is_active": pbs[0].get("is_active") if pbs else None,
+        "yaml_text": _yaml.safe_dump(doc, sort_keys=False, allow_unicode=True),
+        "note": "Edit this YAML, then repair_playbook (with a debug_playbook_run id) or compile_playbook_yaml, "
+        "then publish_playbook. Only this playbook is in it; publishing it leaves the collection's other playbooks as they are.",
+    }
+
+
 def _h_compile_playbook_yaml(client, *, yaml_text) -> Any:
     # Offline gate: compile (structure) THEN the grounded checks (run-time
     # reference resolvability, effects). One gate, so any path that reaches here
@@ -2871,6 +2913,22 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _h_install_connector,
         mutating=True,
         destructive=True,  # installs executable code on the appliance, so confirm-gated
+    ),
+    ToolSpec(
+        "get_playbook_yaml",
+        "Read a published playbook back as editable YAML, by name -- including one built or changed in the "
+        "FortiSOAR designer. Use it to fix or change an existing playbook: get its YAML, then repair_playbook "
+        "(after debug_playbook_run) or edit it and publish_playbook. The YAML holds only that playbook, with its "
+        "uuids, so publishing it updates it in place and leaves the collection's other playbooks alone. Also "
+        "reports is_active (a playbook switched off never runs, even when its schedule fires).",
+        _obj(
+            {
+                "playbook": {"type": "string", "description": "The playbook's exact name."},
+                "collection": {"type": "string", "description": "Its collection's name, when the name is in several."},
+            },
+            ["playbook"],
+        ),
+        _h_get_playbook_yaml,
     ),
     ToolSpec(
         "compile_playbook_yaml",

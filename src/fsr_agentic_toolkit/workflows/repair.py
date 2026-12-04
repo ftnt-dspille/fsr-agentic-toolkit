@@ -23,6 +23,23 @@ def _fix_doubled_iri(yaml_text: str, template: str) -> tuple[str, str] | None:
     return yaml_text.replace(template, fixed), fixed
 
 
+# CS-WF-6 quotes the template it could not parse: "Invalid Jinja syntax: '<template>' gives the error '...'".
+_JINJA_SYNTAX = re.compile(r"Invalid Jinja syntax: '(?P<t>.*?)' gives the error '(?P<e>[^']*)")
+
+
+def _fix_unclosed_jinja(yaml_text: str, template: str) -> tuple[str, str] | None:
+    """Close a ``{{ ...`` the author left open (the parser hit the end of the template). None if it is not that."""
+    if template.count("{{") <= template.count("}}") or template not in yaml_text:
+        return None
+    fixed = template.rstrip() + " }}" * (template.count("{{") - template.count("}}"))
+    return yaml_text.replace(template, fixed), fixed
+
+
+def _hand_edit(run: WorkflowRun, claim: str, evidence: list[str]) -> None:
+    run.finding(f"Needs a hand edit (no mechanical fix): {claim} Edit that step in the YAML, then "
+                "compile_playbook_yaml and publish_playbook.", evidence, "medium")
+
+
 def repair_playbook(follow_up: str, yaml_text: str) -> WorkflowResult:
     prior, err = load_follow_up(follow_up, workflow="debug_playbook_run")
     if err is not None:
@@ -48,7 +65,15 @@ def repair_playbook(follow_up: str, yaml_text: str) -> WorkflowResult:
         run.finding(f"{fx.get('label') or 'Applied the fix'} in step {fx.get('step')!r}: "
                     f"{fx['old']!r} -> {fx['new']!r} ({fx.get('why', '')})", cites, "high")
     for f in ([] if applied else prior.findings):
-        if "likely root cause" not in f.claim:
+        syntax = _JINJA_SYNTAX.search(f.claim)
+        if syntax:
+            out = _fix_unclosed_jinja(new_yaml, syntax["t"])
+            if out and "end of template" in syntax["e"]:
+                new_yaml, fixed = out
+                run.finding(f"Closed the unfinished Jinja expression: {syntax['t']!r} -> {fixed!r} "
+                            f"(the run failed with {syntax['e']!r})", f.evidence, "high")
+                continue
+            _hand_edit(run, f.claim, f.evidence)
             continue
         step_evs = [e for e in f.evidence if prior.evidence[e].kind == "step"
                     and "template " in prior.evidence[e].excerpt]
@@ -60,10 +85,16 @@ def repair_playbook(follow_up: str, yaml_text: str) -> WorkflowResult:
                 run.finding(f"Fixed the doubled IRI: {template!r} -> {fixed!r}",
                             f.evidence, "high")
                 continue
-        run.unknown(f"needs a hand edit (no mechanical fix): {f.claim}")
+        # Every finding the diagnosis made reaches the agent: one worded "The run failed at step ..." used to be
+        # dropped, so repair answered "no change made" with nothing to act on (live, a broken Jinja filter value).
+        _hand_edit(run, f.claim, f.evidence)
 
     if new_yaml == yaml_text:
         run.unknown("no change made")
+        if run._findings:
+            run.next("edit the step(s) named in the findings, then compile_playbook_yaml(yaml_text=...)",
+                     "the fix is a hand edit", 3)
+            run.next("publish_playbook(yaml_text=...)", "push the fix (approval-carded)", 3)
         return run.result("blocked" if not run._findings else "partial")
 
     from fsr_playbooks.mcp_server.tools_compile import validate_yaml
@@ -75,8 +106,7 @@ def repair_playbook(follow_up: str, yaml_text: str) -> WorkflowResult:
     else:
         run.unknown(f"the repaired playbook does not validate: {v.get('errors')}")
     run.data["yaml"] = new_yaml
-    run.next("verify_playbook(yaml_text=<data.yaml>) then update_playbook(...)",
-             "push the fix (approval-carded)", 3)
+    run.next("publish_playbook(yaml_text=<data.yaml>)", "push the fix (approval-carded)", 3)
     run.next("debug_playbook_run(...) or verify_write(...) after the next run",
              "confirm the run now succeeds and has its effect", 1)
     return run.result()
