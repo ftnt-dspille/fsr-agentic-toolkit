@@ -85,9 +85,9 @@ def _run_tool(args: argparse.Namespace) -> int:
 
 
 def _call(args: argparse.Namespace) -> int:
-    from .verbs.tools import dispatch
-
     from pyfsr.instances import InstanceRegistry
+
+    from .verbs.tools import dispatch
 
     arguments = json.loads(args.arguments) if args.arguments else {}
     registry = InstanceRegistry.load()
