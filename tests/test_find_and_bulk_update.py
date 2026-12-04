@@ -214,3 +214,17 @@ def test_bulk_update_dry_run_writes_nothing():
     out = tools.dispatch(c, "bulk_update_records", {"module": "alerts", "where": "status=Open",
                                                     "set": {"status": "Closed"}, "dry_run": True})
     assert out["would_update"] == 3 and "updates" not in c.store
+
+
+def test_find_records_offset_reaches_past_the_first_page_and_keeps_the_box_total():
+    class _Paged(_Records):
+        def query(self, body):
+            lim = body["limit"]
+            rows = [{"uuid": f"u{i}", "name": f"n{i}"} for i in range(min(lim, 120))]
+            return HydraPage(members=rows, total=120, page=1, limit=lim, raw={})
+
+    c = _Client()
+    c.records = lambda module: _Paged(c.store, [])  # type: ignore[method-assign]
+    out = tools.dispatch(c, "find_records", {"module": "alerts", "where": "status=Open", "limit": 30,
+                                             "offset": 30, "fields": ["name"]})
+    assert out["total"] == 120 and len(out["members"]) == 30 and out["members"][0]["name"] == "n30"

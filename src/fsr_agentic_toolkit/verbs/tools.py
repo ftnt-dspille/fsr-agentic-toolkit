@@ -293,7 +293,7 @@ def _h_query_records(
     return project(page, fields=fields, summary=summary)
 
 
-def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=None, summary=True) -> Any:
+def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0) -> Any:
     """Query a module with a terse predicate instead of filter JSON.
 
     pyfsr's ``where_body`` lowers ``where`` (it owns the ``like`` wildcard and
@@ -303,9 +303,13 @@ def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=Non
     body = client.records(module).where_body(where, sort=sort)
     _check_filter_fields(client, module, body.get("filters") or [])
     body["filters"] = _friendly_picklist_filters(client, module, body.get("filters") or [])
+    offset = max(0, int(offset or 0))
     if limit:
-        body["limit"] = limit
-    return project(client.records(module).query(body), fields=fields, summary=summary)
+        # Paging: fetch through offset+limit and skip the first `offset` on the box's own order, so offset past the
+        # first page reaches records the box has (a post-fetch slice of `limit` rows returned nothing past it).
+        body["limit"] = limit + offset
+    out = project(client.records(module).query(body), fields=fields, summary=summary)
+    return _skip(to_jsonable(out), offset) if offset else out
 
 
 BULK_CONFIRM_OVER = 25
@@ -1819,6 +1823,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "description": "Terse sort, e.g. 'createDate desc' or 'severity asc, name'.",
                 },
                 "limit": _LIMIT,
+                "offset": {"type": "integer", "minimum": 0, "description": "Skip this many matches (paging: 'total' is the box's count)."},
                 "fields": _FIELDS,
                 "summary": _SUMMARY,
             },
@@ -3577,10 +3582,14 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
                 trial = dict(base)
                 trial[key] = items[:m]
                 start = int(result.get("offset") or 0)
+                # The box's own count when the result carries one (a query page's `total`); else what was fetched.
+                box_total = result.get("total") if isinstance(result.get("total"), int) else None
+                fetched = start + n
                 trial["_truncated"] = {
-                    "tool": tool, "shown": m, "total": start + n, "next_offset": start + m,
-                    "hint": f"showing items {start}-{start + m - 1} of {start + n}; call {tool} again "
-                            f"with the same arguments and offset={start + m} for the next ones",
+                    "tool": tool, "shown": m, "total": box_total if box_total is not None else fetched,
+                    "next_offset": start + m,
+                    "hint": f"showing items {start}-{start + m - 1} of {box_total if box_total is not None else fetched}"
+                            f"; call {tool} again with the same arguments and offset={start + m} for the next ones",
                 }
                 s = _serialized_len(trial)
                 return (s is not None and s <= cap), trial
