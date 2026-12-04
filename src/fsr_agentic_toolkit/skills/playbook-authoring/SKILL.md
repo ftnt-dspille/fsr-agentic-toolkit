@@ -19,7 +19,15 @@ description: >-
    entry, read every warning, and compile again until `ok` is true.
 4. `publish_playbook` (or `run_playbook_yaml` for a one-off test run that cleans up).
 5. Prove it: create a test record that should trigger it, `wait_for_playbook_run`,
-   then read the record back. The read-back is the proof, not the run status.
+   then read the record back. The read-back is the proof, not the run status. A
+   scheduled playbook has no test record: `schedule_playbook`, then
+   `diagnose_schedule(wait_for_fire=true)` and read its last run.
+
+**Changing an existing playbook** (including one built or edited in the designer):
+start from `get_playbook_yaml(playbook=<name>)`, edit that, compile, publish. It
+keeps the playbook's uuids, so the publish updates it in place. Do not rewrite it
+from scratch under the same name. If it fails or stops running, the
+`debug-and-repair` skill takes over.
 
 ## A complete playbook to start from
 
