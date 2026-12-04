@@ -122,7 +122,10 @@ def _resolve_secret(ref: Any, connector: str = "") -> tuple[str, str]:
         value = os.environ.get(target, "")
         if not value:
             raise SecretError(f"{target} is not set in the environment of the server process; "
-                              "add it to the `env` block of the MCP server config and restart it")
+                              "add it to the `env` block of the MCP server config and restart that server "
+                              "(quitting a desktop client can leave the server running with its old environment). "
+                              "Do not look for it from a shell: the shell is another process, and printing it "
+                              "would put the key in the chat")
         return value, f"env {target}"
     if kind == "file":
         root = os.environ.get("FSR_SECRETS_DIR")
