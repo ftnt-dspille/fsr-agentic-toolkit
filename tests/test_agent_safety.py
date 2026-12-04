@@ -493,3 +493,9 @@ def test_api_only_no_appliance_shell_tools():
     names = {t.name for t in tools.list_tools()}
     assert not {n for n in names if n.startswith("appliance_")}
     assert "pyfsr.cli.appliance" not in inspect.getsource(tools)
+
+
+def test_a_wrong_argument_name_lists_the_accepted_ones():
+    out = tools.dispatch(object(), "get_record", {"module": "alerts", "uuid": "x"})
+    err = out["error"]
+    assert err["type"] == "UnknownArgument" and "ref" in err["accepted"] and "'ref'" in err["message"]

@@ -75,7 +75,7 @@ def test_end_to_end_the_server_never_prompts_even_for_a_client_that_could_be_ask
     from mcp.shared.memory import create_client_server_memory_streams
 
     reached, prompts = [], []
-    monkeypatch.setattr(M, "_call", lambda client, name, args: reached.append(name)
+    monkeypatch.setattr(M, "_call", lambda client, name, args, **_kw: reached.append(name)
                         or M._text_content({"ok": True, "ran": name}))
     server = M.build_server(SimpleNamespace(base_url="https://box"))
 

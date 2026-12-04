@@ -98,3 +98,13 @@ def test_build_server_accepts_registry():
     server = mcp_mod.build_server(FakeRegistry())
     assert server.name == "fsr-agentic-toolkit"
     assert {"tools/list", "tools/call"} <= set(server._request_handlers)
+
+
+def test_multi_instance_results_name_the_box(monkeypatch):
+    class _C:
+        _instance_alias = "b"
+    monkeypatch.setattr(mcp_mod, "dispatch", lambda client, name, args: {"count": 1})
+    payload = json.loads(mcp_mod._call(_C(), "count_records", {}, multi=True)[0].text)
+    assert payload == {"instance": "b", "count": 1}
+    payload = json.loads(mcp_mod._call(_C(), "count_records", {})[0].text)
+    assert "instance" not in payload

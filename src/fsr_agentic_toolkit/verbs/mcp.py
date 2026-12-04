@@ -213,9 +213,17 @@ def _text_content(obj: Any) -> list[Any]:
     return [types.TextContent(type="text", text=text)]
 
 
-def _call(client: FortiSOAR, name: str, arguments: dict[str, Any] | None) -> list[Any]:
-    """Dispatch one tool call against ``client`` and wrap the JSON result."""
-    return _text_content(dispatch(client, name, arguments or {}))
+def _call(client: FortiSOAR, name: str, arguments: dict[str, Any] | None, *, multi: bool = False) -> list[Any]:
+    """Dispatch one tool call against ``client`` and wrap the JSON result.
+
+    With several boxes configured (``multi``), the answer names the box it came from: a probe once read the wrong
+    box's counts for ten calls with nothing in the results to show it.
+    """
+    result = dispatch(client, name, arguments or {})
+    alias = getattr(client, "_instance_alias", None)
+    if multi and alias and isinstance(result, dict):
+        result = {"instance": alias, **result}
+    return _text_content(result)
 
 
 _CALL_LOCK = threading.Lock()
@@ -242,7 +250,8 @@ def _route_call(registry: Any, name: str, arguments: dict[str, Any] | None) -> l
         client = registry.client(instance)
     except Exception as exc:  # noqa: BLE001 - surface bad target as data, not a crash
         return _text_content({"error": {"type": type(exc).__name__, "message": str(exc), "instance": instance}})
-    return _call(client, name, args)
+    names = registry.names() if hasattr(registry, "names") else []
+    return _call(client, name, args, multi=len(names) > 1)
 
 
 #: Agent-facing operating guide, advertised as the MCP server's ``instructions``

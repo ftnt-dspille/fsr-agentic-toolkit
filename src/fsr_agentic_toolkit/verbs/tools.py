@@ -3732,6 +3732,19 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     import inspect
     if "confirm" not in inspect.signature(spec.handler).parameters:
         args.pop("confirm", None)
+    # A wrong argument name is the commonest agent slip: name the accepted ones, and the near miss, before calling.
+    props = spec.input_schema.get("properties") or {}
+    unknown = [k for k in args if k not in props and k not in ("offset", "timeout", "instance")]
+    if unknown and props:
+        import difflib
+        near = {k: difflib.get_close_matches(k, list(props), n=1) for k in unknown}
+        return {"error": {
+            "type": "UnknownArgument",
+            "message": f"{name} has no argument(s) {unknown}. It takes: {sorted(props)}"
+                       + "".join(f"; did you mean {m[0]!r} for {k!r}?" for k, m in near.items() if m),
+            "tool": name, "accepted": sorted(props),
+            "required": spec.input_schema.get("required") or [],
+        }}
     offset = None
     if not spec.mutating and "offset" not in (spec.input_schema.get("properties") or {}):
         offset = args.pop("offset", None)

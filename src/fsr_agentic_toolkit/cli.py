@@ -87,8 +87,16 @@ def _run_tool(args: argparse.Namespace) -> int:
 def _call(args: argparse.Namespace) -> int:
     from .verbs.tools import dispatch
 
+    from pyfsr.instances import InstanceRegistry
+
     arguments = json.loads(args.arguments) if args.arguments else {}
-    return _print_result(dispatch(_client(args.instance), args.tool, arguments), args.json)
+    registry = InstanceRegistry.load()
+    if args.tool == "list_instances":
+        return _print_result({"instances": registry.describe()}, args.json)
+    client = registry.client(args.instance)
+    # Say which box answered, on stderr so --json output stays parseable: the wrong box used to be silent.
+    print(f"[{registry.resolve(args.instance)}: {getattr(client, 'base_url', '?')}]", file=sys.stderr)
+    return _print_result(dispatch(client, args.tool, arguments), args.json)
 
 
 def _tools(args: argparse.Namespace) -> int:
@@ -96,6 +104,11 @@ def _tools(args: argparse.Namespace) -> int:
 
     for spec in enabled_tools():
         print(f"{spec.name:32} tier {spec.tier}  {spec.description.split('. ')[0]}")
+        schema = spec.rendered_schema()
+        req = set(schema.get("required") or [])
+        names = [f"{k}*" if k in req else k for k in (schema.get("properties") or {})]
+        if names:
+            print(f"{'':32}   args: {', '.join(names)}")
     return 0
 
 
@@ -128,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.add_argument("--certfile", help="--http: TLS certificate (PEM); prints its SHA-256 fingerprint")
     p_mcp.add_argument("--keyfile", help="--http: TLS private key (PEM)")
     p_mcp.set_defaults(func=_mcp)
-    sub.add_parser("tools", help="list the tools the gate allows, with their tier").set_defaults(func=_tools)
+    sub.add_parser("tools", help="list the tools the gate allows, with their tier and arguments (* = required)").set_defaults(func=_tools)
     p_call = sub.add_parser("call", help="call any tool by name with JSON arguments")
     p_call.add_argument("tool")
     p_call.add_argument("arguments", nargs="?", default="")
