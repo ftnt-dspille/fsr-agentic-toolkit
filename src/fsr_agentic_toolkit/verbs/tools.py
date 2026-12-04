@@ -3659,6 +3659,7 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
 
 #: Tools that change a module's schema on the box. After one, the box's playbook catalog is marked stale.
 _SCHEMA_CHANGING_TOOLS = frozenset({"provision_module", "create_module", "publish_module_changes", "delete_module"})
+_PICKLIST_MODULES = frozenset({"picklists", "picklist_names"})
 
 
 def _mark_catalog_stale(client) -> None:
@@ -3758,7 +3759,10 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
         return _agent_error(exc, tool=name)
     except Exception as exc:  # noqa: BLE001 - surface every failure as data to the agent
         return _agent_error(exc, tool=name)
-    if name in _SCHEMA_CHANGING_TOOLS:
+    if name in _SCHEMA_CHANGING_TOOLS or (
+        # A picklist value or list written as a record changes what the compiler checks values against.
+        spec.mutating and str(args.get("module") or "").strip("/").split("/")[-1] in _PICKLIST_MODULES
+    ):
         _mark_catalog_stale(client)
     # Typed pyfsr returns (ApiResult models, HydraPage) must become plain dicts
     # BEFORE the size cap: json.dumps(default=str) would render a model as its
