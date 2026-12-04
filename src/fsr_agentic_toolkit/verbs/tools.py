@@ -3552,6 +3552,44 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
     return env
 
 
+#: Tools that change a module's schema on the box. After one, the box's playbook catalog is marked stale.
+_SCHEMA_CHANGING_TOOLS = frozenset({"provision_module", "create_module", "publish_module_changes", "delete_module"})
+
+
+def _mark_catalog_stale(client) -> None:
+    """Make the next playbook compile re-read the box's modules.
+
+    The catalog counts as fresh while the box's module and field totals match its
+    own, and is not re-checked within 30 s of the last check. A module deleted and
+    rebuilt with other field names keeps both totals, so a playbook reading the
+    old names compiled clean (live, FortiAgent: `assetTag` against a module whose
+    field had become `asset_tag`, and the alert came out without its tag). Clearing
+    the recorded totals and the check time forces a re-warm on the next compile.
+    Best effort: any failure leaves the catalog as it was.
+    """
+    base_url = getattr(client, "base_url", None)
+    if not base_url:
+        return
+    try:
+        import sqlite3
+
+        from fsr_playbooks import _catalog_meta  # type: ignore[import-not-found]
+        from fsr_playbooks.warmup import box_catalog_path  # type: ignore[import-not-found]
+
+        path = box_catalog_path(base_url)
+        if not path.exists():
+            return
+        conn = sqlite3.connect(path)
+        try:
+            for key in [k for k in _catalog_meta.get_all(conn) if k.startswith("count:")] + ["probed_at"]:
+                _catalog_meta.set_(conn, key, None)
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 - never fail the tool call over the cache
+        logging.getLogger(__name__).warning("could not mark the playbook catalog stale (%s)", exc)
+
+
 def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     """Execute a tool call against ``client`` and return a JSON-safe result.
 
@@ -3599,6 +3637,8 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
         return _agent_error(exc, tool=name)
     except Exception as exc:  # noqa: BLE001 - surface every failure as data to the agent
         return _agent_error(exc, tool=name)
+    if name in _SCHEMA_CHANGING_TOOLS:
+        _mark_catalog_stale(client)
     # Typed pyfsr returns (ApiResult models, HydraPage) must become plain dicts
     # BEFORE the size cap: json.dumps(default=str) would render a model as its
     # repr string, which both inflates the payload and defeats the list-aware
