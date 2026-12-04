@@ -30,6 +30,18 @@ again, until it comes back `answered`.
 | Fix / review an existing connector | `build_connector(directory)` — then edit what it flags and re-run |
 | Install + smoke-test on a box | pyfsr `deploy_connector(client, directory)` (packages, installs, healthchecks; bumps the version on reupload so you don't get a ghost connector) |
 
+When the user asks for the `pyfsr` CLI instead (the workshop does), these are the whole
+interface; run them directly instead of exploring `--help`, and keep the folder inside the
+current working folder:
+
+```
+pyfsr connector scaffold <name> [--dir <name>] [--label "..."] [--description "..."]
+pyfsr connector package <dir>          # writes <dir>/dist/<name>-<version>.tgz
+```
+
+Then `install_connector(path=<the .tgz>)`, `setup_connector`, and run one real operation:
+a health check only proves the module loads.
+
 Do not hand-write the request helper: the scaffold's is safe by
 construction (TLS verify from config, status checked before `.json()`, path
 segments quoted). Design each operation from the real API shape before coding it.
