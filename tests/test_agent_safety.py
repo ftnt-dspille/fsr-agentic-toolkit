@@ -216,9 +216,12 @@ def test_confirm_truthy_string_is_not_enough(client):
 
 
 def test_destructive_schema_advertises_confirm():
+    import inspect
     for t in tools.list_tools():
         has_confirm = "confirm" in t.rendered_schema()["properties"]
-        assert has_confirm == t.destructive, t.name
+        # A tool may gate itself on a count (bulk_update_records): its handler takes confirm.
+        self_gated = "confirm" in inspect.signature(t.handler).parameters
+        assert has_confirm == (t.destructive or self_gated), t.name
 
 
 def test_rendered_schema_does_not_mutate_the_spec():

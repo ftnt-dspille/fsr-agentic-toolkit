@@ -296,6 +296,17 @@ value or not provided`. That means the compiled start step's
 `arguments.step_variables.input.params` is `[]` — fix the YAML (add
 `module:` + `inputVariables:` to the start step), not the connector.
 
+**A variable that renders as a number is stored as a number.** A `set_variable`
+value such as `"{{ '%Y%m%d' | strftime }}"` renders `20261203`, and later steps read it
+as an int, not text. Comparing it with a string then fails at render
+(`'<' not supported between instances of 'str' and 'int'`, live-verified on 8.0).
+Cast both sides (`| int`, or `| string`) when you compare.
+
+**Only stock Jinja2 tests exist on the box.** Ansible's tests (`match`, `search`,
+`regex`, ...) are not registered in the workflow engine; use the `regex_search` filter
+instead (`x | regex_search('^a')` is truthy on a match). The compiler rejects an
+unregistered test, including one named in `select`/`reject`/`selectattr`/`rejectattr`.
+
 ### Reading a previous step's output
 
 The `vars.steps.<key>` namespace uses the step's **name** with spaces

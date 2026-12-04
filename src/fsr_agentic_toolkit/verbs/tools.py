@@ -308,9 +308,12 @@ def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=Non
     return project(client.records(module).query(body), fields=fields, summary=summary)
 
 
+BULK_CONFIRM_OVER = 25
+
+
 def _h_bulk_update_records(
     client, *, module, set=None, where="", records=None, match="uuid",
-    limit=500, resolve_picklists=True, strict_picklists=True,
+    limit=500, resolve_picklists=True, strict_picklists=True, dry_run=False, confirm=False,
 ) -> Any:
     """Update many records in ONE call (one approval), not N single writes.
 
@@ -330,6 +333,13 @@ def _h_bulk_update_records(
             raise ValueError("provide records=[...], or both where=<predicate> and set={...}")
         page = client.records(module).query({**client.records(module).where_body(where), "limit": limit})
         members = page.get("hydra:member") if isinstance(page, dict) else getattr(page, "members", page)
+        total = page.get("hydra:totalItems") if isinstance(page, dict) else getattr(page, "total", None)
+        # Never update a silent subset: more matches than `limit` is refused with the true count, not capped.
+        if isinstance(total, int) and total > len(members or []):
+            raise ValueError(
+                f"{total} records match {where!r} but limit={limit} would update only {len(members or [])}; "
+                f"pass limit={total} (or narrow the predicate) -- a bulk update never changes a silent subset"
+            )
         rows = []
         for rec in (members or []):
             d = rec if isinstance(rec, dict) else to_jsonable(rec)
@@ -360,6 +370,17 @@ def _h_bulk_update_records(
     if not rows:
         return {"ok": True, "matched": 0, "updated": 0, "failed": 0,
                 "note": "no records matched; nothing to update"}
+    # A preview first: the count and a sample, no writes. Past BULK_CONFIRM_OVER records the write itself needs
+    # confirm=true, like a delete: one approval must not change hundreds of records the user never saw counted.
+    if dry_run or (len(rows) > BULK_CONFIRM_OVER and not confirm):
+        out_preview: dict[str, Any] = {
+            "ok": True, "dry_run": True, "would_update": len(rows), "set": set if records is None else "per-row",
+            "sample": [r[match] for r in rows[:5]],
+        }
+        if not dry_run:
+            out_preview["note"] = (f"{len(rows)} records would change (over {BULK_CONFIRM_OVER}); tell the user the count, "
+                                   "then call again with confirm=true")
+        return out_preview
 
     # A true PARTIAL update per matched record (PUT /api/3/<module>/<uuid>), not a
     # bulk UPSERT: the /bulkupsert route validates each row as a whole record (it
@@ -369,14 +390,24 @@ def _h_bulk_update_records(
     # HTTP boundary -- so N records are changed behind one approval, as intended.
     recs = client.records(module)
     updated, failures = 0, []
-    for row in rows:
+
+    def _one(row: dict[str, Any]) -> dict[str, Any] | None:
         ref = row[match]
         data = {k: v for k, v in row.items() if k != match}
         try:
             recs.update(ref, data, resolve_picklists=resolve_picklists, strict_picklists=strict_picklists)
-            updated += 1
+            return None
         except Exception as exc:  # noqa: BLE001 - collect per-row failures, don't abort the batch
-            failures.append({"ref": ref, "error": str(exc)})
+            return {"ref": ref, "error": str(exc)}
+
+    # Independent per-record PUTs: a few at a time (sequential was ~0.5 s a record, live).
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for fail in pool.map(_one, rows):
+            if fail is None:
+                updated += 1
+            else:
+                failures.append(fail)
     out: dict[str, Any] = {
         "ok": not failures,
         "matched": len(rows),
@@ -1802,7 +1833,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "where=\"status=Open and source='Agent Lab'\", set={status:'Investigating'}; (2) records=[...] "
         "updates an explicit list, each row carrying its uuid plus the fields to change. Rows are "
         "matched by uuid and never created: a row with no uuid is refused. Friendly picklist values "
-        "(e.g. 'Investigating') resolve automatically. Returns {ok, matched, updated, failed}.",
+        "(e.g. 'Investigating') resolve automatically. More matches than 'limit' is refused with the true "
+        "count, never a silent subset. Over 25 records it returns a preview (would_update + sample) and "
+        "changes nothing until called again with confirm=true; dry_run=true always previews. "
+        "Returns {ok, matched, updated, failed}.",
         _obj(
             {
                 "module": _MODULE,
@@ -1826,9 +1860,13 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Max records the where-form will touch (default 500).",
+                    "description": "Max records the where-form will touch (default 500). More matches "
+                    "than this is an error carrying the true count.",
                     "minimum": 1,
                 },
+                "dry_run": {"type": "boolean", "description": "Preview only: the count and a sample, no writes."},
+                "confirm": {"type": "boolean", "description": "Required to update more than 25 records, after "
+                            "telling the user the count."},
                 "resolve_picklists": {
                     "type": "boolean",
                     "description": "Map friendly picklist values to IRIs before sending (default true).",
@@ -3680,8 +3718,11 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     refusal = _policy_refusal(spec, args)
     if refusal is not None:
         return refusal
-    # confirm is a gate argument, not a handler argument.
-    args.pop("confirm", None)
+    # confirm is a gate argument, not a handler argument -- unless the handler gates on it itself
+    # (bulk_update_records previews past a count until confirmed).
+    import inspect
+    if "confirm" not in inspect.signature(spec.handler).parameters:
+        args.pop("confirm", None)
     offset = None
     if not spec.mutating and "offset" not in (spec.input_schema.get("properties") or {}):
         offset = args.pop("offset", None)

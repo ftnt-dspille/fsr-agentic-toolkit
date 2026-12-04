@@ -181,3 +181,36 @@ def test_bulk_update_reports_per_row_failures_without_aborting():
     # u1 failed, u2 still updated (the batch does not abort on one failure).
     assert out["ok"] is False and out["failed"] == 1 and out["updated"] == 1
     assert out["failures"][0]["ref"] == "11111111-1111-1111-1111-111111111111" and "boom" in out["failures"][0]["error"]
+
+
+def _uuids(n):
+    return [{"uuid": f"{i:08d}-1111-1111-1111-111111111111"} for i in range(n)]
+
+
+def test_bulk_update_refuses_a_silent_subset_past_limit():
+    class _Big(_Records):
+        def query(self, body):
+            return HydraPage(members=self._members[: body["limit"]], total=len(self._members), page=1,
+                             limit=body["limit"], raw={})
+
+    c = _Client(members=_uuids(70))
+    c.records = lambda module: _Big(c.store, c._members)  # type: ignore[method-assign]
+    out = tools.dispatch(c, "bulk_update_records", {"module": "alerts", "where": "status=Open",
+                                                    "set": {"status": "Closed"}, "limit": 50})
+    assert "70 records match" in str(out) and "updates" not in c.store
+
+
+def test_bulk_update_over_threshold_previews_until_confirmed():
+    c = _Client(members=_uuids(30))
+    args = {"module": "alerts", "where": "status=Open", "set": {"status": "Closed"}}
+    out = tools.dispatch(c, "bulk_update_records", args)
+    assert out["dry_run"] is True and out["would_update"] == 30 and "updates" not in c.store
+    out = tools.dispatch(c, "bulk_update_records", {**args, "confirm": True})
+    assert out["updated"] == 30 and len(c.store["updates"]) == 30
+
+
+def test_bulk_update_dry_run_writes_nothing():
+    c = _Client(members=_uuids(3))
+    out = tools.dispatch(c, "bulk_update_records", {"module": "alerts", "where": "status=Open",
+                                                    "set": {"status": "Closed"}, "dry_run": True})
+    assert out["would_update"] == 3 and "updates" not in c.store
