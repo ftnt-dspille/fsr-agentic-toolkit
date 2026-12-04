@@ -381,7 +381,7 @@ wheels = [
 
 [[package]]
 name = "fsr-agentic-toolkit"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "." }
 dependencies = [
     { name = "fsr-playbooks" },
@@ -409,7 +409,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "playwright", marker = "extra == 'render'", specifier = ">=1.40" },
     { name = "pydantic", specifier = ">=2" },
-    { name = "pyfsr", specifier = ">=0.38.1" },
+    { name = "pyfsr", specifier = ">=0.38.2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
     { name = "pyyaml", specifier = ">=6" },
@@ -987,16 +987,16 @@ wheels = [
 
 [[package]]
 name = "pyfsr"
-version = "0.38.1"
+version = "0.38.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b2/d9/261c93f419a7945d7ab69b3d05106f5c3511d539474a6b6b6f9fcb6d8d69/pyfsr-0.38.1.tar.gz", hash = "sha256:ef665ca14bf881b65dd1e81c50bf1a1eeafd188641993cd927787b9499cd5d0c", size = 2514043, upload-time = "2026-12-03T23:58:32.517Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/fe/dd71dc6c2e04ec2af1841b4cfa4f701bd0e51c50343c93d54d76b4fd2184/pyfsr-0.38.2.tar.gz", hash = "sha256:4876250cf282431c3fd8cbbbe104251367b5910578cdc549df5307233b82ff60", size = 2516206, upload-time = "2026-12-04T17:00:58.182Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/68/9b/c5c8ed50899bea28c9d762a9d8699ef6432f67c914f4f2ebca00913cee84/pyfsr-0.38.1-py3-none-any.whl", hash = "sha256:6d6a26fed3741aeb9a8644609162fb7a377697d223f46cad78bb8764da33bc26", size = 1212529, upload-time = "2026-12-03T23:58:30.144Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/c5/f8252c7fa8a4a236a5d7b7d138adbebb387f9d4177295a72304d763b61db/pyfsr-0.38.2-py3-none-any.whl", hash = "sha256:a16a566b3f9421e6bd07b961083e14bb967c954771df2a6d4a2589b60c03d0ad", size = 1213789, upload-time = "2026-12-04T17:00:56.682Z" },
 ]
 
 [[package]]
