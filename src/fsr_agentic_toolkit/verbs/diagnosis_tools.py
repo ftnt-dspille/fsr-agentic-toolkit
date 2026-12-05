@@ -66,16 +66,25 @@ def _assignees(detail: Any) -> list[str]:
     return names
 
 
-def _input_row(item: Any, detail: Any, run_status: str | None = None) -> dict[str, Any]:
-    options = []
-    rm = _get(detail, "response_mapping") or {}
-    for opt in (rm.get("options") or []) if isinstance(rm, dict) else []:
-        options.append(opt.get("option") if isinstance(opt, dict) else str(opt))
+def _option_labels(detail: Any) -> list[str]:
+    """The labels of a prompt's options (``response_mapping.options[].option``), dict or model."""
+    rm = _get(detail, "response_mapping")
+    labels = []
+    for opt in _get(rm, "options") or []:
+        label = _get(opt, "option")
+        if label is not None:
+            labels.append(str(label))
+    return labels
+
+
+def _input_row(item: Any, detail: Any) -> dict[str, Any]:
+    assigned = _get(item, "assignment_type")
     return {"input_id": _get(item, "id"), "title": _get(item, "title"),
             "is_approval": bool(_get(item, "is_approval")), "run": str(_get(detail, "workflow") or "") or None,
             "step_id": _get(detail, "step_id") or _get(item, "step_id"),
-            "assigned": _get(item, "assignment_type"), "assignees": _assignees(item) or _assignees(detail),
-            "options": [o for o in options if o is not None], "created": _get(item, "created")}
+            "assigned": None if assigned in (None, "", "none") else assigned,
+            "assignees": _assignees(item) or _assignees(detail),
+            "options": _option_labels(detail), "created": _get(item, "created")}
 
 
 def pending_inputs(client: Any, *, run_pk: str | None = None, playbook: str | None = None,
@@ -135,9 +144,7 @@ def _h_list_pending_inputs(client, *, playbook=None, run=None) -> Any:
 
 
 def _h_answer_input(client, *, input_id, option, inputs=None) -> Any:
-    detail = client.manual_input.retrieve(input_id)
-    labels = [str(o.get("option") if isinstance(o, dict) else o)
-              for o in ((_get(detail, "response_mapping") or {}).get("options") or [])]
+    labels = _option_labels(client.manual_input.retrieve(input_id))
     choice: int | str = int(option) if str(option).lstrip("-").isdigit() else str(option)
     if isinstance(choice, str) and labels and choice.lower() not in (x.lower() for x in labels):
         raise ValueError(f"input {input_id} has no option {choice!r}; its options are: {', '.join(labels)}")

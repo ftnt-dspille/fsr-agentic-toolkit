@@ -279,8 +279,8 @@ def diagnose(*, playbook: dict[str, Any], record: dict[str, Any], record_module:
 
 def _verdict(*, kind: str, active: Any, mod_ok: bool, result: bool | None, failing: list, unknown: list,
              after: list, has_created: bool) -> tuple[str, str | None]:
-    if after:
-        return ("the trigger fired: a run started after the record", None)
+    """The one-line answer. A run of the playbook after the record is not proof that THIS record fired it
+    (runs carry no record link here), so a false condition for this record wins over such a run."""
     if active is False:
         return ("did not fire: the playbook is inactive", "activate the playbook (it starts no run while inactive)")
     if not mod_ok:
@@ -292,8 +292,14 @@ def _verdict(*, kind: str, active: Any, mod_ok: bool, result: bool | None, faili
         f = failing[0]
         return ("did not fire: a trigger condition is false for this record",
                 f"{f['field']} {f['operator']} {f['expected']!r}: record has {f['actual']!r}")
+    if after:
+        msg = ("a run of this playbook started after the record; all conditions match this record, so it "
+               "probably fired for it (the run's own input record is not read here)")
+        return msg, None
     if unknown:
         return ("cannot tell: a condition could not be evaluated from the record", None)
     if not has_created:
         return ("cannot tell: the record has no create date", None)
-    return ("no run after the record, and every condition matches: the trigger did not run, so check the playbook's activity history at the time the record was saved", None)
+    msg = ("no run after the record, and every condition matches: the trigger did not run, so check the "
+           "playbook's activity history at the time the record was saved")
+    return msg, None

@@ -46,8 +46,16 @@ def test_all_conditions_true_and_a_run_after_the_record_means_it_fired():
     pb = _pb(filters=[_eq("severity", "High")])
     out = T.diagnose(playbook=pb, record=_rec(severity="High"), record_module="alerts",
                      runs=[_run(5)])
-    assert out["verdict"].startswith("the trigger fired")
+    assert out["verdict"].startswith("a run of this playbook started after the record")
     assert out["runs_after_record"][0]["pk"] == "77"
+
+
+def test_a_false_condition_beats_a_run_of_another_record():
+    """A run after the record does not prove THIS record fired the trigger: a false condition wins."""
+    pb = _pb(filters=[_eq("severity", "High")])
+    out = T.diagnose(playbook=pb, record=_rec(severity="Low"), record_module="alerts", runs=[_run(5)])
+    assert out["verdict"].startswith("did not fire: a trigger condition is false")
+    assert out["runs_after_record"]
 
 
 def test_a_false_condition_is_named_with_record_and_expected_values():

@@ -305,7 +305,7 @@ def _pending_text(rows: list[dict[str, Any]]) -> str:
         return ""
     first = rows[0]
     who = first.get("assigned") or "unassigned"
-    return f" (input id {first.get('input_id')}, {who})" + (f": {first.get('title')}" if first.get("title") else "")
+    return f" (input id {first.get('input_id')}, assigned to {who})" + (f": {first.get('title')}" if first.get("title") else "")
 
 
 def _static_pending(run_pk: str) -> list[dict[str, Any]]:
