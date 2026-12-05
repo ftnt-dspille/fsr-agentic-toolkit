@@ -636,7 +636,11 @@ def _h_list_connectors(client, *, match=None, limit=None) -> Any:
 
 
 def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
-    out = to_jsonable(client.connectors.healthcheck(connector, config=config))
+    from .diagnosis_tools import resolve_config_name
+
+    # A config NAME must exist before the check: an unknown name used to fall through to the default config.
+    config_id = resolve_config_name(client, connector, config) if config else None
+    out = to_jsonable(client.connectors.healthcheck(connector, config=config_id))
     # The server's reply can leave config_id null; say which configuration was checked so the agent can confirm it.
     if isinstance(out, dict):
         out["checked_config"] = config or "default"
@@ -1474,6 +1478,16 @@ def _h_schedule_audit(client, *, name, run_limit=10, wait_for_fire=False, timeou
     if report.get("pending"):
         report["note"] = (f"its first fire is not due until {report.get('first_fire_due')}; call again "
                           "with wait_for_fire=true instead of concluding it never fired")
+    # total_run_count is beat's CRON-fire counter. A run started by trigger_schedule_now is not a cron fire, so
+    # the counter stays 0 after finished manual runs. The real run count is the run rows found for the playbook.
+    runs = [r for r in (report.get("runs") or []) if isinstance(r, dict)]
+    report["total_run_count_meaning"] = "beat's cron-fire counter; trigger_schedule_now runs are not counted"
+    report["run_rows_found"] = len(runs)
+    report["finished_run_rows_found"] = sum(1 for r in runs if str(r.get("status")).lower() == "finished")
+    if not report.get("total_run_count") and runs:
+        report["note"] = (report.get("note", "") + " " if report.get("note") else "") + (
+            f"{len(runs)} run(s) of this playbook exist since the schedule was last changed, but beat's cron counter "
+            "is 0: they came from a manual run (trigger_schedule_now) or a run before any cron fire")
     return report
 
 
