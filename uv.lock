@@ -381,7 +381,7 @@ wheels = [
 
 [[package]]
 name = "fsr-agentic-toolkit"
-version = "0.4.5"
+version = "0.4.6"
 source = { editable = "." }
 dependencies = [
     { name = "fsr-playbooks" },
@@ -405,7 +405,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fsr-playbooks", specifier = ">=0.14.3" },
+    { name = "fsr-playbooks", specifier = ">=0.14.4" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "playwright", marker = "extra == 'render'", specifier = ">=1.40" },
     { name = "pydantic", specifier = ">=2" },
@@ -419,7 +419,7 @@ provides-extras = ["test", "render", "dev"]
 
 [[package]]
 name = "fsr-playbooks"
-version = "0.14.3"
+version = "0.14.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jinja2" },
@@ -428,7 +428,7 @@ dependencies = [
     { name = "ruamel-yaml" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/92/7b/62191216c251a95f4c2903d6638ebb4985b9a21236fdc1163802bbbf0e3a/fsr_playbooks-0.14.3-py3-none-any.whl", hash = "sha256:d2f2b6202a7d949c3617840474b70334332accbbff584e316757515b03dcf8f0", size = 1691922, upload-time = "2026-12-05T03:10:50.902Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/9e/d3830902a07798472c5481c43c0377a01d2dc50ad693d034ff1ec8019bda/fsr_playbooks-0.14.4-py3-none-any.whl", hash = "sha256:0d656595b507f77d8d985a1c4aa3ede540def6daa96a56320d6675b5cfa819d5", size = 1693844, upload-time = "2026-12-05T14:34:37.165Z" },
 ]
 
 [[package]]
