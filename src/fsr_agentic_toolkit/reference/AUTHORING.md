@@ -206,6 +206,10 @@ aliases it for the step's scope:
 
 ### `message:` -- posting a comment to the record
 
+Plain text needs no block: `post_comment: "Blocked the IP."` compiles to a message with
+that content. Use `message:` when you need more than the text. Write only the keys you
+change; `thread`, `tags`, the comment `type` and an empty `record` take their defaults.
+
 Works on any step type except `delay` and `set_api_keys`:
 
 ```yaml
@@ -771,6 +775,11 @@ they disagree renders with the wrong operator selected.
     person: "admin"                # or: team: "Tier 1"  or: record_field: true
   is_approval: false               # set true for an approval gate
 ```
+
+`is_approval: true` compiles the step to the legacy `ApprovalManualInput` step type
+(an approval gate), not a plain manual input. The compiler says so with an
+`is_approval_legacy` warning. Check on the box that it renders as an approval before
+you rely on it.
 
 `inputs[]` per-field keys: `name`, `kind`, `label`, `tooltip`, `required`,
 `default`, `options`. Supported `kind:` values: `text, textarea, richtext,
