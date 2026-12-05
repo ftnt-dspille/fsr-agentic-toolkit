@@ -710,9 +710,13 @@ def _h_get_playbook_run(client, *, run_pk) -> Any:
 
     full = client.playbooks.get_execution(run_pk, step_detail=True)
     out = to_jsonable(full)
-    if isinstance(out, dict):
-        out["step_digest"] = run_summary(full)["digest"]
-    return out
+    if not isinstance(out, dict):
+        return out
+    # The full step records run to ~100 KB and the output cap would cut the digest off the end, so the digest
+    # comes first and the raw steps (each with its whole output) are not repeated in the envelope.
+    rest = {k: v for k, v in out.items() if k != "steps"}
+    return {"step_digest": run_summary(full)["digest"], **rest,
+            "steps_note": "each step's output is cut to 300 chars in step_digest; read one step in full with run_env"}
 
 
 def _investigation_out(task_id, status, result=None, *, waited=None, timeout=None) -> dict[str, Any]:

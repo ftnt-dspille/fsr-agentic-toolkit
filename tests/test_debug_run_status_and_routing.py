@@ -183,3 +183,28 @@ def test_output_status_code_reads_text_and_nested_outputs():
     assert output_status_code({"status": "finished", "result": {"data": {"status_code": 403}}}) == 403
     assert output_status_code({"status": "finished", "result": {"Error message": "failed with status code 401"}}) == 401
     assert output_status_code({"status": "finished", "result": {"data": {"status_code": 200}}}) is None
+
+
+def test_a_finished_run_ignores_the_error_text_left_in_its_result(monkeypatch):
+    """The box keeps an old error message in a finished run's result: it is not this run's failure."""
+    execs = {"11": {"status": "finished", "steps": [_step("Start", "finished")]}}
+    _use(monkeypatch, _client([{"pk": "11", "status": "finished"}], execs), lambda t, y=None: {
+        "ok": True, "pb_execution": "11", "run_status": "finished", "failing_step": None,
+        "error_message": "--truncated--", "step_diagnostics": [], "hints": []})
+    r = D.debug_run("11")
+    assert r.status == "answered"
+    assert not any("--truncated--" in e.excerpt for e in r.evidence.values())
+
+
+def test_get_playbook_run_puts_the_step_digest_first_and_drops_raw_steps(monkeypatch):
+    from fsr_agentic_toolkit.verbs.tools import _h_get_playbook_run
+
+    big = "x" * 5000
+    execs = {"12": {"status": "failed", "name": "P", "steps": [
+        _step("Fetch", "finished", "feed-conn", "pull", {"data": {"status_code": 401, "blob": big}})]}}
+    client = _client([], execs)
+    out = _h_get_playbook_run(client, run_pk="12")
+    assert next(iter(out)) == "step_digest"
+    assert out["step_digest"][0]["status_code"] == 401
+    assert "steps" not in out and big not in str(out)
+    assert out["name"] == "P"

@@ -387,6 +387,8 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
             status = status or rf["status"]
             kind = status_kind(status)
     steps = view.get("steps") or []
+    if kind == "finished" and not failing_step:
+        error = None  # a finished run's top-level result text is not a failure (the box keeps old error text there)
     run.data.update({"pb_execution": pk, "playbook": raw.get("playbook_name"),
                      "run_status": status, "steps": view.get("digest") or []})
     if resolved.get("chosen"):
