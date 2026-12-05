@@ -108,8 +108,6 @@ def test_destructive_tools_are_exactly_the_documented_set():
         "install_connector",
         # answers a waiting approval: it resumes a playbook as the caller, so it needs a human yes
         "answer_input",
-        # a proxy to any registered MCP server's tools, whatever they do
-        "call_registered_mcp_tool",
         # the one tier-3 workflow: writes schema, publishes, grants a role
         "provision_module",
     }

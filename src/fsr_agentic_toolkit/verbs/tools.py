@@ -744,20 +744,70 @@ def _h_republish_connector(client, *, connector) -> Any:
     return to_jsonable(client.connectors.republish(connector))
 
 
-def _h_run_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
-    # A guessed operation name reaches the box as an opaque failure; refuse it here with the real names.
+def _connector_ops(client, connector) -> list[dict[str, Any]]:
+    """The connector's operations as plain metadata dicts; [] when the box cannot list them."""
+    from .lookups import operation_meta
+
     try:
-        known = [getattr(o, "operation", None) or (o.get("operation") if isinstance(o, dict) else None)
-                 for o in client.connectors.operations(connector)]
-    except Exception:  # noqa: BLE001 -- an unlistable connector skips the check; execute reports its own error
-        known = []
-    known = [k for k in known if k]
+        return [operation_meta(o) for o in client.connectors.operations(connector)]
+    except Exception:  # noqa: BLE001 -- an unlistable connector skips the checks; execute reports its own error
+        return []
+
+
+def _h_run_connector_operation(client, *, connector, operation, params=None, config=None, fields=None,
+                               confirm=False) -> Any:
+    from .lookups import is_read_only_operation
+
+    # A guessed operation name reaches the box as an opaque failure; refuse it here with the real names.
+    ops = _connector_ops(client, connector)
+    known = [o["operation"] for o in ops if o.get("operation")]
     if known and operation not in known:
         close = difflib.get_close_matches(str(operation), known, n=3, cutoff=0.4)
         raise ValueError(f"{connector} has no operation {operation!r}; "
                          + (f"closest: {', '.join(close)}; " if close else "")
                          + f"its operations: {', '.join(sorted(known)[:40])}")
+    # A read-only lookup (get_/search_/lookup_/list_ with no write verb) runs without confirm; anything
+    # else (block, isolate, create, an unknown op) needs confirm=true after the user has seen the plan.
+    meta = next((o for o in ops if o.get("operation") == operation), None) or {"operation": operation}
+    read_only, why = is_read_only_operation(operation, annotation=meta.get("annotation"),
+                                            category=meta.get("category"))
+    if not read_only and confirm is not True:
+        return {"error": {
+            "type": "confirmation_required",
+            "message": f"{connector}.{operation} is not a read-only lookup ({why}), so it did not run. "
+                       "Confirm the change with the user, then retry the same call with confirm=true.",
+            "tool": "run_connector_operation", "connector": connector, "operation": operation,
+            "plan": {"summary": f"run {connector}.{operation} with {sorted((params or {}).keys())}"},
+            "hint": "retry with confirm=true",
+        }}
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
+    out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
+    return _project_fields(out, fields) if fields else out
+
+
+def _h_lookup_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
+    """A read-only connector operation, advertised read-only so the client does not ask for approval.
+
+    Refuses anything that is not a lookup; run_connector_operation (confirm-gated) runs those."""
+    from .lookups import is_read_only_operation
+
+    ops = _connector_ops(client, connector)
+    meta = next((o for o in ops if o.get("operation") == operation), None)
+    if meta is None:
+        known = [o["operation"] for o in ops if o.get("operation")]
+        if known:
+            raise ValueError(f"{connector} has no operation {operation!r}; its operations: "
+                             f"{', '.join(sorted(known)[:40])}")
+        meta = {"operation": operation}
+    read_only, why = is_read_only_operation(operation, annotation=meta.get("annotation"),
+                                            category=meta.get("category"))
+    if not read_only:
+        return {"error": {
+            "type": "not_a_lookup",
+            "message": f"{connector}.{operation} is not a read-only lookup ({why}). Use "
+                       "run_connector_operation with confirm=true after the user agrees.",
+            "tool": "lookup_connector_operation",
+        }}
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out
 
@@ -899,7 +949,32 @@ def _h_list_registered_mcp_tools(client, *, server, token=None) -> Any:
     return {"server": server, "tools": [{"name": t.name, "description": t.description} for t in tools]}
 
 
-def _h_call_registered_mcp_tool(client, *, server, tool, arguments=None, token=None) -> Any:
+def _registered_tool_read_only(client, server, tool, token) -> bool | None:
+    """The tool's MCP readOnlyHint from the server's own tools/list; None when it is not advertised or
+    the server cannot be listed (then the call is treated as a write)."""
+    from .lookups import mcp_tool_read_only
+
+    try:
+        tools = client.ai.list_registered_tools(server, token=token)
+    except Exception:  # noqa: BLE001 -- an unlistable server means unknown, so confirm is required
+        return None
+    for t in tools or []:
+        if getattr(t, "name", None) == tool:
+            return mcp_tool_read_only(t)
+    return None
+
+
+def _h_call_registered_mcp_tool(client, *, server, tool, arguments=None, token=None, confirm=False) -> Any:
+    # A tool the server marks readOnlyHint runs as is; anything else (or an unlisted tool) needs confirm=true.
+    if _registered_tool_read_only(client, server, tool, token) is not True and confirm is not True:
+        return {"error": {
+            "type": "confirmation_required",
+            "message": f"{server}.{tool} is not marked read-only by its server, so it did not run. Tell the "
+                       "user the server and tool, then retry the same call with confirm=true.",
+            "tool": "call_registered_mcp_tool", "server": server, "mcp_tool": tool,
+            "plan": {"summary": f"run {tool} on the registered MCP server {server}"},
+            "hint": "retry with confirm=true",
+        }}
     result = client.ai.call_registered_tool(server, tool, arguments or {}, token=token)
     # result.ok reads FortiSOAR's own {"status": ...} envelope; a third-party server has no
     # status, so a call that came back without an error is the success signal there.
@@ -2199,8 +2274,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "run_connector_operation",
-        "Execute one connector operation. For agent-bound connectors the call is fire-and-forget "
-        "and returns empty data (not a failure).",
+        "Execute one connector operation. A read-only lookup (get_, search_, lookup_, list_ ... with no "
+        "write verb) runs as is; any other operation (block, isolate, create, update ...) needs "
+        "confirm: true after you have told the user what will change. For agent-bound connectors the "
+        "call is fire-and-forget and returns empty data (not a failure).",
         _obj(
             {
                 "connector": {
@@ -2210,6 +2287,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "operation": {
                     "type": "string",
                     "description": "Operation name, e.g. 'get_reputation_ip'.",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Required (true) for an operation that is not a read-only lookup, "
+                    "after the user has agreed to the change. Not needed for a lookup.",
                 },
                 "params": {
                     "type": "object",
@@ -2236,6 +2318,33 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_run_connector_operation,
         mutating=True,
+    ),
+    ToolSpec(
+        "lookup_connector_operation",
+        "Run one READ-ONLY connector lookup (an enrichment or query operation such as get_reputation_ip "
+        "or search_events). Refuses any operation that changes something: use run_connector_operation "
+        "with confirm for those. Use it for enrichment and correlation; it needs no approval.",
+        _obj(
+            {
+                "connector": {"type": "string", "description": "Connector name, e.g. 'virustotal'."},
+                "operation": {"type": "string", "description": "A read-only operation name, e.g. 'get_reputation_ip'."},
+                "params": {
+                    "type": "object",
+                    "description": "The operation's own parameters as a flat object, e.g. {\"ip\": \"8.8.8.8\"}.",
+                },
+                "config": {
+                    "type": "string",
+                    "description": "Configuration UUID or display name; omit for the default config.",
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional: keep only these keys on each record of the result's main list.",
+                },
+            },
+            ["connector", "operation"],
+        ),
+        _h_lookup_connector_operation,
     ),
     ToolSpec(
         "list_agent_sessions",
@@ -2372,8 +2481,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "call_registered_mcp_tool",
         "Run one tool on an MCP server registered in FortiSOAR (external or built-in), resolving "
         "its url and authentication from the registration, so you reach the same server and "
-        "credential FortiSOAR's own agents use. The tool's side effects are the remote server's, "
-        "so every call needs confirm: true; tell the user the server and tool first. Call "
+        "credential FortiSOAR's own agents use. The tool's side effects are the remote server's: a tool "
+        "its server marks readOnlyHint runs as is; any other needs confirm: true (tell the user the server "
+        "and tool first). Call "
         "list_registered_mcp_tools first for names and schemas.",
         _obj(
             {
@@ -2381,14 +2491,16 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "tool": {"type": "string", "description": "The tool name, from list_registered_mcp_tools."},
                 "arguments": {"type": "object", "description": "The tool's arguments, shaped by its input schema."},
                 "token": {"type": "string", "description": "Credential to use when the stored one is masked or rotated. Optional."},
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Required (true) unless the server marks the tool readOnlyHint, after the user "
+                    "has agreed to the call.",
+                },
             },
             ["server", "tool"],
         ),
         _h_call_registered_mcp_tool,
         mutating=True,
-        # A proxy: a registered tool can do anything on its server (a built-in one can block an
-        # indicator), so every call is confirm-gated like the toolkit's own destructive tools.
-        destructive=True,
     ),
     ToolSpec(
         "delete_module",

@@ -30,14 +30,15 @@ def test_list_passes_server_and_shapes_tools():
 
 def test_call_defaults_arguments_and_returns_result():
     client = SimpleNamespace(ai=_AI())
-    out = tools.REGISTRY["call_registered_mcp_tool"].handler(client, server="s", tool="ask_question")
+    out = tools.REGISTRY["call_registered_mcp_tool"].handler(client, server="s", tool="ask_question", confirm=True)
     assert (out["ok"], out["result"], out["error"]) == (True, "answer", None)
-    assert client.ai.calls == [("call", "s", "ask_question", {}, None)]
+    assert ("call", "s", "ask_question", {}, None) in client.ai.calls
 
 
 def test_call_is_confirm_gated_and_list_is_not():
     assert tools.REGISTRY["call_registered_mcp_tool"].mutating is True
-    assert tools.REGISTRY["call_registered_mcp_tool"].destructive is True
+    # confirm is decided per call from the server's readOnlyHint (see test_lookup_gating.py)
+    assert tools.REGISTRY["call_registered_mcp_tool"].destructive is False
     assert tools.REGISTRY["list_registered_mcp_tools"].mutating is False
 
 
@@ -46,5 +47,6 @@ def test_call_ok_follows_the_fortisoar_envelope_when_present():
         def call_registered_tool(self, server, tool, arguments, token=None):
             return SimpleNamespace(ok=False, status="failed", result=None, error="boom")
 
-    out = tools.REGISTRY["call_registered_mcp_tool"].handler(SimpleNamespace(ai=_Failing()), server="s", tool="t")
+    out = tools.REGISTRY["call_registered_mcp_tool"].handler(SimpleNamespace(ai=_Failing()), server="s", tool="t",
+                                                             confirm=True)
     assert (out["ok"], out["error"]) == (False, "boom")

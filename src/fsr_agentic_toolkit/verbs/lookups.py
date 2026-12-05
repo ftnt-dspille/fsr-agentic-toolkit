@@ -1,0 +1,79 @@
+"""Which connector operations and registered MCP tools only read.
+
+A read-only lookup (an IP reputation check, a log search) should not need a human yes;
+a block, isolate, create or update should. Decided from the operation's own metadata:
+its name (the verb leads: ``get_``, ``search_``, ``lookup_`` ...), its annotation and its
+category. Conservative on purpose: anything not clearly a read is treated as a write, so
+an unknown or badly named operation still asks for confirm=true.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+#: Verbs a read-only operation's name starts with (the first ``_``-separated token).
+READ_VERBS: frozenset[str] = frozenset({
+    "get", "search", "lookup", "list", "query", "check", "fetch", "retrieve", "find",
+    "read", "describe", "show", "view", "enrich", "reputation", "whois", "count", "info",
+})
+#: Any of these anywhere in the name makes it a write, even behind a read verb.
+WRITE_TOKENS: frozenset[str] = frozenset({
+    "block", "unblock", "isolate", "unisolate", "quarantine", "release", "delete", "remove", "create",
+    "add", "update", "set", "close", "assign", "send", "submit", "execute", "run", "upload",
+    "restore", "disable", "enable", "reset", "kill", "terminate", "stop", "start", "install",
+    "modify", "change", "allow", "deny", "blacklist", "whitelist", "push", "post", "put", "patch",
+    "notify", "forward", "move", "tag", "untag", "deploy", "reboot", "shutdown", "wipe", "lock",
+    "unlock", "purge", "approve", "reject", "resolve", "annotate", "comment", "write", "import",
+})
+#: Categories that are response actions whatever the name says.
+RESPONSE_CATEGORIES: frozenset[str] = frozenset({
+    "containment", "remediation", "eradication", "management", "response",
+})
+
+
+def _tokens(name: str) -> list[str]:
+    return [t for t in str(name or "").lower().replace("-", "_").split("_") if t]
+
+
+def is_read_only_operation(name: str | None, *, annotation: str | None = None,
+                           category: str | None = None) -> tuple[bool, str]:
+    """(True, reason) when the operation only reads; (False, reason) otherwise."""
+    cat = str(category or "").strip().lower()
+    if cat in RESPONSE_CATEGORIES:
+        return False, f"category {cat!r} is a response action"
+    for label, value in (("name", name), ("annotation", annotation)):
+        if not value:
+            continue
+        toks = _tokens(str(value))
+        if not toks:
+            return False, f"empty {label}"
+        bad = [t for t in toks if t in WRITE_TOKENS]
+        if bad:
+            return False, f"{label} {value!r} contains a write verb ({bad[0]})"
+        if toks[0] not in READ_VERBS:
+            return False, f"{label} {value!r} does not start with a read verb"
+    if not name:
+        return False, "the operation has no name"
+    return True, f"{name!r} starts with a read verb and names no write action"
+
+
+def operation_meta(op: Any) -> dict[str, Any]:
+    """The name, annotation and category of one connector operation (typed model or dict)."""
+    if isinstance(op, dict):
+        get = op.get
+    else:
+        def get(k: str, default: Any = None) -> Any:
+            return getattr(op, k, default)
+    return {"operation": get("operation") or get("name"), "annotation": get("annotation"),
+            "category": get("category"), "title": get("title")}
+
+
+def mcp_tool_read_only(tool: Any) -> bool | None:
+    """The MCP ``readOnlyHint`` of a registered tool: True, False, or None when not advertised."""
+    ann = tool.get("annotations") if isinstance(tool, dict) else getattr(tool, "annotations", None)
+    if ann is None and hasattr(tool, "model_extra"):
+        ann = (getattr(tool, "model_extra", None) or {}).get("annotations")
+    if isinstance(ann, dict):
+        hint = ann.get("readOnlyHint")
+    else:
+        hint = getattr(ann, "readOnlyHint", None)
+    return hint if isinstance(hint, bool) else None

@@ -219,10 +219,35 @@ def _repair_playbook(*, follow_up: str, yaml_text: str):
     return repair_playbook(follow_up, yaml_text)
 
 
-def _investigate_alert(*, iri: str):
+def _mcp_inventory(client: Any) -> list[dict[str, Any]]:
+    """The box's registered MCP servers and the tools each advertises (best effort; a server that
+    cannot be listed is skipped, so the investigation reports the gap instead of failing)."""
+    from .verbs.lookups import mcp_tool_read_only
+
+    try:
+        servers = client.ai.list_mcp_servers()
+    except Exception:  # noqa: BLE001 -- no MCP listing means no MCP candidates
+        return []
+    out = []
+    for srv in servers or []:
+        name = getattr(srv, "name", None) or (srv.get("name") if isinstance(srv, dict) else None)
+        if not name:
+            continue
+        try:
+            tools = client.ai.list_registered_tools(name)
+        except Exception:  # noqa: BLE001
+            tools = []
+        out.append({"server": name, "tools": [
+            {"name": getattr(t, "name", None), "description": getattr(t, "description", None),
+             "read_only": mcp_tool_read_only(t)} for t in tools or []]})
+    return out
+
+
+def _investigate_alert(client: Any, *, iri: str):
     from .workflows.investigate import investigate_alert
 
-    return investigate_alert(iri)
+    _bind(client)
+    return investigate_alert(iri, mcp_inventory=_mcp_inventory(client)).to_tool()
 
 
 def _build_playbook(*, goal: str, yaml_text: str = "", modules: list | None = None):
@@ -402,11 +427,12 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "investigate_alert",
-        "Gather an alert's evidence: read the record, pull its indicators, and list the "
-        "enrichment lookups configured here for each (as next calls). It does not judge. "
+        "Gather an alert's evidence: read the record, pull its indicators, and list the connector "
+        "lookups configured here and the registered MCP tools that fit each indicator (as next calls, "
+        "with gaps named). It does not judge. "
         "For FortiSOAR's own native AI investigation use run_fortiai_investigation.",
         _obj({"iri": {**_STR, "description": "The alert IRI, /api/3/alerts/<uuid>."}}, ["iri"]),
-        _wf(_investigate_alert),
+        _investigate_alert,
         workflow=True,
     ),
     ToolSpec(

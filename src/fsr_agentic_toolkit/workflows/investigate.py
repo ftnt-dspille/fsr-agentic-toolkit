@@ -40,7 +40,33 @@ def _indicators(record: dict[str, Any]) -> dict[str, list[str]]:
     return out
 
 
-def investigate_alert(iri: str) -> WorkflowResult:
+# Words a registered MCP tool's name or description carries when it can look up that indicator type.
+_MCP_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "ip": ("ip", "address", "reputation", "geoip", "asn"),
+    "host": ("host", "endpoint", "asset", "device", "agent"),
+    "user": ("user", "account", "identity", "login"),
+    "domain": ("domain", "dns", "whois"),
+    "url": ("url", "web", "http"),
+    "hash": ("hash", "file", "sample", "malware"),
+    "email": ("email", "mail", "message"),
+}
+
+
+def _mcp_candidates(kind: str, inventory: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    words = _MCP_KEYWORDS.get(kind, ())
+    out = []
+    for srv in inventory or []:
+        for t in srv.get("tools") or []:
+            text = f"{t.get('name', '')} {t.get('description') or ''}".lower()
+            if any(w in text for w in words):
+                out.append({"server": srv.get("server"), "tool": t.get("name"),
+                            "read_only": t.get("read_only")})
+    return out
+
+
+def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = None) -> WorkflowResult:
+    """``mcp_inventory``: the registered MCP servers and their tools (``[{server, tools:[{name,
+    description, read_only}]}]``), read by the caller from the box. Empty means none to search."""
     run = WorkflowRun("investigate_alert")
     if not _IRI.fullmatch(iri or ""):
         run.unknown(f"{iri!r} is not a record IRI (/api/3/<module>/<uuid>)")
@@ -66,22 +92,35 @@ def investigate_alert(iri: str) -> WorkflowResult:
     from fsr_playbooks.mcp_server.tools_connector_discovery import (
         find_enrichment_actions,
     )
+    candidates: dict[str, list[dict[str, Any]]] = {}
     for kind, values in inds.items():
         acts = find_enrichment_actions(target_type=kind, probe=True)
         rows = acts.get("actions") or acts.get("results") or []
         if not rows:
-            run.unknown(f"no configured, healthy enrichment for {kind}")
-            continue
-        aev = run.evidence("op", f"enrichment for {kind}", str(rows)[:400])
-        run.finding(f"{len(rows)} configured enrichment lookups for {kind}", [aev], "medium")
+            run.unknown(f"no configured, healthy connector lookup for {kind} ({values[0]})")
+        else:
+            aev = run.evidence("op", f"enrichment for {kind}", str(rows)[:400])
+            run.finding(f"{len(rows)} configured connector lookups for {kind}", [aev], "medium")
         for row in rows[:3]:
             if isinstance(row, dict):
-                run.next(f"run_op(connector='{row.get('connector')}', "
+                run.next(f"lookup_connector_operation(connector='{row.get('connector')}', "
                          f"operation='{row.get('operation') or row.get('op')}', "
-                         f"params=<{kind}={values[0]}>)",
+                         f"params={{'<param>': '{values[0]}'}})",
                          f"enrich {values[0]}", int(row.get("tier") or 1))
-    run.unknown("no verdict yet: run the lookups, then emit_verdict; "
-                "from_verdict turns the card into this result shape")
+        found = _mcp_candidates(kind, mcp_inventory or [])
+        if found:
+            candidates[kind] = found
+            for c in found[:3]:
+                how = "server marks it read-only" if c.get("read_only") else "needs confirm=true"
+                run.next(f"call_registered_mcp_tool(server='{c['server']}', tool='{c['tool']}')",
+                         f"registered MCP tool that can look up {kind} {values[0]} ({how})", 1)
+        elif mcp_inventory is not None and not mcp_inventory:
+            run.unknown(f"no registered MCP servers on this box to search for {kind}")
+        else:
+            run.unknown(f"no registered MCP tool mentions {kind} lookups")
+    if candidates:
+        run.data["mcp_candidates"] = candidates
+    run.unknown("no verdict yet: run the lookups, then judge and write the summary back with add_comment")
     return run.result()
 
 
