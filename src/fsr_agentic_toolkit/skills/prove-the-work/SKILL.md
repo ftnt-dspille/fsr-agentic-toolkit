@@ -1,24 +1,38 @@
 ---
 name: prove-the-work
 description: >-
-  How to report work on a FortiSOAR box so every claim is backed by a tool
-  result. Use for every task that changes the box or answers a question
-  about it.
+  Decide what evidence ends a FortiSOAR task and report only claims a tool result
+  backs. Use for every task that changes the box or answers a question about it,
+  before you say a task is done.
 ---
 
-# Prove the work
+# Proving the work
 
-- **Read every write back.** Record writes return `readback.verified`; if it is false,
-  report the `mismatches`, do not report success.
-- **Never conclude on a partial run.** A result with `finished: false`, `pending: true`
-  or a non-terminal status is not an answer. Wait with the tool's own option
-  (`wait=true`, `wait_for_fire=true`, `get_playbook_run` with `wait=true`), not a shell sleep.
-- **Follow `next_action`.** Errors say what to do next and, for retryable ones,
-  `retry_after_seconds`. Do not retry a 401/403/404 unchanged.
-- **Cite.** Each claim names the tool call it came from. Separate what a tool showed
-  from what you infer, and list what you could not check.
-- **Gaps are findings.** "No reputation connector is configured, so the destination
-  is unverified" is a correct answer; a filled-in guess is not.
-- **A reinstalled connector gets a new version.** `install_connector` bumps the patch
-  version when that version is already on the box, because a same-version reinstall
-  keeps serving the old code. Use the version it reports.
+Practice: a claim is done when a read-back or a live check from the box shows it, not
+when the write returned. Name the tool call behind each claim, separate what you saw from
+what you inferred, and say what you could not check. A gap is a finding.
+
+## Which proof ends each kind of task
+
+| Task | Proof that ends it | Tool |
+|---|---|---|
+| Record created or updated | Read-back matches the fields you sent | `verify_write` (or `get_record`); `readback.verified` true |
+| Module created | Caller can create a record in it, and one is read back | `provision_module` (answered), then `create_record` + `verify_write` |
+| Playbook built or changed | A new run created after the publish finished, with the effect read back | `publish_playbook`, then `get_playbook_run(wait=true)` and `verify_write` |
+| Connector configured | Healthcheck passes and one real operation returns data | `setup_connector`, `healthcheck_connector`, `lookup_connector_operation` |
+| Scheduled playbook | Its next fire (or an allowed manual run) finished, with the effect | `debug_playbook_run(schedule=..., wait_for_fire=true)` |
+| Question about the box | The answer cites the tool result it came from | the read tool named in the answer |
+| Investigation verdict | Evidence per indicator plus the comment written back | `investigate_alert`, `add_comment` |
+
+## Rules that apply to every task
+
+- **Partial is not an answer.** A result with `finished: false`, `pending: true`, `partial`
+  or a non-terminal status is reported as partial. Wait with the tool's own option
+  (`wait=true`, `wait_for_fire=true`), never with a shell sleep.
+- **Follow `next_action`.** Retry only when it says `retry_after_seconds`. Do not retry a
+  401, 403 or 404 unchanged; change the input or ask.
+- **Cite.** Each claim names its tool call. Mark anything inferred as inferred.
+- **Name what you could not check**, and why (no connector configured, no access, timeout).
+- **A reinstalled connector gets a new version.** Report the version `install_connector` returns.
+- **Test objects are named for cleanup.** Use the prefix the user gave, list every object you
+  created, and offer to delete them. Do not delete what you did not create.
