@@ -50,13 +50,13 @@ def _gate(run: WorkflowRun, yaml_text: str, client: Any = None) -> tuple[dict[st
     return out, False
 
 
-def _uuid_of(yaml_text: str, name: str) -> str | None:
+def _uuid_of(yaml_text: str, name: str, client: Any = None) -> str | None:
     """The playbook's uuid straight from the compiled YAML. Naming it lets the run be
     triggered without pyfsr listing every collection to resolve a name (a call that
     exceeds the client timeout on a box with many playbooks)."""
     from ..verbs.tools import _compile_playbook_yaml, _compiled_collection
 
-    for w in _compiled_collection(_compile_playbook_yaml(yaml_text)).get("workflows") or []:
+    for w in _compiled_collection(_compile_playbook_yaml(yaml_text, client)).get("workflows") or []:
         if isinstance(w, dict) and w.get("name") == name:
             return w.get("uuid")
     return None
@@ -231,7 +231,7 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
 
     status: str = "answered"
     try:
-        uuid = _uuid_of(yaml_text, target)
+        uuid = _uuid_of(yaml_text, target, client)
         # FortiSOAR records set_variable values and step results only for a debug run;
         # without this every step reads back {} and the agent cannot assert on a marker.
         # The notrigger route reads force_debug from the body; a caller's env wins.
@@ -311,7 +311,7 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
             back = {w.split("/", 1)[1] for w in pub.get("restored") or [] if w.startswith("workflows/")}
             names = list(report.get("changed") or []) + list(report.get("unchanged") or [])
             _cleanup(client, run, report,
-                     {n: u for n in names if (u := _uuid_of(yaml_text, n)) in back})
+                     {n: u for n in names if (u := _uuid_of(yaml_text, n, client)) in back})
         except Exception as exc:  # noqa: BLE001
             run.unknown(f"cleanup failed: {exc}")
     elif status == "answered":

@@ -1055,27 +1055,35 @@ def _playbooks_compiler():
     return _compile
 
 
-def _compile_playbook_yaml(yaml_text: str, client: Any = None):
-    """Compile playbook YAML against the target box's reference catalog.
+def _catalog_for(yaml_text: str, client: Any = None) -> str | None:
+    """The reference catalog a playbook is checked against, or None for the packaged one.
 
-    ``FSRPB_DB`` wins when set. Otherwise the box's own catalog, warmed and kept
-    fresh by fsr_playbooks (the packaged one is another box's: picklist and
-    connector-config lookups can mis-resolve, and every compile warns). The
-    packaged catalog is the fallback when no box is reachable.
+    ``FSRPB_DB`` wins when set. Otherwise the box's own catalog, warmed for THIS YAML: its connectors and their
+    configurations, the modules it reads and the picklists it binds. The targeted warm re-reads those even within
+    the recheck window, so a connector installed or a module provisioned a moment ago is seen, not reported
+    missing. The packaged catalog (another box's) is the fallback when no box is reachable.
     """
-    from pathlib import Path
-
-    compile_yaml = _playbooks_compiler()
     db_path = os.environ.get("FSRPB_DB")
     if db_path:
-        return compile_yaml(yaml_text, Path(db_path))
+        return db_path
     if client is not None and getattr(client, "base_url", None):
         try:
             from fsr_playbooks.warmup import box_catalog  # type: ignore[import-not-found]
 
-            return compile_yaml(yaml_text, box_catalog(client))
+            return str(box_catalog(client, playbook=yaml_text))
         except Exception as exc:  # noqa: BLE001 - fall back to the packaged catalog, and say so
             logging.getLogger(__name__).warning("box catalog unavailable (%s); using the packaged one", exc)
+    return None
+
+
+def _compile_playbook_yaml(yaml_text: str, client: Any = None):
+    """Compile playbook YAML against the target box's reference catalog (see ``_catalog_for``)."""
+    from pathlib import Path
+
+    compile_yaml = _playbooks_compiler()
+    db_path = _catalog_for(yaml_text, client)
+    if db_path:
+        return compile_yaml(yaml_text, Path(db_path))
     from fsr_playbooks._db import default_db_path  # type: ignore[import-not-found]
 
     return compile_yaml(yaml_text, default_db_path())
@@ -1126,7 +1134,7 @@ def _compiled_collection(result) -> dict[str, Any]:
     return j
 
 
-def _grounded_required_fixes(yaml_text: str) -> list[dict[str, Any]] | None:
+def _grounded_required_fixes(yaml_text: str, client: Any = None) -> list[dict[str, Any]] | None:
     """The grounded gate's required fixes for a playbook, or None if the gate is
     unavailable. This is the check that catches a reference which compiles clean
     but renders empty at run time (a connector step's output read by a path the
@@ -1136,7 +1144,9 @@ def _grounded_required_fixes(yaml_text: str) -> list[dict[str, Any]] | None:
     except Exception:  # noqa: BLE001 -- optional dependency / older library
         return None
     try:
-        v = verify_playbook(yaml_text)
+        # The same catalog the compile read: a grounded check against the packaged one reports the box's own
+        # connectors as unknown.
+        v = verify_playbook(yaml_text, db_path=_catalog_for(yaml_text, client))
     except Exception:  # noqa: BLE001 -- never raise out of the gate
         return None
     return [f for f in (v.get("required_fixes") or []) if isinstance(f, dict)]
@@ -1196,17 +1206,23 @@ def _h_compile_playbook_yaml(client, *, yaml_text) -> Any:
     wfs = compiled.get("workflows") or []
     out["collection"] = compiled.get("name")
     out["playbooks"] = [w.get("name") for w in wfs if isinstance(w, dict)]
-    fixes = _grounded_required_fixes(yaml_text)
+    warnings = [e for e in out["errors"] if e.get("severity") == "warning"]
+    # A warning is not clean: say how many there are, so the note never contradicts errors[].
+    warn_note = (f" It has {len(warnings)} warning(s) in errors[]; read them before publish_playbook."
+                 if warnings else "")
+    fixes = _grounded_required_fixes(yaml_text, client)
     if fixes is None:
-        out["note"] = ("Compiled clean. The grounded reference check is unavailable in this "
+        out["note"] = ("Compiled. The grounded reference check is unavailable in this "
                        "install, so this verified STRUCTURE only; run it where fsr_playbooks "
-                       "is current before trusting a playbook for publish.")
+                       "is current before trusting a playbook for publish." + warn_note)
     elif fixes:
         out["ok"] = False
         out["required_fixes"] = fixes
         out["note"] = (f"Compiles, but {len(fixes)} grounded check(s) failed: these reference "
                        "a step output by a path the op does not produce, so they compile clean "
-                       "and render empty at run time. Fix them before publish_playbook.")
+                       "and render empty at run time. Fix them before publish_playbook." + warn_note)
+    elif warnings:
+        out["note"] = "Compiled; grounded checks passed." + warn_note + " Publish only once they are understood."
     else:
         out["note"] = "Compiled and grounded checks clean. Safe to publish_playbook."
     return out
@@ -1242,7 +1258,16 @@ def _restore_soft_deleted(client, fsr_json) -> list[str]:
 def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
     result = _compile_playbook_yaml(yaml_text, client)
     if not result.ok:
-        return {"ok": False, "published": False, "errors": _compile_errors(result)}
+        errors = _compile_errors(result)
+        blocking = [e for e in errors if e.get("severity") != "warning"]
+        if blocking:
+            first = blocking[0]
+            reason = (f"the playbook does not compile ({len(blocking)} error(s)); first: "
+                      f"{first.get('message')}")
+        else:
+            reason = "the playbook did not compile to an importable collection; no error was reported"
+        return {"ok": False, "published": False, "error": reason, "errors": errors,
+                "note": "Fix the error(s) and publish again. Nothing was changed on the box."}
     # deploy() (not a bare upsert_playbooks) so the playbooks land in a VISIBLE
     # named collection: upserting the workflow rows alone creates playbooks
     # that run but appear in no collection (live-verified on 8.0.0). deploy
@@ -1263,6 +1288,11 @@ def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
         report = client.workflow_collections.deploy(result.fsr_json, overwrite_changed=bool(overwrite_changed))
     compiled = _compiled_collection(result)
     rows = compiled.get("workflows") or []
+    report_out = to_jsonable(report)
+    if isinstance(report_out, dict) and "orphans" in report_out:
+        # pyfsr calls a playbook this YAML does not carry an "orphan". Publishing leaves it alone (only `pruned`
+        # says anything was removed), so name it for what it is: another playbook in the collection, untouched.
+        report_out["other_playbooks_left_untouched"] = report_out.pop("orphans")
     return {
         "ok": True,
         "published": True,
@@ -1271,7 +1301,7 @@ def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
         # Read back from the box, so "is it there and active?" needs no second tool (live: an agent asked to confirm the
         # playbook is active said no tool reads is_active, and read a run's diagnosis instead).
         "on_box": _published_state(client, rows),
-        "result": to_jsonable(report),
+        "result": report_out,
         "restored": restored,
         "note": "Verify with last_playbook_run / wait_for_playbook_run after triggering.",
     }
@@ -1738,6 +1768,8 @@ _TOPIC_ALIASES = {
     "loop": "for_each", "loops": "for_each", "foreach": "for_each", "python": "code_snippet", "code": "code_snippet",
     "upsert": "on_conflict", "comment": "message", "picklist": "Picklist values", "picklists": "Picklist values",
     "errors": "Common errors", "examples": "Worked examples",
+    "add_comment": "message", "add comment": "message", "post_comment": "message", "post comment": "message",
+    "comments": "message", "note": "Comments and annotations",
 }
 
 
@@ -1760,7 +1792,8 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
                "hint": "Pass topic= a heading or a step type (create_record, decision, for_each, ...)."}
         return _paged(out, body, part)
     want = topic.strip().strip("`").lower()
-    alias = _TOPIC_ALIASES.get(want) or next((v for k, v in _TOPIC_ALIASES.items() if " " not in k and k in want.split()), None)
+    alias = _TOPIC_ALIASES.get(want) or _TOPIC_ALIASES.get(want.replace("-", " ").replace("_", " ")) \
+        or next((v for k, v in _TOPIC_ALIASES.items() if " " not in k and k in want.split()), None)
     if not alias and (want.startswith("start") or "trigger" in want) and "tenant" not in want:
         alias = "Triggers"   # start_on_create / start_on_update / start_on_delete: the registry has no friendly form for them
     if alias and not any(want in norm(h) for _lv, h, _b in sections):
@@ -1788,7 +1821,10 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
         words = set(re.findall(r"[a-z_]+", want))
         near = sorted(topics, key=lambda h: -len(words & set(norm(h))))
         near = [h for h in near if words & set(norm(h))][:5] or [h for lv, h, _b in sections if lv == 2][:8]
-        raise ValueError(f"no reference for {topic!r}; closest topics: {', '.join(near)}")
+        # "Did you mean": a close alias or heading first, so the agent gets one answer, not a list to guess from.
+        guess = difflib.get_close_matches(want, list(_TOPIC_ALIASES) + [h.lower() for h in topics], n=1, cutoff=0.6)
+        did = (f" Did you mean {_TOPIC_ALIASES.get(guess[0], guess[0]).strip('`')!r}?" if guess else "")
+        raise ValueError(f"no reference for {topic!r}.{did} closest topics: {', '.join(near)}")
     return out
 
 
@@ -3787,6 +3823,11 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
 #: Tools that change a module's schema on the box. After one, the box's playbook catalog is marked stale.
 _SCHEMA_CHANGING_TOOLS = frozenset({"provision_module", "create_module", "publish_module_changes", "delete_module"})
 _PICKLIST_MODULES = frozenset({"picklists", "picklist_names"})
+#: Connector installs and configuration writes. The compile reads their definitions and configurations from the catalog.
+_CONNECTOR_STATE_TOOLS = frozenset({
+    "install_connector", "republish_connector", "setup_connector", "create_connector_configuration",
+    "update_connector_configuration", "upsert_connector_configuration", "set_default_connector_config",
+})
 
 
 def _mark_catalog_stale(client) -> None:
@@ -3890,7 +3931,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
         out = _agent_error(exc, tool=name)
         permission_error(client, out["error"])  # a module's 403 names the module, action and roles
         return out
-    if name in _SCHEMA_CHANGING_TOOLS or (
+    if name in _SCHEMA_CHANGING_TOOLS or name in _CONNECTOR_STATE_TOOLS or (
         # A picklist value or list written as a record changes what the compiler checks values against.
         spec.mutating and str(args.get("module") or "").strip("/").split("/")[-1] in _PICKLIST_MODULES
     ):

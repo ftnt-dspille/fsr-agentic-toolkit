@@ -72,7 +72,7 @@ def _wire(monkeypatch, *, gate=None, report=None, playbooks=None, publish_exc=No
                 "restored": list(restored)}
 
     monkeypatch.setattr(T, "_h_compile_playbook_yaml", lambda _c, **kw: gate)
-    monkeypatch.setattr(R, "_uuid_of", lambda _y, name: f"uuid-{name}")
+    monkeypatch.setattr(R, "_uuid_of", lambda _y, name, *_a: f"uuid-{name}")
     monkeypatch.setattr(R, "_silent_empties", lambda *_a: [])
     monkeypatch.setattr(T, "_h_publish_playbook", pub)
     monkeypatch.setattr(R._shared, "_live_client", lambda: client)
