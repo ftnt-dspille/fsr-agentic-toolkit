@@ -104,3 +104,29 @@ def test_fortimanager_json_rpc_get_and_faz_search_start_are_reads():
     assert is_read_only_operation("start_log_search_request", annotation="start_log_search_request")[0]
     assert not is_read_only_operation("json_rpc_add")[0]
     assert not is_read_only_operation("start_device_isolation")[0]
+
+
+def test_a_match_that_overflows_answers_with_names_and_says_how_to_get_the_parameters():
+    ops = [{"operation": f"event_op_{i}", "title": f"Event op {i}", "description": "event " * 30,
+            "parameters": CREATE_ADDRESS * 2} for i in range(12)]
+    out = _listing(ops, match="event")
+    assert all(set(o) <= {"operation", "title"} for o in out["operations"])
+    assert len(out["operations"]) == 12 and "operation=[...]" in out["hint"]
+    assert "_truncated" not in str(T._cap_output(out, tool="list_connector_operations"))
+
+
+def test_the_transport_does_not_cut_a_named_operation_listing_below_the_tool_floor():
+    import json
+
+    from fsr_agentic_toolkit.verbs.mcp import _text_content
+    wide = CREATE_ADDRESS + [{"name": f"extra_field_{i:02d}", "type": "text"} for i in range(60)]
+    ops = [{"operation": "create_address", "title": "Create Address", "parameters": wide},
+           {"operation": "create_address_group", "title": "Create Address Group",
+            "parameters": [{"name": "address_group_category", "type": "select", "required": True,
+                            "options": ["IPv4 Group"], "onchange": {"IPv4 Group": [
+                                {"name": "group_name", "type": "text", "required": True},
+                                {"name": "member", "type": "text", "required": True}]}}]}]
+    out = _listing(ops, operation=["create_address", "create_address_group"])
+    text = _text_content(out, tool="list_connector_operations")[0].text
+    assert "truncated" not in json.loads(text)
+    assert len(text) > 4000   # bigger than the generic transport cap, so the floor is what let it through

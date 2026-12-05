@@ -74,14 +74,14 @@ LIST_INSTANCES = "list_instances"
 MAX_TOOL_OUTPUT_CHARS = 4000
 
 
-def _cap_output(text: str) -> str:
+def _cap_output(text: str, cap: int = MAX_TOOL_OUTPUT_CHARS) -> str:
     """Return ``text`` unchanged, or a JSON truncation envelope if it's oversized.
 
     The envelope is itself valid JSON (``truncated``/``total_chars``/``preview``)
     so a consuming agent can still parse the result and act on the hint rather
     than choke on a multi-KB blob or a blindly-sliced, invalid-JSON fragment.
     """
-    if len(text) <= MAX_TOOL_OUTPUT_CHARS:
+    if len(text) <= cap:
         return text
 
     def envelope(preview: str) -> str:
@@ -205,11 +205,17 @@ def _mcp_tools(registry: Any | None = None) -> list[Any]:
     return tools
 
 
-def _text_content(obj: Any) -> list[Any]:
-    """Wrap a JSON-able object as size-capped MCP text content."""
+def _text_content(obj: Any, *, tool: str | None = None) -> list[Any]:
+    """Wrap a JSON-able object as size-capped MCP text content.
+
+    A named connector-operation listing is the answer the agent asked for, and the tool itself already
+    pages it to fit ``_NAMED_OPS_TOOL_CAP``; the transport must not cut it below that floor."""
     from mcp import types
 
-    text = _cap_output(json.dumps(obj, indent=2, default=str))
+    from .tools import _NAMED_OPS_TOOL_CAP
+
+    cap = max(MAX_TOOL_OUTPUT_CHARS, _NAMED_OPS_TOOL_CAP) if tool == "list_connector_operations" else MAX_TOOL_OUTPUT_CHARS
+    text = _cap_output(json.dumps(obj, indent=2, default=str), cap)
     return [types.TextContent(type="text", text=text)]
 
 
@@ -223,7 +229,7 @@ def _call(client: FortiSOAR, name: str, arguments: dict[str, Any] | None, *, mul
     alias = getattr(client, "_instance_alias", None)
     if multi and alias and isinstance(result, dict):
         result = {"instance": alias, **result}
-    return _text_content(result)
+    return _text_content(result, tool=name)
 
 
 _CALL_LOCK = threading.Lock()

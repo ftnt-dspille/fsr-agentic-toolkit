@@ -1297,6 +1297,16 @@ def _h_list_connector_operations(client, *, connector, version=None, match=None,
         if names_only:
             entry = {"operation": entry["operation"], "title": entry.get("title")}
         slim.append({k: v for k, v in entry.items() if v not in (None, "")})
+    if terms and not exact and not names_only:
+        # A match that keeps many operations, with every parameter, overflows the cap and the answer loses
+        # the tail. Answer with the names and titles that matched, and say how to get the parameters.
+        full = {"connector": connector, "operations": slim, "count": len(slim)}
+        if _serialized_len(full) and _serialized_len(full) > _NAMED_OPS_BUDGET:
+            names = [{"operation": e["operation"], "title": e.get("title")} for e in slim]
+            return {"connector": connector, "operations": names, "count": len(names),
+                    "hint": (f"{len(names)} operations match {terms!r}; their parameters did not fit in one answer. "
+                             f"Ask for the ones you need: list_connector_operations(connector={connector!r}, "
+                             f"operation=[...])")}
     if exact:
         # Several named operations must come back whole. The output cap would otherwise cut the
         # list from the end and silently drop the last ones asked for, so answer in request order
