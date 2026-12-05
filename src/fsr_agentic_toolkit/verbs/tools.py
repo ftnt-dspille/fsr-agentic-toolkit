@@ -1219,6 +1219,12 @@ def _catalog_for(yaml_text: str, client: Any = None) -> str | None:
     return None
 
 
+def _picklist_error(e: Any) -> bool:
+    """A compile error about a picklist name or value (the box's catalog may be behind the UI)."""
+    text = f"{getattr(e, 'code', '')} {getattr(e, 'message', e)}".lower()
+    return "picklist" in text or "is not a value of" in text
+
+
 def _compile_playbook_yaml(yaml_text: str, client: Any = None):
     """Compile playbook YAML against the target box's reference catalog (see ``_catalog_for``)."""
     from pathlib import Path
@@ -1226,7 +1232,17 @@ def _compile_playbook_yaml(yaml_text: str, client: Any = None):
     compile_yaml = _playbooks_compiler()
     db_path = _catalog_for(yaml_text, client)
     if db_path:
-        return compile_yaml(yaml_text, Path(db_path))
+        result = compile_yaml(yaml_text, Path(db_path))
+        # A picklist value replaced in the UI keeps the list's item count, so the catalog still looks
+        # fresh and the compile names values the box no longer has (live: "Triaged" deleted, "Triage
+        # Complete" added; the compile kept offering Triaged). Re-read the box once and recompile.
+        if client is not None and not os.environ.get("FSRPB_DB") and any(
+                _picklist_error(e) for e in getattr(result, "errors", []) or []):
+            _mark_catalog_stale(client)
+            fresh = _catalog_for(yaml_text, client)
+            if fresh:
+                result = compile_yaml(yaml_text, Path(fresh))
+        return result
     from fsr_playbooks._db import default_db_path  # type: ignore[import-not-found]
 
     return compile_yaml(yaml_text, default_db_path())
