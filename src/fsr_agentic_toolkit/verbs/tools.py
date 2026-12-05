@@ -761,7 +761,8 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
             continue
         read_only, _why = is_read_only_operation(meta["operation"], annotation=meta.get("annotation"),
                                                  category=meta.get("category"))
-        if read_only:
+        # Helper operations (output-schema builders) are not lookups: one failing says nothing about the server.
+        if read_only and "schema" not in meta["operation"].lower() and (op.get("visible", True) if isinstance(op, dict) else True):
             candidates.append((meta["operation"], required_param_names(op)))
     if not candidates:
         return {"performed": False,
@@ -787,6 +788,11 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
     return probe
 
 
+_NETWORK_FAILURE = re.compile(
+    r"resolv|name or service|getaddrinfo|connection (refused|reset|error|aborted)|connecterror|timed? ?out|"
+    r"unreachable|no route|ssl|certificate|max retries|\b50[234]\b|proxy", re.IGNORECASE)
+
+
 def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
     from .diagnosis_tools import resolve_config_name
 
@@ -804,11 +810,12 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
     probe = _read_probe(client, connector, config_id)
     out["read_check"] = probe
     if probe.get("performed") and not probe.get("reachable"):
-        # "Available" from the config check is not reachability: the read failed, so the verdict is unreachable.
+        # "Available" from the config check is not reachability. Only a network-level failure means unreachable;
+        # any other failed read (a bug in the operation, bad input) is reported as a failed read, not as a dead server.
+        detail = probe.get("error") or probe.get("message") or "no answer from the server"
         out["config_status"] = out.get("status")
-        out["status"] = "unreachable"
-        out["message"] = (f"the configuration exists, but read-only operation {probe['operation']!r} failed: "
-                          f"{probe.get('error') or probe.get('message') or 'no answer from the server'}")
+        out["status"] = "unreachable" if _NETWORK_FAILURE.search(str(detail)) else "read_check_failed"
+        out["message"] = (f"the configuration exists, but read-only operation {probe['operation']!r} failed: {detail}")
     out["reachable"] = probe.get("reachable") if probe.get("performed") else None
     return out
 
