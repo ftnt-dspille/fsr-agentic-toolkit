@@ -219,10 +219,88 @@ def _repair_playbook(*, follow_up: str, yaml_text: str):
     return repair_playbook(follow_up, yaml_text)
 
 
-def _investigate_alert(*, iri: str):
+def _schema_params(schema: Any) -> list[str]:
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    return [str(k) for k in props] if isinstance(props, dict) else []
+
+
+def _mcp_inventory(client: Any) -> list[dict[str, Any]]:
+    """The box's registered MCP servers and the tools each advertises (best effort; a server that
+    cannot be listed is skipped, so the investigation reports the gap instead of failing)."""
+    from .verbs.lookups import mcp_tool_read_only
+
+    try:
+        servers = client.ai.list_mcp_servers()
+    except Exception:  # noqa: BLE001 -- no MCP listing means no MCP candidates
+        return []
+    out = []
+    for srv in servers or []:
+        name = getattr(srv, "name", None) or (srv.get("name") if isinstance(srv, dict) else None)
+        if not name:
+            continue
+        try:
+            tools = client.ai.list_registered_tools(name)
+        except Exception:  # noqa: BLE001
+            tools = []
+        out.append({"server": name, "tools": [
+            {"name": getattr(t, "name", None), "description": getattr(t, "description", None),
+             "read_only": mcp_tool_read_only(t), "params": _schema_params(getattr(t, "inputSchema", None))}
+            for t in tools or []]})
+    return out
+
+
+def _connector_lookups(client: Any, kind: str, *, probe_limit: int = 8) -> list[dict[str, Any]]:
+    """Read-only operations on configured connectors that can look up an indicator of ``kind``, kept only
+    when the connector is healthy (checked live, at most ``probe_limit`` connectors)."""
+    from .verbs.lookups import is_read_only_operation, operation_meta
+    from .workflows.investigate import _has_param, _rank
+
+    try:
+        configured = client.connectors.list_configured(refresh=True)
+    except Exception:  # noqa: BLE001 -- no listing means no connector lookups
+        return []
+    rows: list[dict[str, Any]] = []
+    for c in configured or []:
+        d = c.model_dump() if hasattr(c, "model_dump") else dict(c)
+        name = d.get("name")
+        if not name or d.get("active") is False:
+            continue
+        try:
+            ops = client.connectors.operations(name) or []
+        except Exception:  # noqa: BLE001 -- a connector that cannot list its operations offers no lookup
+            ops = []
+        for op in ops:
+            meta = operation_meta(op)
+            if not meta["operation"]:
+                continue
+            read_only, _ = is_read_only_operation(meta["operation"], annotation=meta["annotation"],
+                                                  category=meta["category"])
+            if not read_only:
+                continue
+            raw = op.get("parameters") if isinstance(op, dict) else getattr(op, "parameters", None)
+            params = [p.get("name") if isinstance(p, dict) else getattr(p, "name", None) for p in raw or []]
+            params = [p for p in params if p]
+            if _has_param(kind, params):
+                rows.append({"connector": name, "operation": meta["operation"], "title": meta["title"],
+                             "params": params, "rank": _rank(kind, str(meta["operation"]), str(meta["title"] or ""))})
+    healthy: dict[str, bool] = {}
+    for name in list(dict.fromkeys(r["connector"] for r in rows))[:probe_limit]:
+        try:
+            status = str(getattr(client.connectors.healthcheck(name), "status", "") or "")
+        except Exception:  # noqa: BLE001 -- an unreachable connector is not a lookup
+            status = "error"
+        healthy[name] = status == "Available"
+    rows = sorted((r for r in rows if healthy.get(r["connector"])), key=lambda r: r.pop("rank"))
+    return rows
+
+
+def _investigate_alert(client: Any, *, iri: str):
     from .workflows.investigate import investigate_alert
 
-    return investigate_alert(iri)
+    _bind(client)
+    inventory = _mcp_inventory(client)
+    return investigate_alert(iri, mcp_inventory=inventory,
+                             connector_lookups=lambda kind: _connector_lookups(client, kind)).to_tool()
 
 
 def _build_playbook(*, goal: str, yaml_text: str = "", modules: list | None = None):
@@ -402,11 +480,12 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "investigate_alert",
-        "Gather an alert's evidence: read the record, pull its indicators, and list the "
-        "enrichment lookups configured here for each (as next calls). It does not judge. "
+        "Gather an alert's evidence: read the record, pull its indicators, and list the connector "
+        "lookups configured here and the registered MCP tools that fit each indicator (as next calls, "
+        "with gaps named). It does not judge. "
         "For FortiSOAR's own native AI investigation use run_fortiai_investigation.",
         _obj({"iri": {**_STR, "description": "The alert IRI, /api/3/alerts/<uuid>."}}, ["iri"]),
-        _wf(_investigate_alert),
+        _investigate_alert,
         workflow=True,
     ),
     ToolSpec(

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fsr_agentic_toolkit import skills_cmd as S
 
-EXPECTED = {"alert-investigation", "box-onboarding", "connector-building", "connector-secrets",
+EXPECTED = {"investigation", "box-onboarding", "connector-building", "connector-secrets",
             "debug-and-repair", "module-building", "playbook-authoring", "prove-the-work", "use-case-building",
             "widget-building"}
 
@@ -175,3 +175,9 @@ def test_reference_trigger_names_and_tenant_step():
     except ValueError:
         r = {}
     assert not str(r.get("heading", "")).startswith("Triggers")  # a tenant hand-off step, not a playbook trigger
+
+
+def test_the_investigation_skill_ships_its_reference_file():
+    from fsr_agentic_toolkit.skills_cmd import bundled
+
+    assert (bundled()["investigation"] / "reference.md").is_file()
