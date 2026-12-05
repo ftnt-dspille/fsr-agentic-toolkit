@@ -15,6 +15,17 @@ parameters, config fields), `operations.py` (one handler per operation plus a
 dispatch dict), and `connector.py` (a `Connector` subclass with `execute()` and
 `check_health()`).
 
+## Start here
+
+1. `build_connector(directory, scaffold={ops:[...]})` for a new connector, or
+   `build_connector(directory)` for an existing one. It runs the gates and returns each blocking
+   issue with the next call.
+2. Edit the files it flags and run `build_connector` again until it reports `answered`.
+3. `scan_connector_code(directory)` runs the code-safety scan on its own (no box, nothing
+   executed). Use it when you want only that check, for example after a hand edit.
+4. Install and smoke-test with pyfsr `deploy_connector`, then `setup_connector` and one real
+   read. A clean `build_connector` is still runtime-unverified until a box runs it.
+
 ## One workflow runs the loop
 
 Reach for **`build_connector`** first. In one call it scaffolds a gate-clean

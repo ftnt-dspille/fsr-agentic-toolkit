@@ -32,6 +32,14 @@ description: >-
   values that repeat with their record uuids. The key that repeats shows what the
   playbook or ingestion must match on before it creates a record.
 
+- **A green run that did nothing** -> read the run's `unknowns`. A connector step that finished
+  with 0 rows from a time-window parameter is named as a suspect: check the window renders to the
+  form the connector wants (the box has no now function; use `arrow.utcnow()...int_timestamp` or
+  `'%s' | strftime`). A changed record during the run: `get_execution_context(run_pk=<pk>,
+  window_seconds=<n>)` lists the other actors' changes in the run's window.
+- **A scheduled run that should have fired** -> `trigger_schedule_now(name=<schedule>)` fires it
+  once to prove the steps (tier 2: the user must allow it), then read the run it created.
+
 ## The repair loop
 
 1. `debug_playbook_run(playbook_or_id=<name or run id>)`. A name means its latest

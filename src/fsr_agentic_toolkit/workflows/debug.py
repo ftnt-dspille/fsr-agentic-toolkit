@@ -24,6 +24,7 @@ from .run_view import (
     status_kind,
     step_error,
 )
+from .time_window import zero_row_time_window_steps
 
 # Diagnostic codes from diagnose_yaml_against_pb_execution that mean a template
 # did not produce a value.
@@ -421,6 +422,9 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
         run.next(f"list_pending_inputs(run={pk!r})", "see the prompt's options and assignee", 1)
     elif kind == "running":
         run.unknown(f"the run is still {status}: it has not finished, so there is no failure to read yet")
+    # A green run whose connector read a time window and got 0 rows: name the window as the suspect.
+    for suspect in zero_row_time_window_steps(yaml_text, steps):
+        run.unknown(suspect)
 
     connector_route: dict[str, Any] | None = None
     # A connector call that "succeeded" with a 401 in its output (return_on_error keeps the run going).
