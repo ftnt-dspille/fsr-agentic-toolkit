@@ -150,8 +150,9 @@ def _h_describe_module(client, *, module: str, match=None, required_only=False, 
                         f"picklists(name=...) or describe_module on the module whose field is "
                         "a picklist (its fields show picklist_name and picklist_values)."}
     # with_values: each picklist field carries its allowed values, so a picklist field is readable here.
+    _drop_live_read_caches(client)
     modules_api = getattr(client, "modules", None)
-    out = to_jsonable(modules_api.describe(module, with_values=True) if modules_api is not None
+    out = to_jsonable(modules_api.describe(module, refresh=True, with_values=True) if modules_api is not None
                       else client.describe_module(module))
     if not isinstance(out, dict):
         return out
@@ -659,15 +660,29 @@ def _h_list_comments(client, *, module, ref, limit=30) -> Any:
     return {"module": module, "ref": ref, "comments": out, "count": len(out)}
 
 
+def _drop_live_read_caches(client) -> None:
+    """pyfsr keeps picklist and module reads in-process for the client's lifetime. A long-lived client (the MCP
+    server) would keep answering with the values from before an edit made elsewhere (a value deleted in the UI
+    still listed, a new one missing), so a read of the box's picklists or module fields drops those caches first.
+    """
+    for api in (getattr(client, "picklists", None), getattr(client, "modules", None)):
+        clear = getattr(api, "clear_cache", None)
+        if callable(clear):
+            clear()
+
+
 def _h_list_picklists(client) -> Any:
+    _drop_live_read_caches(client)
     return {"picklists": client.picklists.list()}
 
 
 def _h_get_picklist_values(client, *, name) -> Any:
+    _drop_live_read_caches(client)
     return {"name": name, "values": client.picklists.values(name)}
 
 
 def _h_resolve_picklist(client, *, value, picklist=None, module=None, field=None) -> Any:
+    _drop_live_read_caches(client)
     iri = client.picklists.resolve(value, picklist=picklist, module=module, field=field)
     return {"value": value, "iri": iri, "resolved": iri is not None}
 
