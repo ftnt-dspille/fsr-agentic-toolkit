@@ -120,3 +120,23 @@ def test_a_named_configuration_is_the_one_probed():
                    {"connector": "agentlab-dadjoke", "config": "Default"})
     assert out["checked_config"] == "Default"
     assert conn.executed == [("get_joke", "uuid-default")]
+
+
+def test_a_connector_that_answers_the_probe_input_as_missing_is_reachable():
+    """fortinet-fortiguard-ioc: the schema marks `indicator` optional, the connector answers the bare call with
+    "IOC/ID Value not Provided". The server replied, so the configuration is green and the verdict is not unreachable."""
+    op = {"operation": "get_selected_ioc_fields", "title": "Get Selected IOC Fields", "category": "investigation",
+          "parameters": [{"name": "indicator", "type": "text", "required": False}]}
+    conn = _Connectors([op], read_result=_failed("IOC/ID Value not Provided"))
+    out = _run(conn)
+    assert out["status"] == "Available" and out["reachable"] is True
+    assert out["read_check"]["performed"] is True and out["read_check"]["reachable"] is None
+    assert "refused for a missing or invalid input" in out["read_check"]["note"]
+
+
+def test_a_refused_login_is_still_a_failed_read():
+    op = {"operation": "get_selected_ioc_fields", "title": "Get Selected IOC Fields", "category": "investigation",
+          "parameters": []}
+    conn = _Connectors([op], read_result=_failed("401 Unauthorized: invalid API key"))
+    out = _run(conn)
+    assert out["status"] == "read_check_failed" and out["reachable"] is False

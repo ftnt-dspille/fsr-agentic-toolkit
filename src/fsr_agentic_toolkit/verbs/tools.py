@@ -803,6 +803,10 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
     return probe
 
 
+# A connector's own answer that its input was absent or malformed (a server that rejects the probe's empty call).
+_INPUT_REJECTED = re.compile(r"not provided|is required|are required|required (parameter|field|input)|missing|"
+                             r"invalid (value|input|parameter)|does not match|not a valid", re.IGNORECASE)
+
 _NETWORK_FAILURE = re.compile(
     r"resolv|name or service|getaddrinfo|connection (refused|reset|error|aborted)|connecterror|timed? ?out|"
     r"unreachable|no route|ssl|certificate|max retries|\b50[234]\b|proxy", re.IGNORECASE)
@@ -831,6 +835,20 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
         out["config_status"] = out.get("status")
         out["status"] = "unreachable" if _NETWORK_FAILURE.search(str(detail)) else "read_check_failed"
         out["message"] = (f"the configuration exists, but read-only operation {probe['operation']!r} failed: {detail}")
+    if probe.get("performed") and not probe.get("reachable") and out.get("status") == "read_check_failed":
+        # The connector answered, and said the probe's own input was missing or malformed (the probe sends
+        # no parameters, but an operation may still need one the schema does not mark required). That is
+        # not a dead server: keep the configuration green and say what the probe could not do.
+        detail = str(probe.get("message") or probe.get("error") or "")
+        if _INPUT_REJECTED.search(detail):
+            out["status"] = "Available"
+            out["reachable"] = True
+            out["read_check"]["reachable"] = None
+            out["read_check"]["note"] = ("the server answered; the read probe was refused for a missing or invalid "
+                                         "input, not for connectivity, so the connector counts as reachable. "
+                                         "Run a read operation that takes the input to confirm the data path.")
+            out.pop("message", None)
+            return out
     out["reachable"] = probe.get("reachable") if probe.get("performed") else None
     return out
 
@@ -1184,6 +1202,67 @@ def _flatten_operation_params(params: list, when: str | None = None) -> list[dic
     return out
 
 
+# A named-operation answer is the thing the agent asked for, so it gets a larger floor than the generic
+# 4000-char cap (FortiGate create_address alone is ~3.9k once grouped by choice). Named operations are
+# paged inside this budget, so the cap never cuts one off mid-list.
+_NAMED_OPS_TOOL_CAP = 8000
+_NAMED_OPS_BUDGET = 7000
+
+# Operation-level notes a FortiGate caller trips over (the connector's own schema does not say them).
+_FORTIGATE_OP_NOTES = {
+    "create_address_group": "members is required at creation: name at least one existing address as a "
+                            "starter member (for example an address you just created); an empty group "
+                            "is not accepted. Add more later with update_address_group.",
+}
+
+
+def _slim_param(p: dict[str, Any]) -> str:
+    """A parameter as one line a caller can copy: ``name (type)``, a select's allowed values after a colon
+    and its default after a semicolon, e.g. ``allow-routing (select: Enable|Disable)``."""
+    name, kind = str(p.get("name")), str(p.get("type") or "text")
+    detail = []
+    options = _parse_options(p.get("options"))
+    if options:
+        detail.append(": " + "|".join(options))
+    if kind == "datetime":
+        # FortiAnalyzer and most log searches refuse a bare Z-suffixed time ("does not match format").
+        detail.append(": ISO 8601 with milliseconds, e.g. 2026-12-04T00:00:00.000Z")
+    default = p.get("value")
+    if isinstance(default, str) and default.strip() and default.strip().lower() != "none":
+        detail.append(f"; default {default}")
+    return f"{name} ({kind}{''.join(detail)})"
+
+
+def _operation_by_choice(params: list) -> dict[str, Any]:
+    """An operation's parameters grouped by the choices that open them.
+
+    ``always`` holds what every call needs; ``when`` holds one entry per combination of choices
+    (``address_category = IPv4 Address and type = Subnet``) with the parameters that combination
+    needs. Each list is split into required and optional names, so a caller can read off the
+    exact set for the category it picked. Titles and descriptions are dropped: the names are the
+    contract, and this stays well under the output cap even for FortiGate create_address."""
+    buckets: dict[str, dict[str, list]] = {}
+
+    def add(ps: list, chain: list[str]) -> None:
+        key = " and ".join(chain)
+        for p in ps:
+            if not isinstance(p, dict) or not p.get("name"):
+                continue
+            b = buckets.setdefault(key, {"required": [], "optional": []})
+            kind = "required" if str(p.get("required")).lower() in ("true", "1", "yes") else "optional"
+            b[kind].append(_slim_param(p))
+            for value, sub in (p.get("onchange") or {}).items() if isinstance(p.get("onchange"), dict) else []:
+                if isinstance(sub, list):
+                    add(sub, chain + [f"{p['name']} = {value}"])
+
+    add(params, [])
+    always = buckets.pop("", {"required": [], "optional": []})
+    out: dict[str, Any] = {"always": always}
+    if buckets:
+        out["when"] = [{"when": when, **parts} for when, parts in buckets.items()]
+    return out
+
+
 def _h_list_connector_operations(client, *, connector, version=None, match=None, names_only=False,
                                  operation=None) -> Any:
     ops = client.connectors.operations(connector, version=version)
@@ -1204,13 +1283,57 @@ def _h_list_connector_operations(client, *, connector, version=None, match=None,
                              for t in terms):
             continue
         if exact:
-            # One operation, asked for by name: keep its whole parameter list (the category-dependent
-            # ones carry `when`) and say how to read it, instead of the slim summary.
-            slim.append({k: v for k, v in entry.items() if v not in (None, "", [])})
+            # Named operations: the parameters grouped by the choice that opens them (per category),
+            # slim enough that several operations fit in one answer, plus a connector note where the
+            # schema alone misleads (FortiGate address group needs a starter member).
+            entry = {"operation": entry["operation"], "title": entry.get("title"),
+                     "description": entry.get("description"),
+                     "parameters": _operation_by_choice(d.get("parameters") or [])}
+            note = _FORTIGATE_OP_NOTES.get(str(entry["operation"])) if str(connector).lower().startswith("fortigate") else None
+            if note:
+                entry["note"] = note
+            slim.append({k: v for k, v in entry.items() if v not in (None, "", [], {})})
             continue
         if names_only:
             entry = {"operation": entry["operation"], "title": entry.get("title")}
         slim.append({k: v for k, v in entry.items() if v not in (None, "")})
+    if terms and not exact and not names_only:
+        # A match that keeps many operations, with every parameter, overflows the cap and the answer loses
+        # the tail. Answer with the names and titles that matched, and say how to get the parameters.
+        full = {"connector": connector, "operations": slim, "count": len(slim)}
+        if _serialized_len(full) and _serialized_len(full) > _NAMED_OPS_BUDGET:
+            names = [{"operation": e["operation"], "title": e.get("title")} for e in slim]
+            return {"connector": connector, "operations": names, "count": len(names),
+                    "hint": (f"{len(names)} operations match {terms!r}; their parameters did not fit in one answer. "
+                             f"Ask for the ones you need: list_connector_operations(connector={connector!r}, "
+                             f"operation=[...])")}
+    if exact:
+        # Several named operations must come back whole. The output cap would otherwise cut the
+        # list from the end and silently drop the last ones asked for, so answer in request order
+        # and page: what fits the budget now, and the names still owed, to ask for in a second call.
+        order = [str(n) for n in ([operation] if isinstance(operation, str) else (operation or [])) if str(n).strip()]
+        by_name = {e["operation"]: e for e in slim}
+        shown: list[dict[str, Any]] = []
+        owed: list[str] = []
+        budget = _NAMED_OPS_BUDGET
+        for name in order:
+            if name not in by_name:
+                continue
+            if owed:
+                owed.append(name)
+                continue
+            size = len(json.dumps(by_name[name], default=str, indent=2))
+            if shown and size > budget:
+                owed.append(name)
+                continue
+            shown.append(by_name[name])
+            budget -= size
+        out: dict[str, Any] = {"connector": connector, "operations": shown, "count": len(shown)}
+        if owed:
+            out["not_shown"] = owed
+            out["hint"] = (f"{len(owed)} named operation(s) did not fit in one answer; call "
+                           f"list_connector_operations(connector={connector!r}, operation={owed!r}) for them")
+        return out
     return {"connector": connector, "operations": slim, "count": len(slim)}
 
 
@@ -3610,6 +3733,8 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
     """
     if cap is None:
         cap = _output_cap()
+        if cap and tool == "list_connector_operations":
+            cap = max(cap, _NAMED_OPS_TOOL_CAP)
     if cap == 0:
         return result
     if isinstance(result, dict) and "error" in result and len(result) <= 4:

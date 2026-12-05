@@ -98,9 +98,30 @@ The compile check flags these; know why so you fix them right:
   (FortiAnalyzer `time-order` is `ASC` or `DESC`, not `Descending`). Copy them exactly; the
   compile check names the allowed set when you miss.
 - A `code_snippet` may not `import` anything unless the connector config allows imports
-  (`code-snippet` `allow_imports`). Do not import `datetime` to compute a window: use Jinja
-  (`{{ now() }}`, epoch arithmetic) in the step's params, or the connector's own relative
-  time option.
+  (`code-snippet` `allow_imports`). The box has them off, so `import datetime` (or `time`,
+  `date`) fails the compile. Do not import it to compute a window: use Jinja, which renders
+  before Python runs. Live-verified on the box: `"{{ '%s' | strftime }}"` is the current
+  epoch seconds and `"{{ '%Y%m%d' | strftime }}"` a formatted date. the `now` helper is not defined
+  there. Set the value in a `set_variable` step, read it in the snippet as `vars.<name>`, and
+  do the arithmetic on that; or use the connector's own relative time option in the params.
+- A connector `datetime` parameter takes ISO 8601 with milliseconds and a Z; a bare
+  `...T17:28:44Z` is refused with "does not match format". Pass `2026-12-04T17:28:44.000Z`.
+- FortiManager (`fortinet-fortimanager-json-rpc`) reads go through `json_rpc_get` with a `url`:
+  `/dvmdb/adom/<adom>/device` for managed devices, `/pm/pkg/adom/<adom>` for policy packages,
+  `/pm/config/adom/<adom>/pkg/<package>/...` for policies, `/pm/config/adom/<adom>/obj/firewall/address`
+  for address objects. Those are reads and need no confirm. Do not install or edit a package.
+- FortiGate `create_address` needs different parameters for each `address_category` and then
+  each `type`. `list_connector_operations(connector=..., operation="create_address")` lists
+  `always` (every call) and one `when` entry per choice, for example
+  `address_category = IPv4 Address and type = Subnet` needs `subnet`. Send exactly the set for
+  the choice you made. A FortiGate address group (`create_address_group`) needs a starter
+  member: `member` is required at creation, so name an existing address; add more later with
+  `update_address_group`.
+- A value an operator starts a playbook with is read as `vars.input.params.<name>`, on every
+  start path: declare it under `parameters:` and the start step's `inputVariables:`. The
+  runner's `inputs=` also fills `vars.inputs.<name>`, but a parent playbook's call and the
+  Execute dialog do not, so `vars.inputs.<name>` is only for the runner. The compiler rewrites a
+  declared `vars.inputs.<name>` to `vars.input.params.<name>` and warns about it.
 - Connector operations that start a search task (FortiAnalyzer `start_..._log_search_request`,
   then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
   them without a confirm; a write-named operation still needs `run_connector_operation`.

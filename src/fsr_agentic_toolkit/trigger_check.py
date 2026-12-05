@@ -309,3 +309,28 @@ def _verdict(*, kind: str, active: Any, mod_ok: bool, result: bool | None, faili
     msg = ("no run after the record, and every condition matches: the trigger did not run, so check the "
            "playbook's activity history at the time the record was saved")
     return msg, None
+
+
+# Input values a run sends as `inputs=` land only in `vars.inputs.<name>`; the trigger's own values
+# (`env=`, the Execute dialog, a parent playbook) land in `vars.input.params.<name>`. Declared inputs
+# are read as params on every start path, so a runner sends each declared value both ways.
+RESERVED_INPUT_NAMES = frozenset({"input", "inputs", "steps", "request", "params", "records", "record"})
+
+
+def declared_input_names(trigger_args: dict | None, parameters=None) -> set[str]:
+    """Names a trigger declares: its `inputVariables` (dicts or bare names) plus playbook `parameters`."""
+    names: set[str] = set()
+    for iv in (trigger_args or {}).get("inputVariables") or []:
+        name = iv.get("name") if isinstance(iv, dict) else iv
+        if isinstance(name, str) and name:
+            names.add(name)
+    if isinstance(parameters, dict):
+        names.update(k for k in parameters if isinstance(k, str))
+    elif isinstance(parameters, list):
+        names.update(p for p in parameters if isinstance(p, str))
+    return names - RESERVED_INPUT_NAMES
+
+
+def input_env_mirror(inputs: dict | None, declared: set[str]) -> dict:
+    """The declared subset of `inputs`, to send as top-level trigger values as well (`env=`)."""
+    return {k: v for k, v in (inputs or {}).items() if k in declared}
