@@ -32,8 +32,19 @@ def build_playbook(goal: str, yaml_text: str = "", modules: list[str] | None = N
         run.next("compose_playbook(...)", "write the playbook YAML", 0)
         return run.result("partial" if facts.findings else "blocked")
 
+    # Check against THIS box's catalog, warmed for this YAML (the connectors it names, their
+    # configurations, the modules and picklists). The packaged catalog is another box's: it
+    # called fortinet-fortianalyzer an unknown connector on a box that has it configured.
+    from fsr_playbooks.mcp_server import _shared
     from fsr_playbooks.mcp_server.tools_verify import verify_playbook
-    v = verify_playbook(yaml_text)
+
+    from ..verbs.tools import _catalog_for
+
+    try:
+        client = _shared._live_client()
+    except Exception:  # noqa: BLE001 - no box reachable: the packaged catalog, said below
+        client = None
+    v = verify_playbook(yaml_text, db_path=_catalog_for(yaml_text, client))
     ready = bool(v.get("ready_to_push"))
     fixes = v.get("required_fixes") or []
     vev = run.evidence("playbook", "verify_playbook(playbook YAML)",
@@ -41,10 +52,10 @@ def build_playbook(goal: str, yaml_text: str = "", modules: list[str] | None = N
                        f"warnings={len(v.get('warnings') or [])}")
     if ready:
         run.finding("the playbook passes the pre-submit check", [vev], "high")
-        run.next("push_playbook / emit_card(card_type='playbook_offer')",
-                 "deploy it (approval-carded)", 3)
-        run.next("verify_write(module=..., uuid=<test record>, fields=...)",
-                 "create a test record and check the playbook changed it", 1)
+        run.next("publish_playbook(yaml_text=<this YAML>)",
+                 "deploy it as a named collection (confirm with the user first)", 2)
+        run.next("create_record(module=..., data=...) then get_playbook_run(playbook=..., wait=true)",
+                 "create a test record and prove the playbook ran and changed it", 1)
     else:
         for fx in fixes[:10]:
             msg = fx.get("message") if isinstance(fx, dict) else str(fx)

@@ -90,6 +90,9 @@ The compile check flags these; know why so you fix them right:
 - `set_variable` takes its variables under `vars:` (`vars: {win_start: "..."}`). A `variables:`
   key is refused by the compiler: a variable with that name is not the wrapper, and the names under
   it would stay unset.
+- A connector `datetime` parameter (FortiAnalyzer `start`/`end`) is not given a format in the
+  operation metadata. The FortiAnalyzer connector wants ISO 8601 with milliseconds and a Z:
+  `2026-12-04T00:00:00.000Z`. A bare `...T00:00:00Z` fails at run time with "does not match format".
 - A connector `select` parameter takes exactly one of its listed values. Read them with
   `list_connector_operations(connector=..., operation=<name>)`: each select lists its `options`
   (FortiAnalyzer `time-order` is `ASC` or `DESC`, not `Descending`). Copy them exactly; the
