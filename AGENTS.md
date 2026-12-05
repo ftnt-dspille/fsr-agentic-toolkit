@@ -23,7 +23,7 @@ for a low-level tool only when no workflow fits.
 | Gather an alert's evidence | `investigate_alert` |
 
 **Do not hand-roll a workflow from primitives.** For example, creating a module is
-`provision_module` - not `create_module` + `publish_module_changes` + a role grant + a probe
+`provision_module` - not a hand-rolled create + `publish_only` + a role grant + a probe
 write. The workflow handles the post-publish settle, the grant and the read-back,
 and it never makes you sleep or poll. A module left staged-but-unpublished, or
 published without a role grant, is not usable; that is the trap the workflow exists
@@ -39,12 +39,12 @@ to remove.
 - **Cite evidence.** Results carry `findings` and `evidence`; separate what was
   verified from what was assumed, and name the evidence for a claim.
 - **Confirm high-impact calls.** Destructive or privileged tools (`provision_module`,
-  `publish_module_changes`, deletes, `create_user`, `install_connector`) need `confirm: true`. Tell
+  `publish_only`, deletes, `create_user`, `install_connector`) need `confirm: true`. Tell
   the user exactly what will change before you set it.
 
 ## The low-level surface
 
-The primitives (`create_module`, `publish_module_changes`, `create_record`, record CRUD, connector
+The primitives (`provision_module` with `stage_only`, `create_record`, record CRUD, connector
 config, schedules, and the connector-authoring verbs `scaffold_connector` /
 `validate_connector` / `scan_connector_code`, …) are still available and are listed
 after the workflows, tagged `[low-level building block]`. Use them for the cases a

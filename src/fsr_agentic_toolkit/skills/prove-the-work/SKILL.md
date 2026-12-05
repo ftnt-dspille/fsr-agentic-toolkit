@@ -12,7 +12,7 @@ description: >-
   report the `mismatches`, do not report success.
 - **Never conclude on a partial run.** A result with `finished: false`, `pending: true`
   or a non-terminal status is not an answer. Wait with the tool's own option
-  (`wait=true`, `wait_for_fire=true`, `wait_for_playbook_run`), not a shell sleep.
+  (`wait=true`, `wait_for_fire=true`, `get_playbook_run` with `wait=true`), not a shell sleep.
 - **Follow `next_action`.** Errors say what to do next and, for retryable ones,
   `retry_after_seconds`. Do not retry a 401/403/404 unchanged.
 - **Cite.** Each claim names the tool call it came from. Separate what a tool showed

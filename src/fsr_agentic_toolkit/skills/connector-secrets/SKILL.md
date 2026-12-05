@@ -10,7 +10,7 @@ description: >-
 - **Never ask the user for a key.** Ask which environment variable (`FSR_SECRET_<CONNECTOR>__<FIELD>`)
   or file under `FSR_SECRETS_DIR` holds it, and pass that reference.
 - Use `setup_connector` with `secrets={"api_key": {"env": "FSR_SECRET_..."}}`. Do not use
-  `create_/update_/upsert_connector_configuration` for credentials: they take raw values.
+  `setup_connector` with `config_id` or a new `config_name` for credentials: the save-only tools took raw values.
 - Run it with `check_only=true` first: it resolves the references and checks field
   names without writing. Take field names from its answer (it lists the connector's
   fields); don't guess them (`server`, not `server_url`).

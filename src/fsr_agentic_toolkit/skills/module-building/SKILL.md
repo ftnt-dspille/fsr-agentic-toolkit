@@ -18,7 +18,7 @@ description: >-
    the fields and the roles it will grant.
 3. Call again with `confirm=true` only after the user agrees. One call creates,
    publishes, grants and proves read and create. Never hand-roll create_module +
-   publish_module_changes + a role grant: a module without a grant looks created and
+   publish_only + a role grant: a module without a grant looks created and
    answers 403 to every record write.
 4. Read the result: `status: answered` with "the caller can create ... records" is
    the proof. Then create the user's own first record and read it back.

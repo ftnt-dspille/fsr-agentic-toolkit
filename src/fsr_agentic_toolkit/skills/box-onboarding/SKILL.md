@@ -26,8 +26,8 @@ If the operation you need is missing, say so; do not reuse a similar name.
 
 ## Record forensics
 
-`get_record_history(module, ref)` merges audit rows and playbook runs;
-`list_record_activity` adds comments and links. Build the timeline in order:
+`record_timeline(module, ref)` merges audit rows and playbook runs;
+`record_timeline(source="activity")` is the raw audit log and `source="comments"` the comments. Build the timeline in order:
 when, which fields, and who (a person, an API user, or a playbook by name). Mark
 any change you cannot attribute instead of guessing.
 
