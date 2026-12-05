@@ -46,6 +46,9 @@ class ToolSpec:
     #: MCP calls and skills keep working, but they are never advertised (only the
     #: current :attr:`name` appears in the tool catalog).
     aliases: tuple[str, ...] = ()
+    #: Name of a boolean argument that, when true, makes a destructive tool a read
+    #: (provision_module's check_only): the confirm gate is skipped for that call.
+    read_only_when: str | None = None
 
     def __post_init__(self) -> None:
         if self.workflow and self.advanced:

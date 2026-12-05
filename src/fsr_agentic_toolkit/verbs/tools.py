@@ -127,8 +127,38 @@ def _h_list_modules(client) -> Any:
     return {"modules": slim, "count": len(slim)}
 
 
+#: Names that look like modules but are the picklist store (not a module type).
+_PICKLIST_STORES = {"picklist_names": "picklists", "picklists": "picklists"}
+
+
+def _taggable(client, module: str) -> bool:
+    """Whether the module carries tags (``recordTags``). Read from the module's metadata; False if unknown."""
+    try:
+        r = client.get(f"/api/3/model_metadatas?type={module}&$limit=1")
+        members = (r or {}).get("hydra:member") or []
+        return bool(members and members[0].get("taggable"))
+    except Exception:  # noqa: BLE001 - tags are a hint, never a reason to fail a describe
+        return False
+
+
 def _h_describe_module(client, *, module: str, match=None, required_only=False, compact=False) -> Any:
-    out = to_jsonable(client.describe_module(module))
+    if module in _PICKLIST_STORES:
+        return {"module": None, "fields": [], "error": None, "not_a_module": True,
+                "note": f"{module!r} is the picklist store, not a module. Use list_picklists, "
+                        f"get_picklist_values(name=...) or describe_module on the module whose field is "
+                        "a picklist (its fields show picklist_name and picklist_values)."}
+    # with_values: each picklist field carries its allowed values, so a picklist field is readable here.
+    modules_api = getattr(client, "modules", None)
+    out = to_jsonable(modules_api.describe(module, with_values=True) if modules_api is not None
+                      else client.describe_module(module))
+    if not isinstance(out, dict):
+        return out
+    if not out.get("error") and _taggable(client, module):
+        fields = list(out.get("fields") or [])
+        if not any(isinstance(f, dict) and f.get("name") == "recordTags" for f in fields):
+            fields.append({"name": "recordTags", "title": "Tags", "type": "tags", "required": False,
+                           "note": "the record's tags (a list); read it on the record, set it with update_record"})
+        out = {**out, "fields": fields, "tags": "recordTags"}
     if not (match or required_only or compact) or not isinstance(out, dict):
         return out
     terms = [str(t).lower() for t in ([match] if isinstance(match, str) else (match or [])) if str(t).strip()]
@@ -141,7 +171,8 @@ def _h_describe_module(client, *, module: str, match=None, required_only=False, 
 
     fields = [f for f in out.get("fields") or [] if isinstance(f, dict) and keep(f)]
     if compact:
-        fields = [{k: f.get(k) for k in ("name", "title", "type", "required") if k in f} for f in fields]
+        fields = [{k: f.get(k) for k in ("name", "title", "type", "required", "picklist_name", "picklist_values")
+                   if k in f and f.get(k) not in (None, [])} for f in fields]
     return {**out, "fields": fields, "matched": len(fields),
             "filter": {"match": terms or None, "required_only": bool(required_only), "compact": bool(compact)}}
 
@@ -308,8 +339,32 @@ def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=Non
         # Paging: fetch through offset+limit and skip the first `offset` on the box's own order, so offset past the
         # first page reaches records the box has (a post-fetch slice of `limit` rows returned nothing past it).
         body["limit"] = limit + offset
-    out = project(client.records(module).query(body), fields=fields, summary=summary)
-    return _skip(to_jsonable(out), offset) if offset else out
+    out = to_jsonable(project(client.records(module).query(body), fields=fields, summary=summary))
+    if not offset and isinstance(out, dict) and not out.get("total"):
+        out = _zero_with_note(out, body, module)
+    return _skip(out, offset) if offset else out
+
+
+def _dotted_fields(filters) -> list[str]:
+    """Every dotted (relationship-path or .itemValue) field a filter tree names, as written."""
+    out: list[str] = []
+    for f in filters or []:
+        if isinstance(f, dict) and isinstance(f.get("filters"), list):
+            out += _dotted_fields(f["filters"])
+        elif isinstance(f, dict) and "." in str(f.get("field") or ""):
+            out.append(str(f["field"]))
+    return out
+
+
+def _zero_with_note(out: Any, body: dict[str, Any], module: str) -> Any:
+    """A zero from a query that used a relationship path says so: the path is compared on the box, so a
+    zero means no record's related field matched the value, not that the path was ignored."""
+    paths = [p for p in _dotted_fields(body.get("filters")) if not p.endswith(".itemValue")]
+    if not paths or not isinstance(out, dict):
+        return out
+    return {**out, "note": (f"0 rows. {', '.join(paths)} is a relationship path on {module}: it matched "
+                            "no record whose related field has that value. Check the value's spelling "
+                            "(the related record's own name or field), or list the related module first.")}
 
 
 BULK_CONFIRM_OVER = 25
@@ -812,6 +867,7 @@ def _h_whoami(client) -> Any:
     user = client.users.identify()  # a typed CallerIdentity: auth_mode is a field, the rest is the principal
     out["auth_mode"] = user.auth_mode
     out["user"] = {k: v for k, v in to_jsonable(user).items() if k != "auth_mode"}
+    out["roles"] = caller_roles(client)  # the role names; None when the principal has no People record
     try:
         out["version"] = client.version()
     except Exception as exc:  # noqa: BLE001 - version is best-effort garnish
@@ -819,13 +875,17 @@ def _h_whoami(client) -> Any:
     return out
 
 
-def _h_create_user(client, *, loginid, firstname, lastname, email, roles, password=None, options=None) -> Any:
+def _h_create_user(client, *, loginid, firstname, lastname, email, roles, password=None, options=None,
+                   teams=None) -> Any:
     generated = not password
     if generated:
         from pyfsr.api.users import generate_password
 
         password = generate_password()
-    user, created = client.users.get_or_create(loginid, password, firstname, lastname, email, roles, **(options or {}))
+    opts = dict(options or {})
+    if teams:
+        opts["teams"] = teams
+    user, created = client.users.get_or_create(loginid, password, firstname, lastname, email, roles, **opts)
     out: dict[str, Any] = {"user": to_jsonable(user), "created": bool(created)}
     if generated and created:
         # Shown once: the box never returns it again. Hand it to the user over a
@@ -1967,7 +2027,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "delete_record",
         "Delete a single record by reference. Soft-delete by default (recycle bin where "
-        "supported); set hard=true to permanently delete. Never operates collection-wide.",
+        "supported); set hard=true to purge it permanently (no recycle bin, so the name or key is free "
+        "at once). On a parent record such as a collection (workflow_collections) the delete cascades to "
+        "its children. Never operates collection-wide.",
         _obj(
             {
                 "module": _MODULE,
@@ -2906,7 +2968,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "create_user",
         "Idempotently create a FortiSOAR user (looked up by email; an existing user is returned "
         "unchanged with created=false). roles takes friendly role names or UUIDs, e.g. "
-        "['Full App Permissions']. Returns {user, created}.",
+        "['Full App Permissions']; teams takes team names, e.g. ['SOC Team'] (at least one). "
+        "Returns {user, created}.",
         _obj(
             {
                 "loginid": {"type": "string", "description": "Login username (unique)."},
@@ -2923,12 +2986,18 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "items": {"type": "string"},
                     "description": "Role names or UUIDs to grant, e.g. ['Security Analyst'].",
                 },
+                "teams": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Team names or UUIDs the user joins, e.g. ['SOC Team']. At least one is "
+                    "required: a teamless user gets 403 on every record create/update.",
+                },
                 "options": {
                     "type": "object",
-                    "description": "Extra create options passed through (access_type, active, department, teams, ...).",
+                    "description": "Extra create options passed through (access_type, active, department, phone_work, ...).",
                 },
             },
-            ["loginid", "firstname", "lastname", "email", "roles"],
+            ["loginid", "firstname", "lastname", "email", "roles", "teams"],
         ),
         _h_create_user,
         mutating=True,
@@ -3097,6 +3166,7 @@ _TOOLS = _TOOLS + WORKFLOW_SPECS
 from ..dashboard_tools import DASHBOARD_SPECS
 from ..query_tools import QUERY_SPECS
 from ..widget_tools import WIDGET_SPECS
+from .admin_tools import caller_roles, permission_error
 from .diagnosis_tools import DIAGNOSIS_SPECS
 
 _TOOLS = _TOOLS + WIDGET_SPECS + QUERY_SPECS + DASHBOARD_SPECS + DIAGNOSIS_SPECS
@@ -3184,18 +3254,43 @@ def _policy_refusal(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]
                 "tool": spec.name,
             }
         }
-    if spec.destructive and arguments.get("confirm") is not True:
+    as_read = bool(spec.read_only_when) and arguments.get(spec.read_only_when) is True
+    if spec.destructive and arguments.get("confirm") is not True and not as_read:
+        plan = _change_plan(spec, arguments)
         return {
             "error": {
                 "type": "confirmation_required",
-                "message": f"{spec.name} is high-impact and did not run. "
+                "message": f"{spec.name} is high-impact and did not run. It would {plan['summary']}. "
                 "Confirm with the user exactly what will change, then retry "
                 "the same call with confirm=true.",
                 "tool": spec.name,
+                "plan": plan,
                 "hint": "retry with confirm=true",
             }
         }
     return None
+
+
+# Arguments that name what a high-impact call acts on, in the order they are read.
+_TARGET_KEYS = ("module", "ref", "connector", "config_id", "config_name", "playbook", "playbook_name",
+                "name", "loginid", "email", "user", "person_uuid", "picklist", "role", "label")
+_PLAN_SKIP = frozenset({"confirm", "timeout", "instance", "offset"})
+
+
+def _change_plan(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]:
+    """What a confirmation-gated call would change, from its arguments alone (nothing is sent)."""
+    shown = {k: _clip(v, 160) for k, v in arguments.items() if k not in _PLAN_SKIP}
+    targets = {k: arguments[k] for k in _TARGET_KEYS if arguments.get(k) not in (None, "", [])}
+    if not targets and arguments.get("data") is not None:
+        targets["data_fields"] = sorted(arguments["data"]) if isinstance(arguments["data"], dict) else "data"
+    target_text = ", ".join(f"{k}={_clip(v, 120)}" for k, v in targets.items()) or "the call's arguments"
+    mode = " (hard purge, no recycle bin)" if arguments.get("hard") is True else ""
+    return {
+        "tool": spec.name,
+        "target": {k: _clip(v, 120) for k, v in targets.items()},
+        "arguments": shown,
+        "summary": f"{spec.name.replace('_', ' ')} {target_text}{mode}",
+    }
 
 
 # --------------------------------------------------------------------------- public API
@@ -3253,7 +3348,9 @@ DEFAULT_TOOL_TIMEOUT = 120.0
 #: box -- and with the generic 120s it times out before producing the grounded
 #: analysis repair_playbook needs, which stalls the whole debug->repair->publish
 #: workflow (2026-12-01: two 120s timeouts, then repair_playbook "no change made").
-TOOL_DEFAULT_TIMEOUTS: dict[str, float] = {"debug_playbook_run": 420.0}
+TOOL_DEFAULT_TIMEOUTS: dict[str, float] = {"debug_playbook_run": 420.0,
+                                           # create + publish (up to 600 s) + grant + verify, in one call
+                                           "provision_module": 660.0}
 #: Headroom added to a tool's own ``timeout`` argument, so the tool's polite
 #: "still running" answer wins over the hard ceiling.
 _TIMEOUT_MARGIN = 30.0
@@ -3723,7 +3820,7 @@ def _mark_catalog_stale(client) -> None:
         logging.getLogger(__name__).warning("could not mark the playbook catalog stale (%s)", exc)
 
 
-def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
+def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full: bool = False) -> Any:
     """Execute a tool call against ``client`` and return a JSON-safe result.
 
     Looks ``name`` up in the :data:`REGISTRY` and invokes its handler with
@@ -3740,7 +3837,8 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     filtered by ``FSR_MCP_READONLY``/``FSR_MCP_ALLOW_TOOLS``/``FSR_MCP_DENY_TOOLS``
     is refused even when called by name, and a destructive tool without
     ``confirm: true`` returns a ``confirmation_required`` error without touching
-    the appliance.
+    the appliance. ``full=True`` (the CLI's ``call --json``) returns the whole
+    result instead of the size-capped envelope.
     """
     spec = REGISTRY.get(name)
     if spec is None:
@@ -3755,6 +3853,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     refusal = _policy_refusal(spec, args)
     if refusal is not None:
         return refusal
+    quiet_insecure(client)
     # confirm is a gate argument, not a handler argument -- unless the handler gates on it itself
     # (bulk_update_records previews past a count until confirmed).
     import inspect
@@ -3785,7 +3884,9 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     except TypeError as exc:  # bad/missing arguments for the handler
         return _agent_error(exc, tool=name)
     except Exception as exc:  # noqa: BLE001 - surface every failure as data to the agent
-        return _agent_error(exc, tool=name)
+        out = _agent_error(exc, tool=name)
+        permission_error(client, out["error"])  # a module's 403 names the module, action and roles
+        return out
     if name in _SCHEMA_CHANGING_TOOLS or (
         # A picklist value or list written as a record changes what the compiler checks values against.
         spec.mutating and str(args.get("module") or "").strip("/").split("/")[-1] in _PICKLIST_MODULES
@@ -3796,4 +3897,21 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None) -> Any:
     # repr string, which both inflates the payload and defeats the list-aware
     # truncation (a string has no list to trim). to_jsonable is pyfsr's own
     # model→dict coercion; plain dict/list/str results pass through unchanged.
+    if full:
+        return to_jsonable(result)
     return _cap_output(to_jsonable(result), tool=name)
+
+
+def quiet_insecure(client) -> None:
+    """Silence urllib3's InsecureRequestWarning on a box whose certificate is not verified.
+
+    Every call on such a box printed the same warning (the operator already chose
+    verify_ssl off). Lab-tested: one line per request on stderr, drowning the tool's own output.
+    """
+    if getattr(client, "verify_ssl", True) is not False:
+        return
+    try:
+        import urllib3
+    except ImportError:  # pragma: no cover - requests always brings urllib3
+        return
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)

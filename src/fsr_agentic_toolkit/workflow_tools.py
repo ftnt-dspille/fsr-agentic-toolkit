@@ -79,11 +79,12 @@ def _orient(*, goal: str = "", modules: list | None = None, fresh: bool = False)
 
 def _provision_module(*, module: str, label: str = "", plural: str = "",
                       fields: list | None = None, roles: list | None = None,
-                      probe_record: dict | None = None, check_only: bool = False):
+                      probe_record: dict | None = None, check_only: bool = False,
+                      timeout: float = 600.0):
     from .workflows.provision import provision_module
 
     return provision_module(module, label=label, plural=plural, fields=fields, roles=roles,
-                            probe_record=probe_record, check_only=check_only)
+                            probe_record=probe_record, check_only=check_only, timeout=timeout)
 
 
 def _repair_playbook(*, follow_up: str, yaml_text: str):
@@ -156,7 +157,9 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "(module + uuid) and the field values the write should have set; any mismatch makes the "
         "result partial, naming the field. Use after create_record / update_record / a run.",
         _obj({"module": _STR, "uuid": _STR,
-              "fields": {"type": "object", "description": "field -> expected value"},
+              "fields": {"type": "object", "description": "field -> expected value. A picklist value may be its label, "
+                         "or {'@id': <item IRI>, 'itemValue': <label it had>} to compare by item: a same item under a "
+                         "new label is reported as 'value renamed'."},
               "assertions": {"type": "array", "items": {"type": "object"}}}),
         _wf(_verify_effect),
         workflow=True,
@@ -179,17 +182,25 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "Create a usable custom module in ONE call. Do NOT hand-roll create_module + publish + "
         "create_record + a role grant -- this does all of it and proves it: create, publish (only "
         "when nothing else is staged; a publish already in flight is waited out and reported, so "
-        "you never sleep or poll), grant the role(s), then verify the caller can read and create "
-        "there. check_only=true writes nothing and names the break (unpublished, role, team) and the fix.",
+        "you never sleep or poll), grant the role(s) (a role that already has the access is left alone, "
+        "so a re-run finishes what an interrupted call missed), then verify the caller can read and "
+        "create there. A field whose picklist name does not exist is refused before anything is written "
+        "(create_picklist first). check_only=true writes nothing, needs no confirm, and names the break "
+        "(unpublished, role, team) and the fix.",
         _obj({"module": {**_STR, "description": "Module type, lowercase_with_underscores."},
               "label": _STR, "plural": _STR,
               "fields": {"type": "array", "items": {"type": "object"},
-                         "description": "[{name, type[, picklist][, required][, label]}]"},
+                         "description": "[{name, type[, picklist][, required][, label]}]; picklist is a "
+                                        "list of values (created) or the name of an existing picklist"},
               "roles": _STRS, "probe_record": {"type": "object"},
-              "check_only": {"type": "boolean"}}, ["module"]),
+              "check_only": {"type": "boolean"},
+              "timeout": {"type": "number",
+                          "description": "Seconds to wait for the publish (default 600; the call may take "
+                                         "that plus a settle)."}}, ["module"]),
         _wf(_provision_module),
         mutating=True,
         destructive=True,
+        read_only_when="check_only",
         workflow=True,
     ),
     ToolSpec(

@@ -27,7 +27,12 @@ from .workflow_tools import WORKFLOW_SPECS
 def _client(instance: str | None) -> Any:
     from pyfsr.instances import InstanceRegistry
 
-    return InstanceRegistry.load().client(instance)
+    from .verbs.tools import quiet_insecure
+
+    client = InstanceRegistry.load().client(instance)
+    # Before any request: building the client on a verify-off box already prints InsecureRequestWarning.
+    quiet_insecure(client)
+    return client
 
 
 def _value(raw: str, schema: dict[str, Any]) -> Any:
@@ -68,20 +73,35 @@ def _add_workflow(sub: argparse._SubParsersAction, spec: Any) -> None:
     props = spec.rendered_schema().get("properties") or {}
     required = set(spec.input_schema.get("required") or [])
     for arg, schema in props.items():
-        p.add_argument(f"--{arg.replace('_', '-')}", dest=arg, required=arg in required,
-                       metavar=str(schema.get("type", "value")).upper(),
-                       help=schema.get("description"))
+        flag = {"dest": arg, "required": arg in required, "help": schema.get("description"),
+                "metavar": str(schema.get("type", "value")).upper()}
+        if schema.get("type") == "boolean":
+            # a bare --fresh means true (the call form and the shell form agree)
+            flag |= {"nargs": "?", "const": "true"}
+        p.add_argument(f"--{arg.replace('_', '-')}", **flag)
     p.add_argument("--instance", help="configured instance alias")
     p.add_argument("--json", action="store_true", help="print the tool envelope as JSON")
     p.set_defaults(func=_run_tool, tool=spec.name, schema_props=props)
 
 
+def _fail(tool: str, exc: BaseException) -> int:
+    """A setup failure (no box configured, bad credentials, bad JSON) in the tool-error shape, not a traceback."""
+    from .verbs.tools import _agent_error
+
+    print(json.dumps(_agent_error(exc, tool=tool), indent=2, default=str))
+    return 1
+
+
 def _run_tool(args: argparse.Namespace) -> int:
     from .verbs.tools import dispatch
 
-    arguments = {k: _value(getattr(args, k), s) for k, s in args.schema_props.items()
-                 if getattr(args, k, None) is not None}
-    return _print_result(dispatch(_client(args.instance), args.tool, arguments), args.json)
+    try:
+        arguments = {k: _value(getattr(args, k), s) for k, s in args.schema_props.items()
+                     if getattr(args, k, None) is not None}
+        client = _client(args.instance)
+    except Exception as exc:  # noqa: BLE001 - every setup failure is the tool-error shape
+        return _fail(args.tool, exc)
+    return _print_result(dispatch(client, args.tool, arguments, full=args.json), args.json)
 
 
 def _call(args: argparse.Namespace) -> int:
@@ -89,14 +109,21 @@ def _call(args: argparse.Namespace) -> int:
 
     from .verbs.tools import dispatch
 
-    arguments = json.loads(args.arguments) if args.arguments else {}
-    registry = InstanceRegistry.load()
-    if args.tool == "list_instances":
-        return _print_result({"instances": registry.describe()}, args.json)
-    client = registry.client(args.instance)
+    try:
+        arguments = json.loads(args.arguments) if args.arguments else {}
+        registry = InstanceRegistry.load()
+        if args.tool == "list_instances":
+            return _print_result({"instances": registry.describe()}, args.json)
+        client = registry.client(args.instance)
+        from .verbs.tools import quiet_insecure
+
+        quiet_insecure(client)
+    except Exception as exc:  # noqa: BLE001 - FSR_BASE_URL unset, bad credentials, malformed JSON
+        return _fail(args.tool, exc)
     # Say which box answered, on stderr so --json output stays parseable: the wrong box used to be silent.
     print(f"[{registry.resolve(args.instance)}: {getattr(client, 'base_url', '?')}]", file=sys.stderr)
-    return _print_result(dispatch(client, args.tool, arguments), args.json)
+    # --json prints the whole result: the 4000-char cap is for an agent's context, not a shell user.
+    return _print_result(dispatch(client, args.tool, arguments, full=args.json or args.full), args.json)
 
 
 def _tools(args: argparse.Namespace) -> int:
@@ -146,7 +173,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_call.add_argument("tool")
     p_call.add_argument("arguments", nargs="?", default="")
     p_call.add_argument("--instance")
-    p_call.add_argument("--json", action="store_true")
+    p_call.add_argument("--json", action="store_true",
+                        help="print the full result as JSON (no output cap)")
+    p_call.add_argument("--full", action="store_true",
+                        help="print the full result even in text mode (no output cap)")
     p_call.set_defaults(func=_call)
     for spec in WORKFLOW_SPECS:
         _add_workflow(sub, spec)
@@ -154,6 +184,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A verify-off box warns on every request, including the login made while the client is built, so
+    # the warning is silenced for this process before any client exists (the operator chose verify_ssl off).
+    try:
+        import urllib3
+
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    except ImportError:  # pragma: no cover
+        pass
     args = build_parser().parse_args(argv)
     return int(args.func(args) or 0)
 

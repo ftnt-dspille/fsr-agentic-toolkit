@@ -104,6 +104,9 @@ def test_destructive_tools_are_exactly_the_documented_set():
         "update_view_layout",
         "delete_schedule",
         "publish_module_changes",
+        "delete_user",
+        "delete_connector_configuration",
+        "delete_playbook",
         # privilege-raising, so confirm-gated like the deletes:
         "create_user",
         "install_connector",
