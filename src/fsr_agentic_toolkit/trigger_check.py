@@ -1,4 +1,4 @@
-"""Pure checks behind diagnose_trigger: why a record trigger did (not) fire.
+"""Pure checks behind debug_playbook_run's record-trigger check: why a record trigger did (not) fire.
 
 The handler fetches the playbook definition, the record and the playbook's runs; this module
 holds the logic that reads them, so it is testable without a box. A filter whose operator is not

@@ -142,7 +142,7 @@ def test_timeout_is_partial_and_says_how_to_continue(monkeypatch):
     _wire(monkeypatch, playbooks=FakePlaybooks(exc=TimeoutError()))
     r = R.run_playbook_yaml(YAML, timeout=1)
     assert r.status == "partial"
-    assert any(n.action.startswith("wait_for_playbook_run") for n in r.next)
+    assert any(n.action.startswith("get_playbook_run(") and "wait=true" in n.action for n in r.next)
 
 
 def test_cleanup_removes_only_what_this_call_created(monkeypatch):

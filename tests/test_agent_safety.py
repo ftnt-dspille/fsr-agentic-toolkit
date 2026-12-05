@@ -103,7 +103,6 @@ def test_destructive_tools_are_exactly_the_documented_set():
         "delete_dashboard",
         "update_view_layout",
         "delete_schedule",
-        "publish_module_changes",
         # privilege-raising, so confirm-gated like the deletes:
         "create_user",
         "install_connector",
@@ -169,7 +168,9 @@ def test_readonly_refuses_dispatch(monkeypatch, client):
 def test_allow_globs_narrow_the_surface(monkeypatch, client):
     monkeypatch.setenv("FSR_MCP_ALLOW_TOOLS", "list_*,get_record,whoami")
     names = {t["name"] for t in tools.tool_schemas()}
-    assert names and all(n.startswith("list_") or n in {"get_record", "whoami"} for n in names)
+    # an allow on a former name surfaces its merged tool too (list_picklists -> picklists)
+    former_list = {n for n in names if any(a.startswith("list_") for a in tools.REGISTRY[n].aliases)}
+    assert names and all(n.startswith("list_") or n in {"get_record", "whoami"} or n in former_list for n in names)
     out = tools.dispatch(client, "create_record", {"module": "alerts", "data": {}})
     assert out["error"]["type"] == "ToolDisabled"
 

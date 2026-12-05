@@ -77,7 +77,7 @@ def repair_playbook(follow_up: str, yaml_text: str) -> WorkflowResult:
         # A connector failure: the fix is the connector's configuration, not an edit to the playbook. Every
         # finding of that run (the failed step, the connector step) is about that connector, so none is a hand edit.
         run.unknown("no playbook edit fixes this, it is a connector failure: " + connector.claim.split(" and its failure")[0]
-                    + ". Use the healthcheck_connector / update_connector_configuration / setup_connector steps")
+                    + ". Use the healthcheck_connector / setup_connector steps")
     for f in ([] if (applied or connector is not None) else prior.findings):
         syntax = _JINJA_SYNTAX.search(f.claim)
         if syntax:

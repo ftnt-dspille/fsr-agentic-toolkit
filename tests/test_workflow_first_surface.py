@@ -21,8 +21,7 @@ def test_workflows_are_advertised_before_ordinary_before_advanced():
     assert ranks == sorted(ranks), "surface must be ordered workflow(0) -> ordinary(1) -> advanced(2)"
     names = [t.name for t in tools.enabled_tools()]
     # every workflow precedes every advanced primitive it subsumes
-    assert names.index("provision_module") < names.index("create_module")
-    assert names.index("provision_module") < names.index("publish_module_changes")
+    assert names.index("provision_module") < names.index("scan_connector_code")
 
 
 def test_the_workflows_lead_the_surface():
@@ -38,8 +37,10 @@ def test_the_workflows_lead_the_surface():
 
 
 def test_subsumed_primitives_are_marked_advanced():
-    assert tools.REGISTRY["create_module"].advanced is True
-    assert tools.REGISTRY["publish_module_changes"].advanced is True
+    # create_module and publish_module_changes are now provision_module's stage_only / publish_only modes
+    assert tools.REGISTRY["create_module"] is tools.REGISTRY["provision_module"]
+    assert tools.REGISTRY["publish_module_changes"] is tools.REGISTRY["provision_module"]
+    assert tools.REGISTRY["scan_connector_code"].advanced is True
     # create_record stays a primary tool -- records work is its own job, not subsumed
     assert tools.REGISTRY["create_record"].advanced is False
 
@@ -47,11 +48,8 @@ def test_subsumed_primitives_are_marked_advanced():
 def test_advertised_description_carries_the_lead_tag():
     prov = tools.REGISTRY["provision_module"].to_dict()["description"]
     assert prov.startswith("WORKFLOW (preferred path) -- ")
-    cm = tools.REGISTRY["create_module"].to_dict()["description"]
-    assert cm.startswith("[low-level building block] ")
-    # a subsumed primitive points the model at the workflow
-    assert "provision_module" in cm
-    assert "provision_module" in tools.REGISTRY["publish_module_changes"].to_dict()["description"]
+    # the staged-only and publish-only modes are named in the workflow's own description
+    assert "stage_only" in prov and "publish_only" in prov
 
 
 def test_a_tool_cannot_be_both_workflow_and_advanced():

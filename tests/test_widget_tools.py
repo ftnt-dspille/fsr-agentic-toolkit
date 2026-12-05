@@ -7,6 +7,12 @@ import pytest
 from fsr_agentic_toolkit.verbs import tools
 
 
+@pytest.fixture(autouse=True)
+def _optional_groups_on(monkeypatch):
+    # dashboard and widget tools are hidden by default (FSR_MCP_TOOL_GROUPS); these tests exercise them
+    monkeypatch.setenv("FSR_MCP_TOOL_GROUPS", "all")
+
+
 def rec(name, version, installed=True, draft=False, pages=None):
     return SimpleNamespace(name=name, version=version, title=name.title(), installed=installed,
                            draft=draft, metadata={"pages": pages} if pages else {})

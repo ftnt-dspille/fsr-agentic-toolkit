@@ -130,5 +130,5 @@ def test_dispatch_diagnose_run():
     assert out["not_reached"] == []
     # The tool is registered + documented for an agent.
     spec = {t["name"]: t for t in tools.tool_schemas()}
-    assert "diagnose_playbook_run" in spec
-    assert "verdict" in (spec["diagnose_playbook_run"]["description"] or "")
+    assert "debug_playbook_run" in spec and "diagnose_playbook_run" not in spec
+    assert "definition" in (spec["debug_playbook_run"]["description"] or "").lower()

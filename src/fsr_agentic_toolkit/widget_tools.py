@@ -108,7 +108,7 @@ def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float 
         out["lint_warnings"] = lint["warnings"]
     out["next"] = (f"call verify_widget {{name: \"{out['name']}\", expect_version: \"{out['version']}\"}} to "
                    "read it back, then check the number or view it shows against an independent count "
-                   "(count_by or count_records), and look at it on a real dashboard")
+                   "(find_records with group_by or count_only), and look at it on a real dashboard")
     return out
 
 
@@ -183,6 +183,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _obj({"query": {"type": "string", "description": "Search text (name or description)."},
               "limit": {"type": "integer", "description": "Max results (default 20)."}}),
         _h_find_widgets,
+        group="widgets",
     ),
     ToolSpec(
         "scaffold_widget",
@@ -197,6 +198,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
              ["directory", "name"]),
         _h_scaffold_widget,
         mutating=True,  # writes files, so FSR_MCP_READONLY must block it
+        group="widgets",
     ),
     ToolSpec(
         "lint_widget",
@@ -208,6 +210,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "deploy_widget will not upload a widget that has errors.",
         _obj({"path": {"type": "string", "description": "Widget folder, repo root, or .tgz."}}, ["path"]),
         _h_lint_widget,
+        group="widgets",
     ),
     ToolSpec(
         "bump_widget",
@@ -220,6 +223,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
              ["path"]),
         _h_bump_widget,
         mutating=True,
+        group="widgets",
     ),
     ToolSpec(
         "deploy_widget",
@@ -238,6 +242,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _h_deploy_widget,
         mutating=True,
         destructive=True,
+        group="widgets",
     ),
     ToolSpec(
         "place_widget",
@@ -255,6 +260,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
              ["dashboard", "widget", "version"]),
         _h_place_widget,
         mutating=True,
+        group="widgets",
     ),
     ToolSpec(
         "read_dashboard_widget",
@@ -264,6 +270,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _obj({"dashboard": {"type": "string", "description": "Dashboard name."},
               "widget": {"type": "string", "description": "Widget name."}}, ["dashboard", "widget"]),
         _h_read_dashboard_widget,
+        group="widgets",
     ),
     ToolSpec(
         "verify_widget",
@@ -285,5 +292,6 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
               "expect_version": {"type": "string", "description": "Version that must be live."}},
              ["name"]),
         _h_verify_widget,
+        group="widgets",
     ),
 )

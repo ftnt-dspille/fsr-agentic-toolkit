@@ -138,7 +138,7 @@ def test_auth_failure_in_a_connector_step_routes_to_healthcheck_not_repair(monke
     assert any("connector authentication" in f.claim for f in r.findings)
     actions = [n.action for n in r.next]
     assert any(a.startswith("healthcheck_connector(connector='acme-conn', config='cfg-uuid-1')") for a in actions)
-    assert any(a.startswith("update_connector_configuration(") for a in actions)
+    assert any(a.startswith("setup_connector(") and "config_id=" in a for a in actions)
     assert not any(a.startswith("repair_playbook") for a in actions)
 
 

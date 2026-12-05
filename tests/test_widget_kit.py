@@ -11,6 +11,12 @@ import pytest
 from fsr_agentic_toolkit.verbs import tools
 from fsr_agentic_toolkit.widget_kit import lint_widget_dir, scaffold_widget_dir
 
+
+@pytest.fixture(autouse=True)
+def _optional_groups_on(monkeypatch):
+    # dashboard and widget tools are hidden by default (FSR_MCP_TOOL_GROUPS); these tests exercise them
+    monkeypatch.setenv("FSR_MCP_TOOL_GROUPS", "all")
+
 FIXTURES = Path(__file__).parent / "fixtures"
 # Built at run time: the repo forbids address literals in tracked files, and the rule under test is
 # about exactly such a literal in a widget.

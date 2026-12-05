@@ -91,8 +91,8 @@ class FakeConnectors:
 
 
 class FakePlaybooks:
-    def execution_history(self, playbook=None, limit=20):
-        return [{"name": playbook or "any", "status": "finished"}]
+    def execution_history(self, playbook=None, limit=20, playbook_uuid=None):
+        return [{"pk": "100", "name": playbook or "any", "status": "finished"}]
 
     def get_execution(self, run_pk):
         return {"pk": run_pk, "status": "finished"}
@@ -228,34 +228,34 @@ def test_registry_covers_core_ops():
         "describe_module",
         "get_record",
         "search_records",
-        "query_records",
+        "find_records",
         "create_record",
         "update_record",
         "delete_record",
-        "list_picklists",
-        "get_picklist_values",
-        "resolve_picklist",
+        "picklists",
+        "picklists",
+        "picklists",
         "list_connectors",
         "healthcheck_connector",
         "run_connector_operation",
         "list_playbook_runs",
         "get_playbook_run",
-        "create_module",
+        "provision_module",
         "delete_module",
-        "publish_module_changes",
-        "get_default_connector_config",
-        "validate_connector_config",
-        "create_connector_configuration",
-        "update_connector_configuration",
-        "upsert_connector_configuration",
-        "last_playbook_run",
+        "provision_module",
+        "setup_connector",
+        "setup_connector",
+        "setup_connector",
+        "setup_connector",
+        "setup_connector",
+        "list_playbook_runs",
         "debug_playbook_run",
-        "wait_for_playbook_run",
+        "get_playbook_run",
         "upsert_record",
-        "get_or_create_record",
-        "get_record_history",
+        "upsert_record",
+        "record_timeline",
         "get_execution_context",
-        "list_record_activity",
+        "record_timeline",
         "plan_use_case",
     ):
         assert expected in names
@@ -276,7 +276,7 @@ def test_get_tool_and_unknown():
 def test_anthropic_export_shape():
     defs = tools.to_anthropic_tools()
     assert all({"name", "description", "input_schema"} <= set(d) for d in defs)
-    assert len(defs) == len(tools.list_tools())
+    assert len(defs) == len(tools.enabled_tools())
 
 
 def test_openai_export_shape():
@@ -409,43 +409,6 @@ def test_dispatch_publish_reports_a_publish_in_flight_as_progress_not_an_error(c
 def test_dispatch_default_connector_config(client):
     out = tools.dispatch(client, "default_connector_config", {"connector": "code-snippet"})
     assert out == {"server": "", "verify_ssl": True}
-
-
-def test_dispatch_validate_connector_config(client):
-    out = tools.dispatch(
-        client,
-        "validate_connector_config",
-        {"connector": "virustotal", "config": {"api_key": "x"}},
-    )
-    assert out["valid"] is True
-    assert out["unknown"] == ["rogue_key"]
-
-
-def test_dispatch_upsert_connector_configuration(client):
-    out = tools.dispatch(
-        client,
-        "upsert_connector_configuration",
-        {"connector": "virustotal", "config": {"api_key": "x"}, "name": "default"},
-    )
-    assert out["name"] == "default" and out["config_id"] == "c1"
-
-
-def test_dispatch_create_connector_configuration_exist_ok(client):
-    out = tools.dispatch(
-        client,
-        "create_connector_configuration",
-        {"connector": "virustotal", "config": {"api_key": "x"}, "name": "default", "exist_ok": True},
-    )
-    assert out["name"] == "default"
-
-
-def test_dispatch_update_connector_configuration(client):
-    out = tools.dispatch(
-        client,
-        "update_connector_configuration",
-        {"connector": "virustotal", "config_id": "c1", "config": {"api_key": "y"}, "name": "default"},
-    )
-    assert out["config_id"] == "c1" and out["name"] == "default"
 
 
 # -- dispatch: playbook run debugging ---------------------------------------

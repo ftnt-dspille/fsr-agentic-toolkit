@@ -20,7 +20,7 @@ agent UX, just raw FortiSOAR access.
 - ``FSR_MCP_ALLOW_TOOLS`` / ``FSR_MCP_DENY_TOOLS`` — comma-separated names or
   fnmatch globs to narrow the surface.
 - High-impact tools (``delete_record``, ``delete_module``, ``delete_schedule``,
-  ``publish_module_changes``, ``create_user``, ``install_connector``, ``call_registered_mcp_tool``) never run without
+  ``provision_module`` (publish_only), ``create_user``, ``install_connector``, ``call_registered_mcp_tool``) never run without
   ``confirm: true`` in their arguments.
 
 Requires the optional dependency: ``pip install 'pyfsr[mcp]'``.
@@ -266,11 +266,17 @@ only when no workflow fits.
 
 - Understand a box, or a goal's modules / access / connectors -> survey_box (start here).
 - Create a usable custom module -> provision_module (do NOT hand-roll
-  create_module + publish_module_changes + a role grant + a probe write; provision_module does all
+  a staged create + publish + a role grant + a probe write; provision_module does all
   of that, handles the post-publish settle, and verifies the caller can read/create).
-- A playbook run misbehaved -> debug_playbook_run, then get_playbook_yaml (the published playbook's YAML),
-  then repair_playbook with the debug result id and that YAML, then publish_playbook.
-- A schedule 'does not run' -> diagnose_schedule (it also reports a playbook switched off).
+- A playbook run misbehaved -> debug_playbook_run (playbook name or run pk; record=<uuid> or schedule=<name>
+  when no run has started since: it checks the trigger), then get_playbook_yaml (the published playbook's
+  YAML), then repair_playbook with the debug result id and that YAML, then publish_playbook.
+- Count, group or find duplicates -> find_records (where, count_only=true, group_by=<field>, duplicates_only=true).
+- A record's history -> record_timeline (source: history, activity or comments).
+- Picklist values or an item's IRI -> picklists (no name lists them; name lists values; name + value resolves).
+- Configure a connector -> setup_connector (get_default=true for the template; config_id to update;
+  default_only to promote; check_only to validate without writing).
+- Dashboard and widget tools are off by default; FSR_MCP_TOOL_GROUPS=widgets,dashboards (or all) turns them on.
 - Author a playbook -> build_playbook, then publish_playbook, then verify_write.
 - Confirm a write actually landed -> verify_write (reads the record back).
 - Gather an alert's evidence -> investigate_alert.
@@ -283,7 +289,7 @@ Principles:
   Do not repeat an identical call.
 - Results carry evidence and findings -- cite them, and separate what was verified
   from what was assumed.
-- High-impact tools (provision_module, publish_module_changes, deletes) need confirm=true; tell the
+- High-impact tools (provision_module, publish_only, deletes) need confirm=true; tell the
   user exactly what will change first.
 - This server never exposes FortiSOAR's INTERNAL agent tool names (McpTaskCheck, McpTaskSubmit,
   ...); those belong to the box's own AI agents and are not callable here. For an AI investigation
