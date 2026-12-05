@@ -16,6 +16,7 @@ from ..spec import ToolSpec, _obj
 _STR = {"type": "string"}
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _GROUP_LIMIT = 5000  # the platform truncates a group-by here; the same ceiling count_by uses
+_SHOWN = 10  # record uuids listed per duplicate value; the count says how many there are
 
 
 def _as_dict(obj: Any) -> dict[str, Any]:
@@ -251,13 +252,14 @@ def _h_find_duplicates(client, *, module, key, where=None, limit=50) -> Any:
     out_groups = []
     for value, count in dups[:limit]:
         flt = {"field": group_key, "operator": "eq", "value": value}
-        rows = client.post(f"/api/query/{module}?$limit=50",
+        rows = client.post(f"/api/query/{module}?$limit={_SHOWN}",
                            dict(body, filters=[*(body.get("filters") or []), flt]) if body.get("filters") else
                            {"logic": "AND", "filters": [flt]})
         members = (rows or {}).get("hydra:member") or []
         out_groups.append({"value": value, "count": count,
                            "records": [{"uuid": m.get("uuid"), "@id": m.get("@id"), "createDate": m.get("createDate")}
-                                       for m in members[:count]]})
+                                       for m in members[:_SHOWN]],
+                           **({"more": count - _SHOWN} if count > _SHOWN else {})})
     out: dict[str, Any] = {"module": module, "key": key, "where": where or None,
                            "duplicate_keys": len(dups), "duplicate_records": sum(n for _, n in dups),
                            "groups": out_groups}
