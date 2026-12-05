@@ -2028,8 +2028,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "delete_record",
         "Delete a single record by reference. Soft-delete by default (recycle bin where "
         "supported); set hard=true to purge it permanently (no recycle bin, so the name or key is free "
-        "at once). On a parent record such as a collection (workflow_collections) the delete cascades to "
-        "its children. Never operates collection-wide.",
+        "at once). A playbook is module='workflows' (ref = its uuid, from find_records where name=...), "
+        "hard=true so a republish of the same name is fresh, not restored. A collection is "
+        "module='workflow_collections' and its delete cascades to its playbooks. Never operates collection-wide.",
         _obj(
             {
                 "module": _MODULE,
@@ -3255,7 +3256,8 @@ def _policy_refusal(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]
             }
         }
     as_read = bool(spec.read_only_when) and arguments.get(spec.read_only_when) is True
-    if spec.destructive and arguments.get("confirm") is not True and not as_read:
+    high_impact = spec.destructive or (bool(spec.confirm_when) and arguments.get(spec.confirm_when) is True)
+    if high_impact and arguments.get("confirm") is not True and not as_read:
         plan = _change_plan(spec, arguments)
         return {
             "error": {
@@ -3285,11 +3287,12 @@ def _change_plan(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]:
         targets["data_fields"] = sorted(arguments["data"]) if isinstance(arguments["data"], dict) else "data"
     target_text = ", ".join(f"{k}={_clip(v, 120)}" for k, v in targets.items()) or "the call's arguments"
     mode = " (hard purge, no recycle bin)" if arguments.get("hard") is True else ""
+    verb = "delete" if spec.confirm_when and arguments.get(spec.confirm_when) is True else spec.name.replace("_", " ")
     return {
         "tool": spec.name,
         "target": {k: _clip(v, 120) for k, v in targets.items()},
         "arguments": shown,
-        "summary": f"{spec.name.replace('_', ' ')} {target_text}{mode}",
+        "summary": f"{verb} {target_text}{mode}",
     }
 
 

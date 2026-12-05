@@ -137,12 +137,59 @@ def test_create_user_passes_teams_through():
     assert c.users.created["kwargs"] == {"teams": ["SOC Team"]}
 
 
-def test_delete_user_is_confirm_gated_and_passes_hard():
-    c = _Client()
-    assert "error" in tools.dispatch(c, "delete_user", {"user": "probe.f3"})
-    out = tools.dispatch(c, "delete_user", {"user": "probe.f3", "confirm": True})
-    assert c.users.deleted == ("probe.f3", True)
-    assert out["login_blocked"] is True and "userDelete" in out["note"]
+def test_setup_connector_delete_is_confirm_gated():
+    spec = tools.REGISTRY["setup_connector"]
+    assert spec.confirm_when == "delete"
+    assert tools._policy_refusal(spec, {"connector": "whois-rdap", "config_name": "x"}) is None
+    refused = tools._policy_refusal(spec, {"connector": "whois-rdap", "config_name": "x", "delete": True})
+    assert refused["error"]["type"] == "confirmation_required"
+    assert refused["error"]["plan"]["target"]["config_name"] == "x"
+    assert tools._policy_refusal(spec, {"connector": "whois-rdap", "delete": True, "confirm": True}) is None
+
+
+def test_setup_connector_delete_removes_the_named_configuration(monkeypatch):
+    from fsr_agentic_toolkit.workflows import connector_setup as cs
+
+    calls = {}
+
+    class _Conn:
+        def resolve_config(self, connector, name):
+            calls["resolve"] = (connector, name)
+            return "cfg-1"
+
+        def delete_configuration(self, cid):
+            calls["deleted"] = cid
+
+    client = SimpleNamespace(connectors=_Conn())
+    monkeypatch.setattr(cs._shared, "_live_client", lambda: client)
+    res = cs.setup_connector("whois-rdap", config_name="Probe F3 cfg", delete=True)
+    assert calls == {"resolve": ("whois-rdap", "Probe F3 cfg"), "deleted": "cfg-1"}
+    assert res.status == "answered"
+
+
+def test_provision_creates_the_picklists_it_is_given(monkeypatch):
+    created = []
+
+    class _PL:
+        def get_picklist(self, name):
+            return None
+
+        def get_or_create_picklist(self, name, options=None):
+            created.append((name, options))
+            return object(), True
+
+    admin = _Admin()
+    client = SimpleNamespace(modules_admin=admin, roles=None, picklists=_PL())
+    monkeypatch.setattr(provision._shared, "_live_client", lambda: client)
+    res = provision.provision_module("probe_f3_box", check_only=True,
+                                     fields=[{"name": "level", "type": "picklist", "picklist": "Probe F3 Level"}],
+                                     picklists={"Probe F3 Level": ["Low", "High"]})
+    assert created == []  # check_only writes nothing
+    assert res.status != "blocked"
+    res = provision.provision_module("probe_f3_box",
+                                     fields=[{"name": "level", "type": "picklist", "picklist": "Probe F3 Level"}],
+                                     picklists={"Probe F3 Level": ["Low", "High"]})
+    assert created == [("Probe F3 Level", ["Low", "High"])]
 
 
 def test_delete_record_hard_is_passed_to_the_records_api():
@@ -176,6 +223,15 @@ class _Admin:
     def __init__(self):
         self.created = []
 
+    def fields_from_specs(self, module, specs):
+        return list(specs)
+
+    def pending_changes(self):
+        return []
+
+    def publish(self, **kw):
+        return None
+
     def is_published(self, module):
         return False
 
@@ -195,7 +251,7 @@ def test_provision_refuses_a_missing_picklist_before_writing(monkeypatch):
     assert res.status == "blocked"
     assert admin.created == []
     assert "Sevrity" in json.dumps(res.to_tool())
-    assert "create_picklist" in json.dumps(res.to_tool())
+    assert "picklists=" in json.dumps(res.to_tool())
 
 
 def test_already_granted_role_is_not_granted_again():

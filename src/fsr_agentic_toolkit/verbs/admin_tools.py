@@ -1,9 +1,8 @@
-"""Admin and access tools: who the caller is, what their roles allow, and the
-deletes and picklist creation an admin needs.
+"""Access helpers: who the caller is and what their roles allow.
 
-Kept apart from :mod:`fsr_agentic_toolkit.verbs.tools` so the registry module
-stays small: this module is self-contained (it imports pyfsr and the ToolSpec
-type only) and :mod:`tools` registers :data:`ADMIN_SPECS` with the rest.
+Adds no tools. The admin deletes and picklist creation are folded into existing
+tools (setup_connector delete=true, delete_record on workflows, provision_module
+picklists=); this module holds the shared access helpers only.
 
 Permission helpers (:func:`caller_roles`, :func:`module_access`,
 :func:`denied_message`) are shared by the error mapping in ``tools.dispatch``,
@@ -17,8 +16,6 @@ import logging
 import re
 from typing import Any
 
-from ..spec import ToolSpec, _obj
-
 logger = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------- access
@@ -27,7 +24,6 @@ _ACTION_BY_METHOD = {"POST": "create", "PUT": "update", "PATCH": "update", "DELE
 # /api/3/<module>[/<uuid>] -- and the query route, which is a read whatever its method.
 _MODULE_PATH = re.compile(r"^/api/(?:3|query|delete-with-query)/([A-Za-z_][A-Za-z0-9_]*)(?:/|$|\?)")
 _NOT_MODULES = frozenset({"auth", "integration", "ai", "widgets", "wf", "system", "cyops_version.json"})
-_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _ACCESS_KEYS = {"read": "canRead", "create": "canCreate", "update": "canUpdate", "delete": "canDelete"}
 
 
@@ -136,105 +132,3 @@ def permission_error(client: Any, err: dict[str, Any]) -> dict[str, Any]:
     err["next_action"] = (f"survey_box(modules=['{module}']) shows the caller's read/create/update access "
                           "per module; an admin grants the missing one, then retry.")
     return err
-
-
-# --------------------------------------------------------------------------- handlers
-
-
-def _h_delete_user(client, *, user: str, hard: bool = True) -> Any:
-    client.users.delete(user, hard=hard)
-    return {"deleted": user, "hard": bool(hard), "login_blocked": True,
-            "note": "The login is blocked and the People record removed. The login row itself stays "
-                    "on the box: only the appliance's own userDelete script removes it (an operator "
-                    "task, not an API call)."}
-
-
-def _h_delete_connector_configuration(client, *, connector: str, config_name: str = "",
-                                      config_id: str = "") -> Any:
-    cid = config_id or client.connectors.resolve_config(connector, config_name or None)
-    if not cid:
-        raise LookupError(f"{connector} has no configuration{f' named {config_name!r}' if config_name else ''}")
-    client.connectors.delete_configuration(cid)
-    return {"deleted": {"connector": connector, "config_id": cid, "config_name": config_name or None},
-            "hard": True}
-
-
-def _h_delete_playbook(client, *, playbook: str) -> Any:
-    if _UUID.match(playbook or ""):
-        uuid = playbook
-    else:
-        iri = client.playbooks.resolve_iri(playbook)
-        if not iri:
-            raise LookupError(f"no playbook named {playbook!r}")
-        uuid = iri.rsplit("/", 1)[-1]
-    client.playbooks.delete(uuid, hard=True)  # hard: a soft-deleted row would be restored by a republish
-    return {"deleted": {"playbook": playbook, "uuid": uuid}, "hard": True}
-
-
-def _h_create_picklist(client, *, name: str, values: list[str] | None = None) -> Any:
-    options = [str(v) for v in (values or []) if str(v).strip()]
-    pl, created = client.picklists.get_or_create_picklist(name, options=options or None)
-    # The create/get reply may not embed the items: read the list back with them.
-    full = client.picklists.get_picklist(name) or pl
-    items = getattr(full, "picklists", None) or []
-    labels = [getattr(i, "itemValue", None) or (i.get("itemValue") if isinstance(i, dict) else None)
-              for i in items]
-    out: dict[str, Any] = {"picklist": name, "created": bool(created), "values": labels}
-    if not created and options:
-        out["note"] = ("the picklist already existed, so its values were not changed; "
-                       "add a value with picklists.add_option if it is missing")
-    return out
-
-
-# --------------------------------------------------------------------------- specs
-
-ADMIN_SPECS: tuple[ToolSpec, ...] = (
-    ToolSpec(
-        "delete_user",
-        "Delete a FortiSOAR user by login ID or People UUID. Permanent: the login is blocked "
-        "first, then the People record is purged (hard). The login row itself stays on the box "
-        "(only the appliance's userDelete script removes it), and the result says so. Prefer "
-        "deactivate to only block sign-in.",
-        _obj({"user": {"type": "string", "description": "Login ID (username) or People UUID."},
-              "hard": {"type": "boolean", "description": "Purge the People row (default true)."}},
-             ["user"]),
-        _h_delete_user,
-        mutating=True,
-        destructive=True,
-    ),
-    ToolSpec(
-        "delete_connector_configuration",
-        "Delete one named configuration of a connector (its saved credentials go with it). "
-        "Identify it by config_name (or config_id). The connector itself stays installed.",
-        _obj({"connector": {"type": "string", "description": "Connector machine name, e.g. virustotal."},
-              "config_name": {"type": "string", "description": "The configuration's name."},
-              "config_id": {"type": "string", "description": "The configuration's UUID, instead of the name."}},
-             ["connector"]),
-        _h_delete_connector_configuration,
-        mutating=True,
-        destructive=True,
-    ),
-    ToolSpec(
-        "delete_playbook",
-        "Hard-delete a playbook by name or uuid: the definition is purged, not left in the recycle "
-        "bin, so publishing the same name again creates a fresh playbook instead of restoring the "
-        "old one. Its runs history stays.",
-        _obj({"playbook": {"type": "string", "description": "Playbook name or uuid."}}, ["playbook"]),
-        _h_delete_playbook,
-        mutating=True,
-        destructive=True,
-    ),
-    ToolSpec(
-        "create_picklist",
-        "Create a custom picklist (a named list of values a picklist field can use). Idempotent: an "
-        "existing list is returned with created=false and its values are left as they are. Add the "
-        "list's fields with provision_module or create_module; a field bound to a picklist that does "
-        "not exist is refused by provision_module.",
-        _obj({"name": {"type": "string", "description": "The picklist's name, e.g. 'Incident Severity'."},
-              "values": {"type": "array", "items": {"type": "string"},
-                         "description": "Initial values in order, e.g. ['Low', 'High']."}},
-             ["name"]),
-        _h_create_picklist,
-        mutating=True,
-    ),
-)

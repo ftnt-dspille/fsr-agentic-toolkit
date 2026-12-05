@@ -49,6 +49,9 @@ class ToolSpec:
     #: Name of a boolean argument that, when true, makes a destructive tool a read
     #: (provision_module's check_only): the confirm gate is skipped for that call.
     read_only_when: str | None = None
+    #: Name of a boolean argument that, when true, makes an otherwise ordinary call
+    #: high-impact (setup_connector's delete): it then needs confirm=true like a destructive tool.
+    confirm_when: str | None = None
 
     def __post_init__(self) -> None:
         if self.workflow and self.advanced:
@@ -108,7 +111,7 @@ class ToolSpec:
                 "truncated result gives to read the rest.",
             }
         schema["properties"] = props
-        if not self.destructive:
+        if not (self.destructive or self.confirm_when):
             return schema
         props["confirm"] = {
             "type": "boolean",

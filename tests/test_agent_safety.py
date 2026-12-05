@@ -104,9 +104,6 @@ def test_destructive_tools_are_exactly_the_documented_set():
         "update_view_layout",
         "delete_schedule",
         "publish_module_changes",
-        "delete_user",
-        "delete_connector_configuration",
-        "delete_playbook",
         # privilege-raising, so confirm-gated like the deletes:
         "create_user",
         "install_connector",
@@ -226,7 +223,7 @@ def test_destructive_schema_advertises_confirm():
         has_confirm = "confirm" in t.rendered_schema()["properties"]
         # A tool may gate itself on a count (bulk_update_records): its handler takes confirm.
         self_gated = "confirm" in inspect.signature(t.handler).parameters
-        assert has_confirm == (t.destructive or self_gated), t.name
+        assert has_confirm == (t.destructive or bool(t.confirm_when) or self_gated), t.name
 
 
 def test_rendered_schema_does_not_mutate_the_spec():

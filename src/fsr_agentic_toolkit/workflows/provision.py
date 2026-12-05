@@ -109,7 +109,7 @@ def _already_granted(role_api: Any, role: str, module: str) -> bool:
 def provision_module(module: str, label: str = "", plural: str = "",
                      fields: list[dict] | None = None, roles: list[str] | None = None,
                      probe_record: dict | None = None, check_only: bool = False,
-                     timeout: float = 600.0) -> WorkflowResult:
+                     timeout: float = 600.0, picklists: dict[str, list[str]] | None = None) -> WorkflowResult:
     run = WorkflowRun("provision_module")
     run.data["module"] = module
     if not A._IDENT.fullmatch(module or ""):
@@ -123,15 +123,26 @@ def provision_module(module: str, label: str = "", plural: str = "",
                     "run with a pyfsr client against the box")
         return run.result("blocked")
 
-    missing = _missing_picklists(client, fields)
+    # picklists={name: [values]} creates the lists it names (an existing one is left alone) before the
+    # fields bind to them; any other missing list refuses the whole call before a write.
+    wanted = {str(k): [str(v) for v in vals] for k, vals in (picklists or {}).items()}
+    for name, vals in wanted.items():
+        if not name.strip() or not vals or not all(v.strip() for v in vals):
+            run.unknown(f"picklists[{name!r}] needs a name and a non-empty list of values")
+            return run.result("blocked")
+    missing = [(f, pl) for f, pl in _missing_picklists(client, fields) if pl not in wanted]
     if missing:
         names = "; ".join(f"{f!r} -> {pl!r}" for f, pl in missing)
         run.finding(f"not creating {module}: field(s) bound to a picklist that does not exist: {names}",
                     [run.evidence("schema", "picklists", names)], "high")
-        run.next(f"create_picklist(name={missing[0][1]!r}, values=[...])",
-                 "create each missing picklist first (or give the field a list of values "
-                 "in its picklist key, which creates the picklist)", 3)
+        run.next(f"provision_module(module='{module}', picklists={{{missing[0][1]!r}: [...values]}}, ...)",
+                 "name each missing picklist with its values so this call creates it, or fix the picklist name",
+                 3)
         return run.result("blocked")
+    if wanted and not check_only:
+        for name, vals in wanted.items():
+            _pl, created = client.picklists.get_or_create_picklist(name, options=vals)
+            run.evidence("schema", f"picklist {name}", "created" if created else "already existed; values unchanged")
 
     published = bool(admin.is_published(module))
     staged = admin.get_staging(module) is not None

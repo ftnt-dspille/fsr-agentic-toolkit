@@ -161,7 +161,8 @@ def setup_connector(connector: str, *, config_name: str = "Default",
                     fields: dict | None = None, secrets: dict | None = None,
                     version: str = "", make_default: bool = False,
                     install: bool = False, check_only: bool = False,
-                    healthcheck: bool = True, confirm_install: bool = False) -> WorkflowResult:
+                    healthcheck: bool = True, confirm_install: bool = False,
+                    delete: bool = False) -> WorkflowResult:
     run = WorkflowRun("setup_connector")
     redact = _Redactor()
     fields, secrets = dict(fields or {}), dict(secrets or {})
@@ -169,12 +170,33 @@ def setup_connector(connector: str, *, config_name: str = "Default",
     if client is None:
         run.unknown("no FortiSOAR instance is configured")
         return run.result("blocked")
+    if delete:
+        # Removes one named configuration and its saved credentials; the connector stays installed.
+        # The tool's confirm gate (confirm_when="delete") has already run.
+        return _delete_configuration(run, client, connector, config_name)
     try:
         return _setup(run, redact, client, connector, config_name, fields, secrets,
                       version, make_default, install, check_only, healthcheck, confirm_install)
     except Exception as exc:  # noqa: BLE001 - never raise; never leak a value in the text
         run.unknown(redact(f"{type(exc).__name__}: {exc}"))
         return run.result("blocked")
+
+
+def _delete_configuration(run: WorkflowRun, client: Any, connector: str, config_name: str) -> WorkflowResult:
+    api = client.connectors
+    try:
+        cid = api.resolve_config(connector, config_name or None)
+    except Exception as exc:  # noqa: BLE001 - an unknown name is a refusal, not a crash
+        run.unknown(f"{connector!r} has no configuration named {config_name!r}: {exc}")
+        return run.result("blocked")
+    if not cid:
+        run.unknown(f"{connector!r} has no configuration named {config_name!r}")
+        return run.result("blocked")
+    api.delete_configuration(cid)
+    ev = run.evidence("op", f"delete configuration {config_name} on {connector}", f"config_id={cid}")
+    run.finding(f"deleted configuration {config_name!r} of {connector!r} (its saved credentials went with it); "
+                "the connector stays installed", [ev], "high")
+    return run.result()
 
 
 def _flatten_schema(rows: list[dict], parent: str | None = None, option: Any = None) -> dict[str, dict]:
