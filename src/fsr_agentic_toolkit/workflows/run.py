@@ -76,6 +76,21 @@ def _implicit_trigger(yaml_text: str, name: str) -> bool:
     return False
 
 
+def _record_trigger(yaml_text: str, name: str) -> str:
+    """The record trigger type (start_on_create/update/delete) the playbook starts on, or ''."""
+    try:
+        import yaml
+        doc = yaml.safe_load(yaml_text) or {}
+    except Exception:  # noqa: BLE001
+        return ""
+    for pb in doc.get("playbooks") or []:
+        if isinstance(pb, dict) and pb.get("name") == name:
+            for s in pb.get("steps") or []:
+                if isinstance(s, dict) and s.get("type") in {"start_on_create", "start_on_update", "start_on_delete"}:
+                    return str(s["type"])
+    return ""
+
+
 def _gate_titles(yaml_text: str) -> list[str]:
     """Titles of the manual_input / approval steps in the YAML, to name in a timeout hint."""
     try:
@@ -203,6 +218,16 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
         run.unknown(f"playbook {target!r} is not in the YAML (found: {', '.join(names)})")
         return run.result("blocked")
 
+    rec_trig = _record_trigger(yaml_text, target)
+    if rec_trig and not record_uuid:
+        # A trial without a record fails inside FortiSOAR with "Record IRI is empty": a run that proves nothing.
+        run.unknown(f"{target!r} starts on a record ({rec_trig}); a run without a record fails with "
+                    "'Record IRI is empty' and proves nothing. Pass record_uuid= and module= of a test "
+                    "record, or publish it and create a matching record to fire the real trigger")
+        run.next("publish_playbook(yaml_text=...)", "publish, then create a record that matches the trigger", 1)
+        run.next("run_playbook_yaml(yaml_text=..., record_uuid=<uuid>, module=<module>)",
+                 "trial-run it against an existing test record", 2)
+        return run.result("blocked")
     if _implicit_trigger(yaml_text, target):
         run.unknown(f"{target!r} declares no trigger step, so a manual 'Start' step was added "
                     "automatically. Add `type: start` (manual), `start_on_create` or `api_endpoint` "

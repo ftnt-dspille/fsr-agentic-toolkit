@@ -332,3 +332,19 @@ def test_publish_retries_once_after_restoring_what_failed_it():
         mp.setattr(T, "_compiled_collection", lambda _r: {"name": "c", "workflows": [{"name": "pb"}]})
         out = T._h_publish_playbook(client, yaml_text="x")
     assert len(calls) == 2 and out["published"] and out["restored"] == ["workflow_steps/t"]
+
+
+def test_record_triggered_playbook_without_record_is_blocked_before_publish(monkeypatch):
+    from fsr_agentic_toolkit.workflows import run as run_mod
+    yaml_text = """collection: Agent Lab
+playbooks:
+  - name: On Create
+    steps:
+      - {name: Start, type: start_on_create, module: alerts, next: Done}
+      - {name: Done, type: end}
+"""
+    monkeypatch.setattr(run_mod._shared, "_live_client", lambda: object())
+    monkeypatch.setattr(run_mod, "_gate", lambda run, y, c: ({"playbooks": ["On Create"], "collection": "Agent Lab"}, True))
+    out = run_mod.run_playbook_yaml(yaml_text)
+    assert out.status == "blocked"
+    assert "Record IRI is empty" in " ".join(out.unknowns)
