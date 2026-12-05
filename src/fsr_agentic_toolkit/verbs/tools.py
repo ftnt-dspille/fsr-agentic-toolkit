@@ -336,8 +336,23 @@ def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=Non
     duplicates_only -> the key values held by more than one record (find_duplicates); filters=[...] (+
     logic) -> the filter-JSON form (query_records). Otherwise the terse predicate (where).
     """
+    if filters is not None and where:
+        raise ValueError("give either where (the terse predicate) or filters (the JSON form), not both")
     if count_only:
+        if filters is not None:
+            # Counting used to drop `filters` and report the whole module's total.
+            res = to_jsonable(_h_query_records(client, module=module, filters=filters, logic=logic, limit=1,
+                                               summary=True))
+            total = None
+            if isinstance(res, dict):
+                total = res.get("total", res.get("hydra:totalItems"))
+            if total is None:
+                raise ValueError("the box did not return a total for these filters")
+            return {"module": module, "filters": filters, "count": total}
         return _h_count_records(client, module=module, where=where)
+    if filters is not None and (group_by or duplicates_only):
+        raise ValueError("group_by / duplicates_only take where=<terse predicate>, not filters; "
+                         "write the condition as where (e.g. \"name~Agent Lab\")")
     if group_by and duplicates_only:
         from .diagnosis_tools import _h_find_duplicates
 
