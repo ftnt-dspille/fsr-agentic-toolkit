@@ -10,7 +10,7 @@ _TPL = "/api/3/workflows/11111111-2222-3333-4444-555555555555"
 
 def _mi_row(id_, title="Approve?", approval=True):
     return SimpleNamespace(id=id_, title=title, is_approval=approval, assignment_type="user", owner_details=None,
-                           created="2026-12-04T00:00:00Z", step_id=3, workflow="ENCRYPTED-TOKEN")
+                           created="2024-01-01T00:00:00Z", step_id=3, workflow="ENCRYPTED-TOKEN")
 
 
 class _ManualInput:
@@ -126,7 +126,7 @@ class _RunPb:
 
 def _definition(kind, active=True, route="route-1"):
     args = {"resource": "alerts", "route": route} if route else {"resource": "alerts"}
-    return {"uuid": "pb-9", "name": "Probe F1 - Run", "isActive": active,
+    return {"uuid": "pb-9", "name": "Sample Run Playbook", "isActive": active,
             "triggerStep": "/api/3/workflow_steps/t",
             "steps": [{"@id": "/api/3/workflow_steps/t", "stepType": {"name": kind}, "arguments": args}]}
 
@@ -134,7 +134,7 @@ def _definition(kind, active=True, route="route-1"):
 def test_run_playbook_manual_record_action_waits_for_the_run():
     pb = _RunPb(_definition("cybersponse.action"))
     out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook",
-                   {"playbook": "Probe F1 - Run", "record": "/api/3/alerts/abc", "confirm": True})
+                   {"playbook": "Sample Run Playbook", "record": "/api/3/alerts/abc", "confirm": True})
     assert ("action", "route-1", "alerts", "abc") in pb.calls
     assert out["run_pk"] == "812" and out["status"] == "finished" and out["task_id"] == "task-2"
 
@@ -142,7 +142,7 @@ def test_run_playbook_manual_record_action_waits_for_the_run():
 def test_run_playbook_referenced_takes_inputs_and_does_not_wait_when_asked():
     pb = _RunPb(_definition("cybersponse.abstract_trigger", route=None))
     out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook",
-                   {"playbook": "Probe F1 - Run", "inputs": {"ip": "1.2.3.4"}, "wait": False})
+                   {"playbook": "Sample Run Playbook", "inputs": {"ip": "1.2.3.4"}, "wait": False})
     assert ("trigger", "pb-9", {"ip": "1.2.3.4"}) in pb.calls
     assert out["status"] == "started" and "run_pk" not in out
 
