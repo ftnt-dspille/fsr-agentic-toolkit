@@ -57,10 +57,10 @@ def test_confirmation_required_carries_the_plan():
 
 def test_create_user_without_confirm_names_the_roles_and_teams():
     out = tools.dispatch(_Client(), "create_user", {
-        "loginid": "probe.f3", "firstname": "P", "lastname": "F", "email": "p@example.com",
+        "loginid": "example.user", "firstname": "P", "lastname": "F", "email": "p@example.com",
         "roles": ["Read-Only User"], "teams": ["SOC Team"]})
     plan = out["error"]["plan"]
-    assert plan["target"]["loginid"] == "probe.f3"
+    assert plan["target"]["loginid"] == "example.user"
     assert plan["arguments"]["teams"] == ["SOC Team"]
 
 
@@ -132,7 +132,7 @@ def test_dispatch_maps_a_module_403(monkeypatch):
 def test_create_user_passes_teams_through():
     c = _Client()
     tools.dispatch(c, "create_user", {
-        "loginid": "probe.f3", "firstname": "P", "lastname": "F", "email": "p@example.com",
+        "loginid": "example.user", "firstname": "P", "lastname": "F", "email": "p@example.com",
         "roles": ["Read-Only User"], "teams": ["SOC Team"], "confirm": True})
     assert c.users.created["kwargs"] == {"teams": ["SOC Team"]}
 
@@ -162,8 +162,8 @@ def test_setup_connector_delete_removes_the_named_configuration(monkeypatch):
 
     client = SimpleNamespace(connectors=_Conn())
     monkeypatch.setattr(cs._shared, "_live_client", lambda: client)
-    res = cs.setup_connector("whois-rdap", config_name="Probe F3 cfg", delete=True)
-    assert calls == {"resolve": ("whois-rdap", "Probe F3 cfg"), "deleted": "cfg-1"}
+    res = cs.setup_connector("whois-rdap", config_name="example cfg", delete=True)
+    assert calls == {"resolve": ("whois-rdap", "example cfg"), "deleted": "cfg-1"}
     assert res.status == "answered"
 
 
@@ -181,15 +181,15 @@ def test_provision_creates_the_picklists_it_is_given(monkeypatch):
     admin = _Admin()
     client = SimpleNamespace(modules_admin=admin, roles=None, picklists=_PL())
     monkeypatch.setattr(provision._shared, "_live_client", lambda: client)
-    res = provision.provision_module("probe_f3_box", check_only=True,
-                                     fields=[{"name": "level", "type": "picklist", "picklist": "Probe F3 Level"}],
-                                     picklists={"Probe F3 Level": ["Low", "High"]})
+    res = provision.provision_module("example_box", check_only=True,
+                                     fields=[{"name": "level", "type": "picklist", "picklist": "Example Level"}],
+                                     picklists={"Example Level": ["Low", "High"]})
     assert created == []  # check_only writes nothing
     assert res.status != "blocked"
-    res = provision.provision_module("probe_f3_box",
-                                     fields=[{"name": "level", "type": "picklist", "picklist": "Probe F3 Level"}],
-                                     picklists={"Probe F3 Level": ["Low", "High"]})
-    assert created == [("Probe F3 Level", ["Low", "High"])]
+    res = provision.provision_module("example_box",
+                                     fields=[{"name": "level", "type": "picklist", "picklist": "Example Level"}],
+                                     picklists={"Example Level": ["Low", "High"]})
+    assert created == [("Example Level", ["Low", "High"])]
 
 
 def test_delete_record_hard_is_passed_to_the_records_api():
@@ -246,7 +246,7 @@ def test_provision_refuses_a_missing_picklist_before_writing(monkeypatch):
     admin = _Admin()
     client = SimpleNamespace(modules_admin=admin, roles=None, picklists=_Picklists({"Severity"}))
     monkeypatch.setattr(provision._shared, "_live_client", lambda: client)
-    res = provision.provision_module("probe_f3_box", fields=[
+    res = provision.provision_module("example_box", fields=[
         {"name": "severity", "type": "picklist", "picklist": "Sevrity"}])
     assert res.status == "blocked"
     assert admin.created == []
@@ -261,13 +261,13 @@ def test_already_granted_role_is_not_granted_again():
 
         def module_permissions(self, role):
             return [{"canRead": True, "canCreate": True, "canUpdate": True, "canDelete": True,
-                     "module": {"type": "probe_f3_box"}}]
+                     "module": {"type": "example_box"}}]
 
         def grant_module_permissions(self, role, **kw):
             self.granted.append(role)
 
     roles = _Roles()
-    assert provision._already_granted(roles, "Full App Permissions", "probe_f3_box") is True
+    assert provision._already_granted(roles, "Full App Permissions", "example_box") is True
     assert provision._already_granted(roles, "Full App Permissions", "other") is False
 
 
