@@ -34,6 +34,9 @@ def _tokens(name: str) -> list[str]:
     return [t for t in str(name or "").lower().replace("-", "_").split("_") if t]
 
 
+_PROTOCOL_PREFIXES = frozenset({"json", "rpc", "rest", "api", "http", "https"})
+
+
 def is_read_only_operation(name: str | None, *, annotation: str | None = None,
                            category: str | None = None) -> tuple[bool, str]:
     """(True, reason) when the operation only reads; (False, reason) otherwise."""
@@ -43,11 +46,17 @@ def is_read_only_operation(name: str | None, *, annotation: str | None = None,
     if not name:
         return False, "the operation has no name"
     toks = _tokens(str(name))
+    # The annotation repeats the operation name, so its leading verb (`start` in start_..._search_request)
+    # is not a write: judge the annotation by the words after it.
+    ann_toks = _tokens(str(annotation or ""))
     if toks[0] == "start" and "search" in toks and not any(
-            t in WRITE_TOKENS for t in toks[1:] + _tokens(str(annotation or ""))):
+            t in WRITE_TOKENS for t in toks[1:] + ann_toks[1:]):
         # A log search started as a task (FortiAnalyzer start_..._log_search_request, then
         # fetch_log_search_result_by_task_id): it reads logs and changes nothing on the device.
         return True, f"{name!r} starts a search task, which only reads"
+    # A protocol prefix names the transport, not the action: FortiManager's json_rpc_get is a GET.
+    while len(toks) > 1 and toks[0] in _PROTOCOL_PREFIXES:
+        toks = toks[1:]
     if toks[0] not in READ_VERBS:
         return False, f"name {name!r} does not start with a read verb"
     # The verb leads the name; the annotation (a Python-side label such as ip_reputation) only has to name no write action.

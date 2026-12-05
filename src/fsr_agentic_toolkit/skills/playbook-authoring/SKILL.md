@@ -104,6 +104,12 @@ The compile check flags these; know why so you fix them right:
   epoch seconds and `"{{ '%Y%m%d' | strftime }}"` a formatted date. the `now` helper is not defined
   there. Set the value in a `set_variable` step, read it in the snippet as `vars.<name>`, and
   do the arithmetic on that; or use the connector's own relative time option in the params.
+- A connector `datetime` parameter takes ISO 8601 with milliseconds and a Z; a bare
+  `...T17:28:44Z` is refused with "does not match format". Pass `2026-12-04T17:28:44.000Z`.
+- FortiManager (`fortinet-fortimanager-json-rpc`) reads go through `json_rpc_get` with a `url`:
+  `/dvmdb/adom/<adom>/device` for managed devices, `/pm/pkg/adom/<adom>` for policy packages,
+  `/pm/config/adom/<adom>/pkg/<package>/...` for policies, `/pm/config/adom/<adom>/obj/firewall/address`
+  for address objects. Those are reads and need no confirm. Do not install or edit a package.
 - FortiGate `create_address` needs different parameters for each `address_category` and then
   each `type`. `list_connector_operations(connector=..., operation="create_address")` lists
   `always` (every call) and one `when` entry per choice, for example

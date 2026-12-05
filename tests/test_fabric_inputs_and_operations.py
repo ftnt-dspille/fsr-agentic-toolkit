@@ -91,3 +91,16 @@ def test_declared_inputs_are_mirrored_to_trigger_values():
 
 def test_reserved_names_never_become_trigger_values():
     assert "input" not in declared_input_names({"inputVariables": ["input", "steps", "ok"]})
+
+
+def test_datetime_parameters_name_the_format_the_box_accepts():
+    grouped = _operation_by_choice([{"name": "start", "type": "datetime", "required": True}])
+    assert grouped["always"]["required"] == ["start (datetime: ISO 8601 with milliseconds, e.g. 2026-12-04T00:00:00.000Z)"]
+
+
+def test_fortimanager_json_rpc_get_and_faz_search_start_are_reads():
+    from fsr_agentic_toolkit.verbs.lookups import is_read_only_operation
+    assert is_read_only_operation("json_rpc_get", annotation="json_rpc_get")[0]
+    assert is_read_only_operation("start_log_search_request", annotation="start_log_search_request")[0]
+    assert not is_read_only_operation("json_rpc_add")[0]
+    assert not is_read_only_operation("start_device_isolation")[0]

@@ -1224,6 +1224,9 @@ def _slim_param(p: dict[str, Any]) -> str:
     options = _parse_options(p.get("options"))
     if options:
         detail.append(": " + "|".join(options))
+    if kind == "datetime":
+        # FortiAnalyzer and most log searches refuse a bare Z-suffixed time ("does not match format").
+        detail.append(": ISO 8601 with milliseconds, e.g. 2026-12-04T00:00:00.000Z")
     default = p.get("value")
     if isinstance(default, str) and default.strip() and default.strip().lower() != "none":
         detail.append(f"; default {default}")

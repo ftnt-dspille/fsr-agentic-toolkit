@@ -36,3 +36,6 @@ what you inferred, and say what you could not check. A gap is a finding.
 - **A reinstalled connector gets a new version.** Report the version `install_connector` returns.
 - **Test objects are named for cleanup.** Use the prefix the user gave, list every object you
   created, and offer to delete them. Do not delete what you did not create.
+- **A soft delete is not a cleanup.** `delete_record` soft-deletes by default, and the record stays
+  in the recycle bin. When the user asked for test objects to be removed, delete them with
+  `hard=true` and read back that the record is gone (a 404 on get_record).
