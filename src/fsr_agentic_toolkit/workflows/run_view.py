@@ -141,7 +141,9 @@ def digest(steps: list[Any], *, limit: int = 60) -> list[dict[str, Any]]:
         if code is not None:
             row["status_code"] = code
         if step.get("result") not in (None, {}, []):
-            row["output"] = str(step.get("result"))[:300]
+            # Short for every step (the whole envelope must fit the output cap); longer for a step that failed
+            # or reported an HTTP error, since that output is the evidence.
+            row["output"] = str(step.get("result"))[: 400 if (err or code is not None) else 160]
         rows.append(row)
     if len(steps) > limit:
         rows.append({"name": f"... {len(steps) - limit} more steps not shown"})

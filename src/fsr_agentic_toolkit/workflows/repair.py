@@ -72,7 +72,13 @@ def repair_playbook(follow_up: str, yaml_text: str) -> WorkflowResult:
             run.evidence("step", f"{fx.get('step')}:fix", f"{fx['old']} -> {fx['new']}")]
         run.finding(f"{fx.get('label') or 'Applied the fix'} in step {fx.get('step')!r}: "
                     f"{fx['old']!r} -> {fx['new']!r} ({fx.get('why', '')})", cites, "high")
-    for f in ([] if applied else prior.findings):
+    connector = next((f for f in prior.findings if "not a playbook problem" in f.claim), None)
+    if connector is not None and not applied:
+        # A connector failure: the fix is the connector's configuration, not an edit to the playbook. Every
+        # finding of that run (the failed step, the connector step) is about that connector, so none is a hand edit.
+        run.unknown("no playbook edit fixes this, it is a connector failure: " + connector.claim.split(" and its failure")[0]
+                    + ". Use the healthcheck_connector / update_connector_configuration / setup_connector steps")
+    for f in ([] if (applied or connector is not None) else prior.findings):
         syntax = _JINJA_SYNTAX.search(f.claim)
         if syntax:
             out = _fix_unclosed_jinja(new_yaml, syntax["t"])

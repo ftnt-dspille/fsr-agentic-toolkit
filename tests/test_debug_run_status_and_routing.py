@@ -208,3 +208,18 @@ def test_get_playbook_run_puts_the_step_digest_first_and_drops_raw_steps(monkeyp
     assert out["step_digest"][0]["status_code"] == 401
     assert "steps" not in out and big not in str(out)
     assert out["name"] == "P"
+
+
+def test_repair_does_not_offer_a_hand_edit_for_a_connector_failure(monkeypatch):
+    from fsr_agentic_toolkit.workflows import repair
+
+    execs = {"13": {"status": "failed", "steps": [
+        _step("Get Reports", "failed", "fg-conn", "get", {"Error message": "Connector fg-conn does not exists"})]}}
+    _use(monkeypatch, _client([{"pk": "13", "status": "failed"}], execs), lambda t, y=None: {
+        "ok": True, "pb_execution": "13", "run_status": "failed", "failing_step": "Get Reports",
+        "error_message": "Connector fg-conn does not exists", "step_diagnostics": [], "hints": []})
+    debug = D.debug_run("13")
+    out = repair.repair_playbook(debug.id, "collection: X\nplaybooks: []\n")
+    assert out.status == "blocked"
+    assert not any("hand edit" in f.claim for f in out.findings)
+    assert any("connector failure" in u for u in out.unknowns)
