@@ -261,8 +261,8 @@ def _h_find_duplicates(client, *, module, key, where=None, limit=50) -> Any:
 def _h_diagnose_trigger(client, *, playbook, record, module=None) -> Any:
     from ..trigger_check import diagnose
 
-    definition = _as_dict(client.playbooks.get_definition(playbook, relationships=True))
     rec_module, rec_uuid = _parse_record(record, module)
+    definition = _as_dict(client.playbooks.get_definition(playbook, relationships=True))
     rec = _as_dict(client.records(rec_module).get(rec_uuid))
     pb_uuid = str(definition.get("uuid") or "")
     history = client.playbooks.execution_history(playbook_uuid=pb_uuid, limit=100) if pb_uuid else []
