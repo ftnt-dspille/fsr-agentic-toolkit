@@ -293,6 +293,12 @@ How values arrive (all live-verified):
 | UI Execute dialog | works — the dialog puts the values in `vars.request.data`, and the emitted mapping copies them | n/a |
 | API, values as top-level trigger body keys (`pyfsr` `trigger(..., env={...})`) | works — the platform seeds `vars.input.params` directly | absent |
 | API, `pyfsr` `inputs={...}` | **null** — the key exists (from the declaration) but the value never arrives | works |
+| Runner with `inputs={...}` plus the same declared names as trigger values (what `run_playbook_yaml` sends since 0.4.9) | works | works |
+
+**Which name to read.** Compile `vars.input.params.<name>`. A reference to a declared
+`vars.inputs.<name>` is rewritten to the params form with a warning, because the `inputs=`
+route is the only one that fills `vars.inputs`. An undeclared `vars.inputs.<name>` is warned
+about: declare the name under `parameters:` and the start step's `inputVariables:`.
 
 Failure signature to recognize: a connector step reading an input param
 fails with `Invalid params provided :: Parameters <X> have either blank

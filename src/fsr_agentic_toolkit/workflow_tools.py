@@ -529,7 +529,11 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "for a record-scoped trigger pass record_uuid + module.",
         _obj({"yaml_text": {**_STR, "description": "The playbook collection YAML source."},
               "playbook": {**_STR, "description": "Which playbook to run when the YAML holds several."},
-              "inputs": {"type": "object", "description": "Sent as vars.inputs on the run."},
+              "inputs": {"type": "object",
+                         "description": "Values for the playbook's declared inputs. Each one is sent both as "
+                                        "vars.inputs.<name> and as a trigger value, so read it as "
+                                        "vars.input.params.<name> (the form the Execute dialog and a parent "
+                                        "playbook's call also fill)."},
               "env": {"type": "object",
                       "description": "Top-level trigger values; fills vars.input.params for a "
                                      "start step that declares inputVariables."},

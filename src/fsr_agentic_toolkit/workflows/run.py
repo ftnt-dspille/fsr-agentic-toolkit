@@ -16,6 +16,7 @@ from typing import Any
 
 from fsr_playbooks.mcp_server import _shared
 
+from ..trigger_check import RESERVED_INPUT_NAMES, declared_input_names, input_env_mirror
 from .debug import debug_run
 from .result import WorkflowResult, WorkflowRun
 
@@ -48,6 +49,24 @@ def _gate(run: WorkflowRun, yaml_text: str, client: Any = None) -> tuple[dict[st
             msg = f"{msg}{where}"
         run.finding(f"must fix before publishing: {msg}", [ev], "high")
     return out, False
+
+
+def _declared_inputs(yaml_text: str, target: str) -> set[str]:
+    """The input names the target playbook declares (its start step's inputVariables and parameters)."""
+    try:
+        import yaml
+        doc = yaml.safe_load(yaml_text) or {}
+    except Exception:  # noqa: BLE001 - advisory; an unparsable YAML is blocked by the gate before this
+        return set()
+    names: set[str] = set()
+    for pb in doc.get("playbooks") or []:
+        if not isinstance(pb, dict) or pb.get("name") != target:
+            continue
+        names |= declared_input_names(None, pb.get("parameters"))
+        for st in pb.get("steps") or []:
+            if isinstance(st, dict) and str(st.get("type", "")).startswith("start"):
+                names |= declared_input_names({"inputVariables": st.get("inputVariables") or []})
+    return names - RESERVED_INPUT_NAMES
 
 
 def _uuid_of(yaml_text: str, name: str, client: Any = None) -> str | None:
@@ -260,9 +279,12 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
         # FortiSOAR records set_variable values and step results only for a debug run;
         # without this every step reads back {} and the agent cannot assert on a marker.
         # The notrigger route reads force_debug from the body; a caller's env wins.
+        # inputs= alone fills vars.inputs only; the declared ones are sent as trigger values too, so
+        # vars.input.params.<name> (the form a parent playbook's call and the Execute dialog fill) works.
+        mirror = input_env_mirror(inputs, _declared_inputs(yaml_text, target))
         res = client.playbooks.run_and_wait(
             None if uuid else target, playbook_uuid=uuid, inputs=inputs,
-            env={"force_debug": True, **(env or {})},
+            env={"force_debug": True, **mirror, **(env or {})},
             record_uuid=record_uuid or None, module=module or None,
             answers=answers, timeout=timeout)
     except TimeoutError:

@@ -196,7 +196,10 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
                                                playbook_uuid=pb_uuid or None)
     elif kind in ("manual", "referenced") and not record:
         # The manual-execute route: a manual playbook (its Execute button) or a referenced one, with inputs.
-        resp = client.playbooks.trigger(pb_uuid or playbook, inputs=inputs or None)
+        # Declared inputs go both as inputs= (vars.inputs) and as trigger values (vars.input.params).
+        from ..trigger_check import declared_input_names, input_env_mirror
+        mirror = input_env_mirror(inputs, declared_input_names(args))
+        resp = client.playbooks.trigger(pb_uuid or playbook, inputs=inputs or None, env=mirror or None)
     elif kind == "api" and not record:
         route = args.get("route")
         if not route:
@@ -298,7 +301,9 @@ DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
         _obj({"playbook": {**_STR, "description": "Playbook name or uuid."},
               "record": {**_STR, "description": "Record uuid or IRI, for a manual record action."},
               "module": {**_STR, "description": "Module of the record, when given as a uuid."},
-              "inputs": {"type": "object", "description": "Input variables for a referenced playbook."},
+              "inputs": {"type": "object", "description": "Input values for a referenced playbook. A declared input "
+                         "reads as vars.input.params.<name> (the form every start path fills); vars.inputs.<name> "
+                         "is filled too."},
               "wait": {"type": "boolean", "description": "Wait for the run to finish (default true)."},
               "timeout": {"type": "number", "description": "Seconds to wait when wait=true (default 300)."}},
              ["playbook"]),
