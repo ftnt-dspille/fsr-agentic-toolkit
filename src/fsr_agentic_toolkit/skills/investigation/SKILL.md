@@ -46,6 +46,11 @@ template are in `reference.md` next to this file. Read it before the verdict.
 
 ## 3. Enrich each indicator with the best-fitting lookup
 
+- Run every lookup `investigate_alert` lists (up to three per indicator) before you
+  judge. Do not skip one because of your own view of the indicator: a reserved
+  address range, a test-looking alert name or a "probably empty" guess is not a
+  reason. A lookup that returns nothing is a result, and it goes in the write-up.
+  `data.pending_lookups` in the result is the count still to run.
 - Reads run without approval: `lookup_connector_operation(connector, operation,
   params)` for connector reads, and `call_registered_mcp_tool` when the server
   marks the tool read-only.
@@ -57,6 +62,10 @@ template are in `reference.md` next to this file. Read it before the verdict.
   endpoint or SIEM is strong.
 - For every indicator with no fitting lookup, record the gap by name ("no
   configured lookup for user accounts") and carry on.
+- No indicators on the record (a lost-device or asset alert, a case with no
+  alerts): pull the identifiers from the description and the timeline (asset tag,
+  owner, host name) and search those in `search_records` on the asset or endpoint
+  modules. Say what that search found and did not find.
 
 ## 4. Correlate and scope
 
@@ -74,6 +83,9 @@ template are in `reference.md` next to this file. Read it before the verdict.
   or the workflow clearly calls for it. Otherwise list them in the write-up.
 
 ## 5. Build the timeline and answer the analyst questions
+
+Order of work: scope (1), discover (2), enrich (3), correlate (4), timeline and
+ATT&CK (5-6), judge (7), write back (8). Do not judge before step 3 is done.
 
 Who, what, when, where, how, in time order. Each line cites its source record
 or lookup result. Note where the times or sources disagree.
@@ -97,9 +109,12 @@ after execution, check persistence and lateral movement).
 
 ## 8. Write back (analysis only)
 
-- `add_comment(module=..., ref=..., text=<write-up>)`: the structured summary
+- Post the write-up as the last step, even when the analyst only asked what you
+  think: `add_comment(module=..., ref=..., text=<write-up>)`, the structured summary
   from reference.md (disposition, confidence, severity rationale, timeline,
-  ATT&CK mapping, evidence, gaps, recommendations). Analysts read the comments.
+  ATT&CK mapping, evidence, gaps, recommendations). Say in your answer that you
+  posted it and give the comment's reference. Skip the comment only when the
+  analyst asked for a read-only answer.
 - Change a field with `update_record` only for what the analyst asked (for
   example, severity after their agreement). Never close or resolve the alert
   unless asked.

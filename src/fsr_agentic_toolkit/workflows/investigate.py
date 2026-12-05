@@ -124,6 +124,7 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
         f"{k}: {', '.join(v)}" for k, v in inds.items()), [rev], "high")
 
     candidates: dict[str, list[dict[str, Any]]] = {}
+    pending = 0
     for kind, values in inds.items():
         rows = connector_lookups(kind) if connector_lookups else []
         if not rows:
@@ -131,6 +132,7 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
         else:
             aev = run.evidence("op", f"connector lookups for {kind}", str(rows)[:400])
             run.finding(f"{len(rows)} configured connector lookups for {kind}", [aev], "medium")
+        pending += min(len(rows), 3)
         for row in rows[:3]:
             first = (row.get("params") or ["<param>"])[0]
             run.next(f"lookup_connector_operation(connector='{row['connector']}', "
@@ -149,6 +151,10 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
             run.unknown(f"no registered MCP tool mentions {kind} lookups")
     if candidates:
         run.data["mcp_candidates"] = candidates
+    run.data["pending_lookups"] = pending
+    if pending:
+        run.unknown(f"{pending} connector lookup(s) listed above have not run: run every one before you judge; "
+                    "a lookup that returns nothing is still a result")
     run.unknown("no verdict yet: run the lookups, then judge and write the summary back with add_comment")
     return run.result()
 
