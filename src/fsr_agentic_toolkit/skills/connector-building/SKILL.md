@@ -54,6 +54,13 @@ segments quoted). Design each operation from the real API shape before coding it
 - Raise `ConnectorError` (from `connectors.core.connector`), not bare `Exception`.
 - Import cyops helpers as `from connectors.cyops_utilities.builtins import ...`.
 
+## Check the operation list before you call it
+
+Whether a connector can do a lookup is a fact of its installed version. Run
+`list_connector_operations(connector=...)` and pick the operation by its real name
+(for example, a domain lookup on VirusTotal 8.0.1 is absent, so there is nothing to call).
+Do not assume an operation exists because the vendor has one.
+
 ## Where this lives
 
 The static gates are the domain layer (`fsr_playbooks.connectors`); scaffold,

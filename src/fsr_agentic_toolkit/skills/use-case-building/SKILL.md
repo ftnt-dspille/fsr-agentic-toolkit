@@ -11,9 +11,11 @@ description: >-
 
 Work in this order. Each step's result feeds the next; do not skip ahead.
 
-1. **Plan.** `plan_use_case(use_case=<the user's sentence>)`. Read the archetype, its
-   confidence and the `pending` parameters. Ask the user only for pending values you
-   cannot read from the box; restate the plan in one short list before building.
+1. **Plan.** `plan_use_case(use_case=<the user's sentence>)`. If it returns an archetype,
+   read its confidence and the `pending` parameters, and ask the user only for pending values
+   you cannot read from the box. If `archetype` is null, there is no template for this use
+   case: go straight to step 2 and build from the box. Restate the plan in one short list
+   before building.
 2. **Survey.** `survey_box(goal=..., modules=[...])`: which modules, fields, picklists
    and connectors already exist. Reuse an existing module or connector over creating
    a new one.

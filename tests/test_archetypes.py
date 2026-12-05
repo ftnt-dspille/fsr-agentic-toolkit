@@ -539,7 +539,7 @@ def test_map_use_case_no_fit_returns_candidates(tmp_path):
     store = _seeded_store(tmp_path)
     r = map_use_case("organize my music library collection", store=store)
     assert r["archetype"] is None
-    assert "no archetype confidently matches" in r["notes"]
+    assert "no archetype; go to survey_box" in r["notes"]
     # the sole archetype is still listed as a candidate, but with zero overlap
     assert r["candidates"][0]["name"] == "reconcile-and-report"
     assert r["candidates"][0]["score"] < 0.2
@@ -552,4 +552,4 @@ def test_map_use_case_empty_store_no_fit(tmp_path):
     r = map_use_case("compare two inventories", store=store)
     assert r["archetype"] is None
     assert r["candidates"] == []
-    assert "no archetype confidently matches" in r["notes"]
+    assert "no archetype; go to survey_box" in r["notes"]

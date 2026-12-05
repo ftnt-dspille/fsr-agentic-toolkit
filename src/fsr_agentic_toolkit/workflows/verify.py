@@ -39,6 +39,31 @@ def _matches(actual: Any, expected: Any) -> bool:
     return a == e
 
 
+def _item_id(v: Any) -> str | None:
+    """The picklist item's uuid (the last segment of its @id), or None for a non-item value."""
+    if isinstance(v, dict) and v.get("@id"):
+        return str(v["@id"]).rstrip("/").split("/")[-1] or None
+    if isinstance(v, str) and v.startswith("/api/"):
+        return v.rstrip("/").split("/")[-1] or None
+    return None
+
+
+def _renamed(actual: Any, want: Any) -> str | None:
+    """'value renamed' when the record holds the same picklist item the write named, under a new label.
+
+    The write set the item by its id; a later rename changes only its label, so comparing labels reports
+    "the write did not take effect" for a write that did. Expect ``{"@id": ..., "itemValue": <old label>}``
+    (or the bare id) to compare by item. Returns the explanation, or None when the items differ."""
+    aid, wid = _item_id(actual), _item_id(want)
+    if not aid or aid != wid:
+        return None
+    new = actual.get("itemValue") if isinstance(actual, dict) else None
+    old = want.get("itemValue") if isinstance(want, dict) else None
+    if old and new and str(old) != str(new):
+        return f"value renamed: '{old}' -> '{new}' (the same item, {aid})"
+    return f"the same item ({aid}), labelled '{new}'"
+
+
 def _read_record(module: str, uuid: str) -> tuple[dict | None, str]:
     client = _shared._live_client()
     if client is None:
@@ -73,12 +98,20 @@ def verify_effect(module: str = "", uuid: str = "", fields: dict | None = None,
                     mismatched = True
                     run.finding(f"{name!r} is not a field on the record, so the write "
                                 f"did not set it", [ev], "high")
+                elif (note := _renamed(got, want)) is not None:
+                    run.finding(f"{name}: {note}", [ev], "high")
                 elif _matches(got, want):
                     run.finding(f"{name} is {_plain(got)!r} as expected", [ev], "high")
                 else:
                     mismatched = True
+                    hint = ""
+                    if _item_id(got):
+                        # A picklist item the label no longer names: the write may have set it and a rename followed.
+                        hint = (f" (the record holds item {_item_id(got)}, labelled {_plain(got)!r}; if the write "
+                                f"set that item, the value was renamed: expect {{'@id': '{got.get('@id')}', "
+                                f"'itemValue': {_plain(want)!r}}} to confirm it)")
                     run.finding(f"{name} is {_plain(got)!r}, expected {_plain(want)!r}: "
-                                f"the write did not take effect", [ev], "high")
+                                f"the write did not take effect{hint}", [ev], "high")
 
     if assertions:
         from fsr_playbooks.mcp_server.tools_recipe import assert_playbook_outcome

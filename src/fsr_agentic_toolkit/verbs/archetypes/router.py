@@ -225,9 +225,9 @@ def map_use_case(use_case: str, store: ArchetypeStore | None = None) -> dict[str
             "archetype": None,
             "candidates": candidates,
             "notes": (
-                "no archetype confidently matches this use case. Refine the wording, or "
-                "harvest/curate a new archetype with harvest_archetype_from_pack and add it "
-                "to the store."
+                "no archetype; go to survey_box(goal=<the use case>, modules=[...]) and build from "
+                "this box's real modules and connectors. The archetype library holds only the "
+                "shipped examples, so a null here is the normal answer for a new use case."
             ),
         }
 
