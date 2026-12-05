@@ -87,6 +87,20 @@ The compile check flags these; know why so you fix them right:
   or the value's `@id` from `{{ "Severity" | picklist("Critical", "@id") }}`.
 - Dates are epoch seconds on the box. The record tools convert ISO for you; inside a
   playbook, convert explicitly.
+- `set_variable` takes its variables under `vars:` (`vars: {win_start: "..."}`). A `variables:`
+  key is refused by the compiler: a variable with that name is not the wrapper, and the names under
+  it would stay unset.
+- A connector `select` parameter takes exactly one of its listed values. Read them with
+  `list_connector_operations(connector=..., operation=<name>)`: each select lists its `options`
+  (FortiAnalyzer `time-order` is `ASC` or `DESC`, not `Descending`). Copy them exactly; the
+  compile check names the allowed set when you miss.
+- A `code_snippet` may not `import` anything unless the connector config allows imports
+  (`code-snippet` `allow_imports`). Do not import `datetime` to compute a window: use Jinja
+  (`{{ now() }}`, epoch arithmetic) in the step's params, or the connector's own relative
+  time option.
+- Connector operations that start a search task (FortiAnalyzer `start_..._log_search_request`,
+  then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
+  them without a confirm; a write-named operation still needs `run_connector_operation`.
 
 ## Scope every trigger
 

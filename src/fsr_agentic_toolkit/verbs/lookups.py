@@ -43,6 +43,11 @@ def is_read_only_operation(name: str | None, *, annotation: str | None = None,
     if not name:
         return False, "the operation has no name"
     toks = _tokens(str(name))
+    if toks[0] == "start" and "search" in toks and not any(
+            t in WRITE_TOKENS for t in toks[1:] + _tokens(str(annotation or ""))):
+        # A log search started as a task (FortiAnalyzer start_..._log_search_request, then
+        # fetch_log_search_result_by_task_id): it reads logs and changes nothing on the device.
+        return True, f"{name!r} starts a search task, which only reads"
     if toks[0] not in READ_VERBS:
         return False, f"name {name!r} does not start with a read verb"
     # The verb leads the name; the annotation (a Python-side label such as ip_reputation) only has to name no write action.

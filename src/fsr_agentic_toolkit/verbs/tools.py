@@ -1122,6 +1122,21 @@ def _h_create_user(client, *, loginid, firstname, lastname, email, roles, passwo
 
 
 # -- connector install / discovery -------------------------------------------
+def _parse_options(raw: Any) -> list[str]:
+    """A select's options arrive as a list or as the string repr of one (\"['ASC', 'DESC']\")."""
+    import ast
+
+    if isinstance(raw, list):
+        return [str(x) for x in raw]
+    if isinstance(raw, str) and raw.strip().startswith("["):
+        try:
+            value = ast.literal_eval(raw.strip())
+        except (ValueError, SyntaxError):
+            return []
+        return [str(x) for x in value] if isinstance(value, (list, tuple)) else []
+    return []
+
+
 def _flatten_operation_params(params: list, when: str | None = None) -> list[dict[str, Any]]:
     """An operation's parameters, with the ones that only appear for a choice listed too.
 
@@ -1135,6 +1150,14 @@ def _flatten_operation_params(params: list, when: str | None = None) -> list[dic
             continue
         entry = {"name": p.get("name"), "title": p.get("title"), "type": p.get("type"),
                  "required": p.get("required", False)}
+        options = _parse_options(p.get("options"))
+        if options:
+            # The allowed values: a select's value must match one of these exactly (case and
+            # spelling). Without them an agent guessed 'Descending' for a field that wants 'DESC'.
+            entry["options"] = options
+        default = p.get("value")
+        if isinstance(default, str) and default.strip() and default.strip().lower() != "none":
+            entry["default"] = default
         if when:
             entry["when"] = when
         out.append({k: v for k, v in entry.items() if v not in (None, "")} | {"required": entry["required"]})
@@ -1146,9 +1169,11 @@ def _flatten_operation_params(params: list, when: str | None = None) -> list[dic
     return out
 
 
-def _h_list_connector_operations(client, *, connector, version=None, match=None, names_only=False) -> Any:
+def _h_list_connector_operations(client, *, connector, version=None, match=None, names_only=False,
+                                 operation=None) -> Any:
     ops = client.connectors.operations(connector, version=version)
     terms = [str(t).lower() for t in ([match] if isinstance(match, str) else (match or [])) if str(t).strip()]
+    exact = {str(n) for n in ([operation] if isinstance(operation, str) else (operation or [])) if str(n).strip()}
     slim = []
     for op in ops:
         d = op.model_dump() if hasattr(op, "model_dump") else dict(op)
@@ -1158,8 +1183,15 @@ def _h_list_connector_operations(client, *, connector, version=None, match=None,
             "description": d.get("description"),
             "parameters": _flatten_operation_params(d.get("parameters") or []),
         }
+        if exact and entry["operation"] not in exact:
+            continue
         if terms and not any(t in " ".join(str(entry.get(k) or "") for k in ("operation", "title", "description")).lower()
                              for t in terms):
+            continue
+        if exact:
+            # One operation, asked for by name: keep its whole parameter list (the category-dependent
+            # ones carry `when`) and say how to read it, instead of the slim summary.
+            slim.append({k: v for k, v in entry.items() if v not in (None, "", [])})
             continue
         if names_only:
             entry = {"operation": entry["operation"], "title": entry.get("title")}
@@ -2830,7 +2862,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "description, and each parameter's name/type/required. Use after list_connectors to "
         "discover what a connector can do and what run_connector_operation expects in params. A big connector "
         "(FortiGate: ~47k chars) is cheaper filtered: match=\"block\" keeps operations whose name, title or "
-        "description contains it; names_only=true lists just operation and title.",
+        "description contains it; names_only=true lists just operation and title; operation=\"create_address\" returns "
+        "one operation with every parameter, including the ones that only apply to a category (`when`).",
         _obj(
             {
                 "connector": _CONNECTOR,
@@ -2838,6 +2871,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "match": {"description": "Keep operations whose name, title or description contains this text, or any of a list.",
                           "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                 "names_only": {"type": "boolean", "description": "Only operation and title (no parameters)."},
+                "operation": {"description": "Exact operation name(s) to return in full, with every parameter. "
+                                             "Parameters marked `when` appear only for that choice of their parent "
+                                             "(e.g. FortiGate create_address: address_category decides which fields apply).",
+                              "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
             },
             ["connector"],
         ),
