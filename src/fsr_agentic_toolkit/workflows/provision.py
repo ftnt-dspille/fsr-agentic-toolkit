@@ -148,6 +148,11 @@ def provision_module(module: str, label: str = "", plural: str = "",
                      "was not live yet. Do not re-create it", 2)
             return run.result("partial")
 
+    # A module created, published or changed here is what the playbook compiler reads next: mark the catalog
+    # stale so the next compile re-reads it (the workflow writes straight through the admin API, not dispatch).
+    from ..verbs.tools import _mark_catalog_stale
+    _mark_catalog_stale(client)
+
     # 3. grant
     for role in roles or DEFAULT_ROLES:
         if role_api is None:
