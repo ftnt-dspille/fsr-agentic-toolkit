@@ -172,36 +172,40 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
     if definition.get("isActive") is False:
         raise ValueError(f"playbook {playbook!r} is inactive: a run cannot start (activate it first, "
                          "e.g. by publishing its YAML with isActive)")
-    step = _trigger_step(definition) or {}
     from ..trigger_check import trigger_kind
 
+    step = _trigger_step(definition) or {}
     st = step.get("stepType") if isinstance(step.get("stepType"), dict) else {}
     kind = trigger_kind(st.get("name"))
     args = step.get("arguments") if isinstance(step.get("arguments"), dict) else {}
-    if kind == "manual":
-        if not record:
-            raise ValueError(f"{playbook!r} is a manual record action: it runs on a record. Pass record=<uuid> "
-                             "and module=<module> (or the record's IRI)")
+    if kind == "manual" and record:
+        # A manual record action runs on one record through its route (the record-action trigger route).
         rec_module, rec_uuid = _parse_record(record, module)
         route = args.get("route")
         if not route:
             raise ValueError(f"{playbook!r} has no route on its trigger step; cannot start it on a record")
         resp = client.playbooks.trigger_action(str(route), module=rec_module, record_uuid=rec_uuid,
                                                playbook_uuid=pb_uuid or None)
-    elif kind == "referenced":
-        if record:
-            raise ValueError(f"{playbook!r} is a referenced playbook: it takes its input as variables, not a "
-                             "record. Pass inputs={...} instead")
+    elif kind in ("manual", "referenced") and not record:
+        # The manual-execute route: a manual playbook (its Execute button) or a referenced one, with inputs.
         resp = client.playbooks.trigger(pb_uuid or playbook, inputs=inputs or None)
-    elif kind in ("create", "update", "api", "scheduled", "other"):
+    elif kind == "api" and not record:
+        route = args.get("route")
+        if not route:
+            raise ValueError(f"{playbook!r} has no API route on its trigger step")
+        resp = client.playbooks.trigger_by_name(str(route), body=inputs or None)
+    elif kind == "manual":
+        raise ValueError(f"{playbook!r} is a manual record action and {record!r} was given: pass record and module "
+                         "only for a record run; or run it without a record")
+    elif kind in ("create", "update", "scheduled", "other"):
         hint = {"create": "it runs when a record is created: create one in its module",
                 "update": "it runs when a record is updated: update one in its module",
-                "api": "it runs from its API route: call that route",
                 "scheduled": "it runs on a schedule: use trigger_schedule_now for its schedule"}.get(
             kind, "its trigger is not one run_playbook can start")
         raise ValueError(f"{playbook!r} cannot be started directly ({kind} trigger): {hint}")
-    else:  # pragma: no cover -- kind is one of the values above
-        raise ValueError(f"unknown trigger for {playbook!r}")
+    else:
+        raise ValueError(f"{playbook!r} is a {kind} trigger: pass a record only for a manual record action, "
+                         "and a referenced playbook takes inputs")
 
     task = _get(resp, "task_id")
     task_id = task[0] if isinstance(task, list) and task else task
@@ -291,10 +295,11 @@ DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "run_playbook",
-        "Run an already-published playbook by name, and return its run pk and status. A manual record action "
-        "runs on a record (record=<uuid>, module=<module>); a referenced playbook takes inputs={...}. A "
-        "playbook triggered by a record change or a schedule is not started here (create or update a record, "
-        "or use trigger_schedule_now). wait=true blocks until the run finishes.",
+        "Run an already-published playbook by name, and return its run pk and status. A manual playbook runs "
+        "without a record, or on one record (record=<uuid>, module=<module>); a referenced playbook takes "
+        "inputs={...}; an API-route playbook is called on its route with inputs as the body. A playbook "
+        "triggered by a record change or a schedule is not started here (create or update a record, or use "
+        "trigger_schedule_now). wait=true blocks until the run finishes.",
         _obj({"playbook": {**_STR, "description": "Playbook name or uuid."},
               "record": {**_STR, "description": "Record uuid or IRI, for a manual record action."},
               "module": {**_STR, "description": "Module of the record, when given as a uuid."},

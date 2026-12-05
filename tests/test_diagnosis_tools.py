@@ -160,10 +160,24 @@ def test_run_playbook_refuses_an_inactive_playbook():
     assert "inactive" in out["error"]["message"]
 
 
-def test_run_playbook_manual_without_a_record_says_what_to_pass():
-    pb = _RunPb(_definition("cybersponse.action"))
-    out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook", {"playbook": "P"})
-    assert "record=<uuid>" in out["error"]["message"]
+def test_run_playbook_manual_without_a_record_uses_the_execute_route():
+    pb = _RunPb(_definition("cybersponse.action", route=None))
+    out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook", {"playbook": "P", "wait": False})
+    assert ("trigger", "pb-9", None) in pb.calls
+    assert out["trigger"] == "manual" and out["status"] == "started"
+
+
+def test_run_playbook_api_route_is_called_by_name():
+    class _Api(_RunPb):
+        def trigger_by_name(self, name, *, body=None, **kw):
+            self.calls.append(("by_name", name, body))
+            return SimpleNamespace(task_id="task-api")
+
+    pb = _Api(_definition("cybersponse.api_call", route="probe-f1"))
+    out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook",
+                   {"playbook": "P", "inputs": {"x": 1}, "wait": False})
+    assert ("by_name", "probe-f1", {"x": 1}) in pb.calls
+    assert out["task_id"] == "task-api"
 
 
 def test_run_playbook_is_a_write_tier():
