@@ -123,6 +123,15 @@ class _RunPb:
         self.calls.append(("wait", task_id))
         return SimpleNamespace(pk="812", status="finished", error_message=None)
 
+    def log_list(self, *, task_id, limit=1, **kw):
+        return SimpleNamespace(members=[{"pk": "812"}])
+
+    def wait_for_task(self, task_id, *, timeout=120, on_poll=None, **kw):
+        self.calls.append(("wait_for_task", task_id))
+        if on_poll is not None:
+            on_poll(None)
+        return "tree"
+
 
 def _definition(kind, active=True, route="route-1"):
     args = {"resource": "alerts", "route": route} if route else {"resource": "alerts"}
@@ -144,7 +153,8 @@ def test_run_playbook_referenced_takes_inputs_and_does_not_wait_when_asked():
     out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook",
                    {"playbook": "Sample Run Playbook", "inputs": {"ip": "1.2.3.4"}, "wait": False})
     assert ("trigger", "pb-9", {"ip": "1.2.3.4"}) in pb.calls
-    assert out["status"] == "started" and "run_pk" not in out
+    assert out["status"] == "started" and out["run_pk"] == "812"  # the pk is resolved; nothing was waited on
+    assert not any(c[0] in ("wait", "wait_for_task") for c in pb.calls)
 
 
 def test_run_playbook_refuses_a_schedule_or_record_save_trigger():

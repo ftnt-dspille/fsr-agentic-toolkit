@@ -35,6 +35,24 @@ device. Read both before you call anything unreachable:
 Onboarding of a box ends when the survey lists every configured connector with its read check
 passing or a named, explained exception, and you can state which device each one reached.
 
+## Failure handling
+
+- A login or read that answers 400 or 403 under many sessions is usually a session limit, not a
+  bad credential. Make one retry after a pause; if it fails again, stop, report what you tried,
+  and do not loop on login. Reuse one client for a batch of reads.
+- A connector that fails its read check: stop at the first failing half (configuration or device),
+  name it, and check that one only. Do not sweep every connector to find the same fault.
+- A box or instance that refuses writes during a survey is a stop condition, not a retry.
+
+## End proof
+
+A box is onboarded when all of these hold, and you can state them:
+
+- `survey_box` lists every configured connector with its read check passing or a named exception;
+- one read per connector, through `lookup_connector_operation`, returned data (not just a 200);
+- the version, the modules you will use and the connectors' devices are written down, each with
+  the call that proved it.
+
 ## Find the operation before you use it
 
 A connector does not necessarily have the lookup you expect. Before a playbook calls

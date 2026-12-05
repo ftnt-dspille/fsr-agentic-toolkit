@@ -160,7 +160,7 @@ These keys can be added to any step:
   on_remote: pick_from_record                            # route to remote agent
   for_each: {item: "{{ vars.ips }}"}                   # loop over a list
   mock_result: {data: {score: 0}}                       # mock output for testing
-  set: {last_lookup_at: "{{ now() }}"}                  # stamp vars after step
+  set: {last_lookup_at: "{{ arrow.utcnow().format('YYYY-MM-DDTHH:mm:ss') }}"}  # stamp vars after step
   with:                                                  # alias deep Jinja paths
     info: "{{ vars.steps.Enrich.data.code_output }}"
   post_comment: "auto-added by triage"                   # post a comment on the record
@@ -312,6 +312,20 @@ as an int, not text. Comparing it with a string then fails at render
 (`'<' not supported between instances of 'str' and 'int'`, live-verified on 8.0).
 Cast both sides (`| int`, or `| string`) when you compare.
 
+**There is no `now()` on the box.** `{{ now() }}` is undefined: the step fails with
+`CS-WF-5`, and the compiler rejects it. Use the forms below (live-verified on 8.0.1):
+
+| Need | Form | Renders |
+|------|------|---------|
+| Current time, ISO text | `{{ arrow.utcnow().format('YYYY-MM-DDTHH:mm:ss') }}` | `<ISO time>` |
+| Window start, epoch int | `{{ arrow.utcnow().shift(hours=-1).int_timestamp }}` | `<epoch int>` |
+| Current epoch int | `{{ '%s' | strftime }}` | `<epoch int>` |
+| Compact date | `{{ '%Y%m%d' | strftime }}` | `<yyyymmdd int>` |
+
+`.timestamp()` (with parentheses) fails on the box with `'int' object is not callable`:
+the box's arrow exposes `timestamp` as an int property. The compiler rewrites it to
+`.int_timestamp` and warns.
+
 **Only stock Jinja2 tests exist on the box.** Ansible's tests (`match`, `search`,
 `regex`, ...) are not registered in the workflow engine; use the `regex_search` filter
 instead (`x | regex_search('^a')` is truthy on a match). The compiler rejects an
@@ -371,7 +385,7 @@ converted to underscores (case preserved):
   params:
     since: "{{ vars.lastPullTime }}"
   set:
-    fetched_at: "{{ now() }}"
+    fetched_at: "{{ '%s' | strftime }}"
     pull_window: "{{ vars.lastPullTime }}"
 ```
 

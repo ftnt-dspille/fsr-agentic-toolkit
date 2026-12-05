@@ -3711,6 +3711,23 @@ def _project_fields(result: Any, fields: list[str]) -> Any:
     return _with_list_at(result, path, rows)
 
 
+
+def _narrow_hint(tool: str | None, cap: int) -> str:
+    """Tell the agent how to shrink THIS tool's output: only the narrowing arguments its schema accepts.
+
+    A generic "pass summary=True, fields=[...]" sent agents to arguments some tools do not take.
+    """
+    spec = REGISTRY.get(tool) if tool else None
+    schema = getattr(spec, "input_schema", None) or getattr(spec, "schema", None) or {}
+    props = set((schema.get("properties") or {}).keys()) if isinstance(schema, dict) else set()
+    offered = [p for p in ("summary", "fields", "limit") if p in props]
+    if offered:
+        return (f"Result exceeded {cap} chars. Narrow it with " + ", ".join(
+            {"summary": "summary=True", "fields": "fields=[...]", "limit": "limit=N"}[p] for p in offered)
+            + " (or fetch one record by its id).")
+    return (f"Result exceeded {cap} chars and {tool or 'this tool'} takes no narrowing argument: fetch one item "
+            "by its id, or use the list tool's limit (see list_playbook_runs for run summaries).")
+
 def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
     """Bound a tool result's serialized size for the agent transport.
 
@@ -3746,10 +3763,7 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
     if total <= cap:
         return result
 
-    hint = (
-        f"Result exceeded {cap} chars. Narrow it: pass summary=True, fields=[...], "
-        "or limit=N (or fetch a specific record by id) to reduce the payload."
-    )
+    hint = _narrow_hint(tool, cap)
 
     # List-aware path: exactly one non-empty list value → keep a whole-item prefix.
     if isinstance(result, dict):

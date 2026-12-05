@@ -85,7 +85,17 @@ def _input_row(item: Any, detail: Any) -> dict[str, Any]:
             "step_id": _get(detail, "step_id") or _get(item, "step_id"),
             "assigned": None if assigned in (None, "", "none") else assigned,
             "assignees": _assignees(item) or _assignees(detail),
-            "options": _option_labels(detail), "created": _get(item, "created")}
+            "options": _option_labels(detail), "fields": _field_names(detail), "created": _get(item, "created")}
+
+
+def _field_names(detail: Any) -> list[str]:
+    """The form fields a prompt asks for (``inputs[].name``), empty for an options-only gate."""
+    out = []
+    for f in _get(detail, "inputs") or []:
+        name = _get(f, "name")
+        if name:
+            out.append(str(name))
+    return out
 
 
 def pending_inputs(client: Any, *, run_pk: str | None = None, playbook: str | None = None,
@@ -174,7 +184,29 @@ def _parse_record(record: str, module: str | None) -> tuple[str, str]:
     return module, text
 
 
-def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, wait=True, timeout=300) -> Any:
+def _run_pk_for_task(client, task_id: str, attempts: int = 3, delay: float = 1.0) -> str | None:
+    """The run pk the box created for a trigger's task id. The run row can lag the trigger by a moment,
+    so a few short tries; ``None`` if it is not there yet (the caller still has the task id)."""
+    import time
+
+    for i in range(attempts):
+        try:
+            page = client.playbooks.log_list(task_id=task_id, limit=1)
+            for member in getattr(page, "members", None) or []:
+                pk = _get(member, "pk")
+                if pk:
+                    return str(pk)
+        except Exception:  # noqa: BLE001 -- a read hiccup only costs the pk, never the run
+            return None
+        if i < attempts - 1:
+            time.sleep(delay)
+    return None
+
+
+def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, wait=True, timeout=300,
+                     answers=None) -> Any:
+    if answers and not wait:
+        raise ValueError("answers= needs wait=true: the gates are answered while the run is waited on")
     definition = _as_dict(client.playbooks.get_definition(playbook, relationships=True))
     pb_uuid = str(definition.get("uuid") or "")
     if definition.get("isActive") is False:
@@ -227,9 +259,71 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
         return out
     if not wait:
         out["status"] = "started"
+        run_pk = _run_pk_for_task(client, str(task_id))
+        if run_pk:
+            out["run_pk"] = run_pk  # the pk list_pending_inputs(run=...) and get_playbook_run(run_pk=...) take
         return out
-    run = client.playbooks.wait(str(task_id), timeout=float(timeout))
-    out.update({"run_pk": str(_get(run, "pk") or ""), "status": _get(run, "status"),
+    return _wait_or_pause(client, out, str(task_id), timeout=float(timeout), answers=answers)
+
+
+_PAUSE_HINT = ("the run is waiting on a person: ask the user which option to choose (show them the prompt and "
+               "options below), then call answer_input(input_id=<id>, option=<chosen>, confirm=true) and read the "
+               "run back with get_playbook_run. Do not answer the gate without the user's choice.")
+
+
+def _wait_or_pause(client, out: dict[str, Any], task_id: str, *, timeout: float,
+                   answers: dict[str, Any] | None) -> dict[str, Any]:
+    """Wait for a started run. Stop early when it pauses at a manual_input/approval gate: report the open
+    gates inline (answer them with answer_input, never here) unless ``answers`` decides them up front."""
+    from pyfsr.api.playbooks import match_answer
+
+    state: dict[str, Any] = {"run_pk": None, "paused": [], "answered": []}
+
+    def on_poll(_progress: Any) -> bool | None:
+        if state["run_pk"] is None:
+            state["run_pk"] = _run_pk_for_task(client, task_id, attempts=1)
+        if state["run_pk"] is None:
+            return None
+        try:
+            pending = pending_inputs(client, run_pk=state["run_pk"])
+        except Exception:  # noqa: BLE001 -- an unreadable inbox must not end the wait; the run is still waited on
+            return None
+        if not pending:
+            return None
+        if answers:
+            unmatched = []
+            for row in pending:
+                key, value = match_answer(answers, row.get("title"), [])
+                if key is None:
+                    unmatched.append(row)
+                    continue
+                client.manual_input.answer(input_id=int(row["input_id"]), option=value)
+                state["answered"].append({"input_id": row["input_id"], "title": row.get("title"), "chose": value,
+                                          "matched_key": key})
+            if not unmatched:
+                return None  # every open gate was decided here; keep waiting for the run to finish
+            state["paused"] = unmatched
+            return False  # pyfsr stops the wait on False
+        state["paused"] = pending
+        return False  # pyfsr stops the wait on False: a person has to choose
+
+    try:
+        client.playbooks.wait_for_task(task_id, timeout=timeout, on_poll=on_poll)
+    except TimeoutError:
+        out.update({"run_pk": state["run_pk"] or "", "status": "timed out",
+                    "note": f"no terminal state within {timeout:g}s"})
+        return out
+    if state["answered"]:
+        out["answered"] = state["answered"]
+    if state["paused"]:
+        out.update({"run_pk": state["run_pk"] or "", "status": "awaiting input",
+                    "pending_inputs": [{k: r.get(k) for k in ("input_id", "title", "options", "is_approval",
+                                                               "assigned", "fields")}
+                                       for r in state["paused"]],
+                    "hint": _PAUSE_HINT})
+        return out
+    run = client.playbooks.wait(task_id, timeout=timeout)
+    out.update({"run_pk": str(_get(run, "pk") or state["run_pk"] or ""), "status": _get(run, "status"),
                 "error_message": _get(run, "error_message")})
     return out
 
@@ -304,7 +398,12 @@ DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
               "inputs": {"type": "object", "description": "Input values for a referenced playbook. A declared input "
                          "reads as vars.input.params.<name> (the form every start path fills); vars.inputs.<name> "
                          "is filled too."},
-              "wait": {"type": "boolean", "description": "Wait for the run to finish (default true)."},
+              "answers": {"type": "object", "description": "Decide the run's manual_input/approval gates up front, "
+                          "keyed by the prompt's title (or a \"re:<pattern>\" key). Use only when the user has already "
+                          "chosen the option. Needs wait=true. Without it a paused run returns its open gates for "
+                          "the user to decide."},
+              "wait": {"type": "boolean", "description": "Wait for the run to finish (default true). A run that "
+                       "pauses at a gate returns its pending inputs instead of waiting."},
               "timeout": {"type": "number", "description": "Seconds to wait when wait=true (default 300)."}},
              ["playbook"]),
         _h_run_playbook,

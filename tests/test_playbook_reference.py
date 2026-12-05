@@ -57,11 +57,26 @@ def test_unknown_topic_lists_topics():
     assert "Routing" in out["error"]["message"]
 
 
-_FW_DOC = Path.home() / "PycharmProjects/fsr-playbook-framework/docs/AUTHORING.md"
+def _framework_doc() -> Path:
+    """The framework's docs/AUTHORING.md for the fsr_playbooks package this venv imports.
+
+    ``FSR_FRAMEWORK_DOC`` overrides it (a path to the file). Otherwise the doc sits in the repo that
+    the installed package lives in, so an editable install of a framework worktree is what gets
+    compared -- never a fixed checkout path.
+    """
+    override = os.environ.get("FSR_FRAMEWORK_DOC")
+    if override:
+        return Path(override).expanduser()
+    import fsr_playbooks
+
+    return Path(fsr_playbooks.__file__).resolve().parents[1] / "docs" / "AUTHORING.md"
 
 
-# A local check against whatever branch the framework checkout is on, so CI (no checkout) and the
-# pre-push hook (which mirrors CI: TOOLKIT_LIKE_CI=1) skip it.
+_FW_DOC = _framework_doc()
+
+
+# A local check against the framework checkout the venv imports, so CI (no checkout) and the
+# pre-push hook (which mirrors CI: TOOLKIT_LIKE_CI=1) skip it. Installed copies have no docs/ dir.
 @pytest.mark.skipif(not _FW_DOC.exists() or bool(os.environ.get("TOOLKIT_LIKE_CI")),
                     reason="framework checkout not present, or running like CI")
 def test_bundled_reference_matches_framework_doc():

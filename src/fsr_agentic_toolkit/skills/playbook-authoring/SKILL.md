@@ -126,6 +126,67 @@ The compile check flags these; know why so you fix them right:
   then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
   them without a confirm; a write-named operation still needs `run_connector_operation`.
 
+## Error paths: a failed step must not be silent
+
+A step that fails halts the playbook unless you say otherwise. Decide each step that can fail
+before you publish:
+
+- **Route the failure, do not swallow it.** Give a step that may fail `ignore_errors: true` only
+  when the playbook has a next step that checks its output, and an explicit `next:` path for the
+  failure (a `decision` that tests the output, then a notify or record-update step). A green run
+  with no effect is the failure this avoids.
+- **Check before you use.** A step after an error-tolerant one reads its output through a guard
+  (`{% if vars.steps.<Name>.data is defined %}`, or a `decision` on it). An empty or missing value
+  renders as `None`, and a write of `None` looks like success.
+- **Prove the error path** with a run that takes it on purpose (a bad parameter or an unreachable
+  host), then read the record the failure path wrote. The read-back is the proof.
+- Routing rules (every step needs a path to it, `next:` vs `branches:`) are in
+  `playbook_yaml_reference(topic='Routing')`.
+
+## Loops: one bad item must not lose the rest
+
+`for_each` runs a step once per list element, and it does NOT accumulate results: each
+iteration's output is only visible inside that iteration. In the last wave a single loop lost
+its earlier results after one error, because the first failing item halted the loop.
+
+- Put `ignore_errors: true` on the looped step so one failing item does not stop the others.
+- Make every item leave its own outcome: a `create_record` or `update_record` per item, or a
+  `workflow_reference` per item that returns its result. Do not rely on the last value of a
+  loop variable.
+- Prove the count: give the loop an input with one deliberately bad item, then check that
+  `processed + failed` equals the input count and that every good item has its record. A loop
+  that reports green with fewer outcomes than inputs is the failure to catch.
+
+## Running a playbook that waits for a person (manual inputs)
+
+A `manual_input` or `approval` step pauses the run until someone answers it. The flow with an agent:
+
+1. **Start it.** `run_playbook(playbook=<name>)` (or `run_playbook_yaml(yaml_text=...)` to publish and
+   run in one call). If the run pauses at a gate, the result comes back at once with
+   `status: "awaiting input"`, `run_pk`, and `pending_inputs`: each open gate's `input_id`, its
+   `title`, its `options`, and any form `fields`. It also carries a `hint`.
+2. **Put the prompt to the user.** Show the gate's title and its options, and any form fields the
+   gate asks for. Do not choose an option yourself.
+3. **Answer what they chose.** `answer_input(input_id=<id>, option=<the user's choice>, confirm=true)`.
+   `inputs=` carries any form fields. `confirm=true` is for after the user has chosen.
+4. **Read the run back.** `get_playbook_run(run_pk=<run_pk>, wait=true)`: check it finished and that
+   its effect is on the record. A run still `awaiting input` after the answer means the answer did not
+   match an open gate: list the pending inputs again with `list_pending_inputs(run=<run_pk>)`.
+
+**Use `answers=` up front only when the user has already said what to choose.** `run_playbook` and
+`run_playbook_yaml` take `answers={<prompt title>: <option>}` and decide the gate in the same call, so
+a run that the user has pre-approved finishes in one step. Without the user's choice, never pass
+`answers=`: a gate that matches no key is left open and reported back, and `answers=` needs `wait=true`.
+
+Facts from the live runs:
+- An option-only gate's result does not record which option was picked (its `input` is empty). If the
+  decision must survive the run, give the gate a select field under `inputs:` and read
+  `vars.steps.<Gate>.input.<field>` in a later step; prove it with a run before you rely on it.
+- `get_playbook_run` returns a large record. For a run list use `list_playbook_runs`; fetch a single run
+  only when you need its steps.
+- `run_playbook_yaml` without `answers` waits for its timeout before it reports an open gate, so for a
+  playbook already on the box prefer `run_playbook`, which returns the gate at once.
+
 ## Scope every trigger
 
 Trigger conditions must be as narrow as the goal: if the goal says "Critical alerts

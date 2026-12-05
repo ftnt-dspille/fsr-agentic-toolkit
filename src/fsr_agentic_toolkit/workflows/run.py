@@ -19,6 +19,7 @@ from fsr_playbooks.mcp_server import _shared
 from ..trigger_check import RESERVED_INPUT_NAMES, declared_input_names, input_env_mirror
 from .debug import debug_run
 from .result import WorkflowResult, WorkflowRun
+from .time_window import zero_row_time_window_steps
 
 
 def _gate(run: WorkflowRun, yaml_text: str, client: Any = None) -> tuple[dict[str, Any], bool]:
@@ -291,6 +292,20 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
         titles = _gate_titles(yaml_text)
         run.unknown(f"no terminal state within {timeout:g}s; the run is still going"
                     + (f", most likely waiting on the prompt(s) {titles}" if titles else ""))
+        # The open gates themselves, with their input ids and options, so the user can choose (run_playbook
+        # returns them at once; this path has waited out its timeout first).
+        try:
+            from ..verbs.diagnosis_tools import pending_inputs
+            pend = pending_inputs(client, playbook=target)
+        except Exception:  # noqa: BLE001 -- the listing is extra detail; the timeout still stands
+            pend = []
+        if pend:
+            run.data["pending_inputs"] = [{k: r.get(k) for k in ("input_id", "title", "options", "fields")}
+                                          for r in pend]
+            run.unknown("waiting on a person: " + "; ".join(
+                f"{r.get('title')!r} (input {r.get('input_id')}, options {r.get('options')})" for r in pend))
+            run.next(f"answer_input(input_id={pend[0].get('input_id')}, option=<the user's choice>, confirm=true)",
+                     "ask the user which option to choose, then answer the gate", 1)
         run.next(f"get_playbook_run(playbook='{target}', wait=true)", "keep waiting for the run", 1)
         if titles:
             run.next(f"run_playbook_yaml(..., answers={{{titles[0]!r}: <button label or value>}})",
@@ -333,6 +348,9 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
             empties = _silent_empties(client, res.pk, yaml_text)
             for e in empties:
                 run.unknown(f"finished, but {e}: the run is green and may have done nothing")
+            for e in zero_row_time_window_steps(yaml_text, run.data.get("run", {}).get("steps", [])):
+                run.unknown(e)
+                empties.append(e)
             if empties:
                 run.next("playbook_yaml_reference(topic='Reading a previous step\'s output')",
                          "check the path each empty reference reads; a record-scoped trigger "

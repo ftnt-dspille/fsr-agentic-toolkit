@@ -500,7 +500,8 @@ def test_dispatch_caps_oversized_result(monkeypatch):
     assert out["tool"] == "create_record"
     assert out["original_chars"] > 500
     assert "preview" in out and len(out["preview"]) <= 200
-    assert "summary=True" in out["hint"] or "limit=N" in out["hint"]
+    # create_record takes no narrowing argument, so the hint says so instead of naming one.
+    assert "takes no narrowing argument" in out["hint"] and "summary=True" not in out["hint"]
 
 
 def test_dispatch_passes_small_result_through(monkeypatch):
