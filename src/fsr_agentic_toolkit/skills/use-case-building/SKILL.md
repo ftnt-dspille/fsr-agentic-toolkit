@@ -30,7 +30,9 @@ cannot tell you.
 5. **Playbook.** Follow `playbook-authoring`: `build_playbook(goal, yaml_text, modules)` until
    it is ready, then `publish_playbook`. Use `overwrite_changed=true` only when the user agrees
    to discard UI edits the YAML lacks.
-6. **Prove, both ways.** Create a positive record (should trigger) and a negative record (should
+6. **Prove, both ways.** An on-create trigger fires for a record that is created, not one that is
+   updated: the positive test is a new record with the prefix the user gave. Updating an existing
+   record proves nothing about an on-create trigger. Create a positive record (should trigger) and a negative record (should
    not). For the positive one: `get_playbook_run(playbook=..., wait=true)`, then `verify_write` on the
    record and on whatever it should have produced. For the negative one: `get_playbook_run(playbook=..., since=<time it was created>)`
    must report no run, and its fields must be unchanged (`verify_write`).

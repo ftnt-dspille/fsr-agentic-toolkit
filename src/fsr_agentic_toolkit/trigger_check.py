@@ -112,6 +112,12 @@ def evaluate_leaf(f: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
         want_null = str(f.get("value")).strip().lower() not in ("false", "0", "no")
         row["result"] = (actual is None or actual == "") == want_null
         row["detail"] = "must be empty" if want_null else "must be set"
+        if isinstance(f.get("value"), bool):
+            # The box fires isnull only on the text value ("false"); a stored boolean never fires,
+            # whatever the field holds. Re-publish the playbook (the compiler now writes the text).
+            row["result"] = False
+            row["detail"] = ("stored as a boolean, which the box never matches: re-publish so the "
+                             "value is the text " + ('"true"' if f.get("value") else '"false"'))
         return row
     if op in ("eq", "neq"):
         same = _equal(actual, expected)

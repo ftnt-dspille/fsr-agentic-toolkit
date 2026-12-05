@@ -74,5 +74,10 @@ Rules:
   cause until the evidence says otherwise: do not suspect the publish path.
 - `debug_playbook_run` also diffs the defined steps against the run (`definition_vs_run`); use it when a run
   "finished" but skipped steps.
+- A run whose effect is missing or that changed the wrong record may have raced a concurrent edit:
+  `get_execution_context(run_pk=<pk>, window_seconds=<n>)` lists the record changes made by other
+  actors while the run was going. Check it before you blame the steps.
+- To prove a scheduled playbook without waiting for its cron, `trigger_schedule_now(name=<schedule>)`
+  fires it once; it is a tier-2 action, so the user must allow it. Then read the run it created.
 - If `debug_playbook_run` names no cause, report what it ruled out and stop: do not
   invent one.

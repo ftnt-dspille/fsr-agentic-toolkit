@@ -276,7 +276,7 @@ def test_heist_use_case_chain(box):
     build = build_playbook("plan the job when a heist is logged", HEIST_YAML,
                            modules=["heists"])
     assert build.data["verify"]["ready_to_push"], build.data["verify"]["required_fixes"]
-    assert any(n.action.startswith("push_playbook") and n.tier == 3 for n in build.next)
+    assert any(n.action.startswith("publish_playbook") and n.tier == 2 for n in build.next)
 
     # The playbook ran on a test record and stamped its status.
     box.modules["heists"]["records"]["h1"] = {"uuid": "h1", "codename": "Bellagio",

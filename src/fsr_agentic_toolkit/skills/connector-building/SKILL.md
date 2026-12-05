@@ -63,7 +63,9 @@ Do not assume an operation exists because the vendor has one.
 
 ## Where this lives
 
-The static gates are the domain layer (`fsr_playbooks.connectors`); scaffold,
+The static gates are the domain layer (`fsr_playbooks.connectors`); `scan_connector_code` is the
+same code-safety scan on its own (reads the code only, no box, nothing executed) when you want
+just that check; scaffold,
 package and deploy are pyfsr (`pyfsr.connector_dev`); `build_connector` composes
 them. A connector that validates clean is still runtime-UNVERIFIED — deploy and
 exercise it on a box before calling it done.
