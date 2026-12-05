@@ -64,6 +64,20 @@ def operation_meta(op: Any) -> dict[str, Any]:
             "category": get("category"), "title": get("title")}
 
 
+def required_param_names(op: Any) -> list[str]:
+    """Names of an operation's required inputs (typed model or dict); [] when it has none or they are not listed."""
+    params = op.get("parameters") if isinstance(op, dict) else getattr(op, "parameters", None)
+    out: list[str] = []
+    for p in params or []:
+        if isinstance(p, dict):
+            name, required = p.get("name"), p.get("required")
+        else:
+            name, required = getattr(p, "name", None), getattr(p, "required", False)
+        if name and required is True:
+            out.append(str(name))
+    return out
+
+
 def mcp_tool_read_only(tool: Any) -> bool | None:
     """The MCP ``readOnlyHint`` of a registered tool: True, False, or None when not advertised."""
     ann = tool.get("annotations") if isinstance(tool, dict) else getattr(tool, "annotations", None)
