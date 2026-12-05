@@ -159,8 +159,20 @@ def test_investigate_alert_names_the_mcp_tools_that_fit_an_indicator():
     ]
     host = _mcp_candidates("host", inventory)
     assert [c["tool"] for c in host] == ["search_events"]
-    assert _mcp_candidates("ip", inventory)[0] == {"server": "intel", "tool": "ip_reputation", "read_only": None}
+    assert _mcp_candidates("ip", inventory)[0] == {"server": "intel", "tool": "ip_reputation", "read_only": None,
+                                                   "params": []}
     assert _mcp_candidates("hash", inventory) == []
+    # a tool that takes an indicator parameter fits even when its name says nothing about the kind
+    by_param = [{"server": "s", "tools": [{"name": "fetch", "description": "x", "read_only": True,
+                                           "params": ["sha256"]}]}]
+    assert _mcp_candidates("hash", by_param)[0]["tool"] == "fetch"
+
+
+def test_connector_params_must_name_an_indicator_not_a_config_field():
+    from fsr_agentic_toolkit.workflows.investigate import _has_param, _rank
+
+    assert _has_param("ip", ["ip"]) and not _has_param("ip", ["address_category"])
+    assert _rank("ip", "get_reputation_ip", "") == 0 and _rank("ip", "get_addresses", "") == 1
 
 
 def test_investigate_alert_reports_a_gap_when_no_mcp_server_is_registered(monkeypatch):

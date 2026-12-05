@@ -243,15 +243,15 @@ def test_repair_needs_a_debug_run_result(box):
 # --- investigate_alert ----------------------------------------------------------
 
 def test_investigate_lists_indicators_and_enrichment(box, monkeypatch):
-    import fsr_playbooks.mcp_server.tools_connector_discovery as CD
     import fsr_playbooks.mcp_server.tools_triage as TT
     monkeypatch.setattr(TT, "get_record", lambda iri: {"ok": True, "record": {
         "name": "C2 egress", "sourceIp": "192.0.2.10", "severity": "High"}})
-    monkeypatch.setattr(CD, "find_enrichment_actions", lambda target_type, probe: {
-        "actions": [{"connector": "virustotal", "operation": "get_ip_reputation", "tier": 1}]})
-    r = investigate_alert("/api/3/alerts/u1")
+    lookups = {"ip": [{"connector": "virustotal", "operation": "query_ip", "title": "Get IP Reputation",
+                       "params": ["ip"]}]}
+    r = investigate_alert("/api/3/alerts/u1", connector_lookups=lambda kind: lookups.get(kind, []))
     assert r.data["indicators"] == {"ip": ["192.0.2.10"]}
-    assert any("get_ip_reputation" in n.action for n in r.next)
+    assert any("lookup_connector_operation(connector='virustotal', operation='query_ip'" in n.action
+               for n in r.next)
     assert r.status == "partial"  # no verdict until the lookups run
 
 

@@ -40,19 +40,16 @@ def is_read_only_operation(name: str | None, *, annotation: str | None = None,
     cat = str(category or "").strip().lower()
     if cat in RESPONSE_CATEGORIES:
         return False, f"category {cat!r} is a response action"
-    for label, value in (("name", name), ("annotation", annotation)):
-        if not value:
-            continue
-        toks = _tokens(str(value))
-        if not toks:
-            return False, f"empty {label}"
-        bad = [t for t in toks if t in WRITE_TOKENS]
-        if bad:
-            return False, f"{label} {value!r} contains a write verb ({bad[0]})"
-        if toks[0] not in READ_VERBS:
-            return False, f"{label} {value!r} does not start with a read verb"
     if not name:
         return False, "the operation has no name"
+    toks = _tokens(str(name))
+    if toks[0] not in READ_VERBS:
+        return False, f"name {name!r} does not start with a read verb"
+    # The verb leads the name; the annotation (a Python-side label such as ip_reputation) only has to name no write action.
+    for label, value in (("name", name), ("annotation", annotation)):
+        bad = [t for t in _tokens(str(value or "")) if t in WRITE_TOKENS]
+        if bad:
+            return False, f"{label} {value!r} contains a write verb ({bad[0]})"
     return True, f"{name!r} starts with a read verb and names no write action"
 
 

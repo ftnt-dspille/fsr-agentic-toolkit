@@ -10,6 +10,7 @@ an outside agent and the on-box assistant get one shape.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from .result import Evidence, WorkflowResult, WorkflowRun
@@ -40,33 +41,66 @@ def _indicators(record: dict[str, Any]) -> dict[str, list[str]]:
     return out
 
 
-# Words a registered MCP tool's name or description carries when it can look up that indicator type.
-_MCP_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "ip": ("ip", "address", "reputation", "geoip", "asn"),
-    "host": ("host", "endpoint", "asset", "device", "agent"),
-    "user": ("user", "account", "identity", "login"),
-    "domain": ("domain", "dns", "whois"),
-    "url": ("url", "web", "http"),
-    "hash": ("hash", "file", "sample", "malware"),
-    "email": ("email", "mail", "message"),
+# Parameter names that carry an indicator of each kind: an operation that takes one of these can look the
+# indicator up. The name/title words below rank such operations above ones that only share a parameter.
+_INDICATOR_PARAMS: dict[str, frozenset[str]] = {
+    "ip": frozenset({"ip", "ip_address", "ipaddress", "ipv4", "ip_addr", "ioc", "indicator", "observable"}),
+    "host": frozenset({"hostname", "host", "host_name", "endpoint", "endpoint_id", "device", "device_name",
+                       "asset", "collector", "collector_id", "agent_id", "computer_name"}),
+    "user": frozenset({"user", "username", "user_name", "account", "login", "user_id"}),
+    "domain": frozenset({"domain", "domain_name", "fqdn", "domains"}),
+    "url": frozenset({"url", "uri", "link"}),
+    "hash": frozenset({"hash", "md5", "sha1", "sha256", "file_hash", "filehash", "sample", "indicator"}),
+    "email": frozenset({"email", "email_address", "sender", "mail"}),
+}
+_KIND_WORDS: dict[str, frozenset[str]] = {
+    "ip": frozenset({"ip", "reputation", "geoip", "blocklist", "ioc"}),
+    "host": frozenset({"host", "endpoint", "device", "asset", "collector"}),
+    "user": frozenset({"user", "account", "identity", "login"}),
+    "domain": frozenset({"domain", "dns", "whois", "fqdn"}),
+    "url": frozenset({"url", "web", "http"}),
+    "hash": frozenset({"hash", "malware", "sample", "file"}),
+    "email": frozenset({"email", "mail", "sender"}),
 }
 
 
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+def _has_param(kind: str, params: list[str]) -> bool:
+    wanted = _INDICATOR_PARAMS.get(kind, frozenset())
+    return any(p.lower() in wanted for p in params)
+
+
+def _rank(kind: str, name: str, title: str = "") -> int:
+    """0 when the operation or tool name says it is about this indicator kind, 1 when only its parameter does."""
+    return 0 if _KIND_WORDS.get(kind, frozenset()) & (_words(name) | _words(title)) else 1
+
+
 def _mcp_candidates(kind: str, inventory: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    words = _MCP_KEYWORDS.get(kind, ())
-    out = []
+    """Registered MCP tools that can look up this kind: the tool takes an indicator parameter, or its name or
+    description says it is about this kind. Both first, then parameter-only, then name-only."""
+    scored = []
     for srv in inventory or []:
         for t in srv.get("tools") or []:
-            text = f"{t.get('name', '')} {t.get('description') or ''}".lower()
-            if any(w in text for w in words):
-                out.append({"server": srv.get("server"), "tool": t.get("name"),
-                            "read_only": t.get("read_only")})
-    return out
+            params = list(t.get("params") or [])
+            by_param = _has_param(kind, params)
+            by_name = _rank(kind, str(t.get("name") or "").replace("_", " "), str(t.get("description") or "")) == 0
+            if not (by_param or by_name):
+                continue
+            order = 0 if (by_param and by_name) else 1 if by_param else 2
+            scored.append((order, {"server": srv.get("server"), "tool": t.get("name"),
+                                   "read_only": t.get("read_only"), "params": params}))
+    return [c for _, c in sorted(scored, key=lambda x: x[0])]
 
 
-def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = None) -> WorkflowResult:
+def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = None,
+                      connector_lookups: Callable[[str], list[dict[str, Any]]] | None = None) -> WorkflowResult:
     """``mcp_inventory``: the registered MCP servers and their tools (``[{server, tools:[{name,
-    description, read_only}]}]``), read by the caller from the box. Empty means none to search."""
+    description, read_only}]}]``). ``connector_lookups(kind)``: the configured, read-only, healthy connector
+    operations that can look up an indicator of that kind (``[{connector, operation, title, params}]``).
+    Both are read by the caller from the box."""
     run = WorkflowRun("investigate_alert")
     if not _IRI.fullmatch(iri or ""):
         run.unknown(f"{iri!r} is not a record IRI (/api/3/<module>/<uuid>)")
@@ -89,24 +123,19 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
     run.finding("indicators on the record: " + "; ".join(
         f"{k}: {', '.join(v)}" for k, v in inds.items()), [rev], "high")
 
-    from fsr_playbooks.mcp_server.tools_connector_discovery import (
-        find_enrichment_actions,
-    )
     candidates: dict[str, list[dict[str, Any]]] = {}
     for kind, values in inds.items():
-        acts = find_enrichment_actions(target_type=kind, probe=True)
-        rows = acts.get("actions") or acts.get("results") or []
+        rows = connector_lookups(kind) if connector_lookups else []
         if not rows:
             run.unknown(f"no configured, healthy connector lookup for {kind} ({values[0]})")
         else:
-            aev = run.evidence("op", f"enrichment for {kind}", str(rows)[:400])
+            aev = run.evidence("op", f"connector lookups for {kind}", str(rows)[:400])
             run.finding(f"{len(rows)} configured connector lookups for {kind}", [aev], "medium")
         for row in rows[:3]:
-            if isinstance(row, dict):
-                run.next(f"lookup_connector_operation(connector='{row.get('connector')}', "
-                         f"operation='{row.get('operation') or row.get('op')}', "
-                         f"params={{'<param>': '{values[0]}'}})",
-                         f"enrich {values[0]}", int(row.get("tier") or 1))
+            first = (row.get("params") or ["<param>"])[0]
+            run.next(f"lookup_connector_operation(connector='{row['connector']}', "
+                     f"operation='{row['operation']}', params={{'{first}': '{values[0]}'}})",
+                     f"enrich {values[0]} ({row.get('title') or row['operation']})", 1)
         found = _mcp_candidates(kind, mcp_inventory or [])
         if found:
             candidates[kind] = found
