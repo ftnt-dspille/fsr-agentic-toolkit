@@ -16,6 +16,14 @@ from fsr_playbooks.mcp_server import _shared
 from fsr_playbooks.run_failure import failure_of
 
 from .result import WorkflowResult, WorkflowRun
+from .run_view import (
+    classify_error,
+    connector_of,
+    output_status_code,
+    run_summary,
+    status_kind,
+    step_error,
+)
 
 # Diagnostic codes from diagnose_yaml_against_pb_execution that mean a template
 # did not produce a value.
@@ -178,6 +186,57 @@ def _diagnose(playbook_or_id: str, yaml_text: str | None) -> dict[str, Any]:
     return why_did_playbook_fail(playbook_or_id, yaml_text=yaml_text)
 
 
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _pk_of(run: Any) -> str | None:
+    pk = run.get("pk") if hasattr(run, "get") else None
+    if pk is None:
+        pk = getattr(run, "pk", None)
+    return str(pk) if pk not in (None, "") else None
+
+
+def _resolve_target(playbook_or_id: str) -> tuple[str, dict[str, Any]]:
+    """A run to debug: a run pk or task id stays as given; a playbook NAME resolves to its
+    latest FAILED run, else its latest run. Without a live client the input passes through
+    unchanged (the library then resolves it, or reports why it cannot)."""
+    if not playbook_or_id or playbook_or_id.isdigit() or _UUID.fullmatch(playbook_or_id):
+        return playbook_or_id, {}
+    client = _shared._live_client()
+    if client is None:
+        return playbook_or_id, {}
+    try:
+        runs = list(client.playbooks.execution_history(playbook=playbook_or_id, limit=20))
+    except Exception:  # noqa: BLE001 -- resolution is a convenience; the library reports what it can
+        return playbook_or_id, {}
+    if not runs:
+        return playbook_or_id, {"no_runs": True, "playbook": playbook_or_id}
+    failed = [r for r in runs if status_kind(_field(r, "status")) == "failed"]
+    pick = failed[0] if failed else runs[0]
+    pk = _pk_of(pick)
+    if not pk:
+        return playbook_or_id, {}
+    return pk, {"playbook": playbook_or_id, "chosen_run": pk,
+                "chosen": "latest failed run" if failed else "latest run",
+                "run_status": _field(pick, "status")}
+
+
+def _field(obj: Any, name: str) -> Any:
+    return obj.get(name) if hasattr(obj, "get") else getattr(obj, name, None)
+
+
+def _run_view(pk: str) -> dict[str, Any]:
+    """The run read once with its per-step outputs; ``{}`` when it cannot be read."""
+    client = _shared._live_client()
+    if client is None or not str(pk).isdigit():
+        return {}
+    try:
+        full = client.playbooks.get_execution(str(pk), step_detail=True)
+    except Exception:  # noqa: BLE001 -- the diagnosis works from whatever the run record gave
+        return {}
+    return run_summary(full)
+
+
 def _failure_by_name(playbook_or_id: str) -> dict[str, Any] | None:
     """Read a run's failure straight off the run record, by run id or playbook name.
 
@@ -202,9 +261,73 @@ def _failure_by_name(playbook_or_id: str) -> dict[str, Any] | None:
         return None
 
 
+def _connector_route(conn: dict[str, str], cls: str, step: str, code: int | None) -> dict[str, Any]:
+    return {"connector": conn, "class": cls, "step": step, "code": code}
+
+
+def _classify_output(code: int | None, text: str | None) -> str | None:
+    """The connector error class for a step: an HTTP 401/403 is auth; otherwise the text decides."""
+    if code in (401, 403):
+        return "auth"
+    return classify_error(text)
+
+
+_ROUTE_WHAT = {"auth": "authentication (the service refused the credentials)",
+               "unreachable": "reachability (the host did not answer: DNS, timeout or refused)",
+               "config": "configuration (the connector, or its configuration, is missing)"}
+
+
+def _route_connector(run: WorkflowRun, route: dict[str, Any], run_ev: str) -> None:
+    """A connector error is answered by the connector tools, never by editing the playbook."""
+    conn = route["connector"]
+    ev = run.evidence("step", str(route["step"]),
+                      f"{conn['connector']}.{conn['operation']} error class={route['class']}"
+                      + (f" HTTP {route['code']}" if route.get("code") else ""))
+    run.finding(f"The step {route['step']!r} is a connector call ({conn['connector']}."
+                f"{conn['operation']}) and its failure is a connector {_ROUTE_WHAT[route['class']]} "
+                "problem, not a playbook problem", [ev, run_ev], "high")
+    name = conn["connector"]
+    cfg = conn.get("config")
+    if route["class"] == "config":
+        run.next(f"setup_connector(connector={name!r})",
+                 "the connector or its configuration is missing: install and configure it", 2)
+        run.next(f"healthcheck_connector(connector={name!r})", "confirm it answers after setup", 1)
+        return
+    args = f"connector={name!r}" + (f", config={cfg!r}" if cfg else "")
+    run.next(f"healthcheck_connector({args})",
+             "check the configuration reaches the service before touching the playbook", 1)
+    run.next(f"update_connector_configuration(connector={name!r}, config_id=<uuid>)",
+             "fix the credentials or the host in the configuration (never the playbook)", 2)
+
+
+def _pending_text(rows: list[dict[str, Any]]) -> str:
+    if not rows:
+        return ""
+    first = rows[0]
+    who = first.get("assigned") or "unassigned"
+    return f" (input id {first.get('input_id')}, assigned to {who})" + (f": {first.get('title')}" if first.get("title") else "")
+
+
+def _static_pending(run_pk: str) -> list[dict[str, Any]]:
+    from ..verbs.diagnosis_tools import pending_inputs
+
+    client = _shared._live_client()
+    if client is None:
+        return []
+    try:
+        return pending_inputs(client, run_pk=run_pk)
+    except Exception:  # noqa: BLE001 -- the finding still names the awaited step without the input id
+        return []
+
+
 def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResult:
     run = WorkflowRun("debug_playbook_run")
-    raw = _diagnose(playbook_or_id, yaml_text)
+    target, resolved = _resolve_target(playbook_or_id)
+    if resolved.get("no_runs") and not yaml_text:
+        run.unknown(f"playbook {playbook_or_id!r} has no runs, so there is no run to debug")
+        run.next("run_playbook(playbook=...)", "start a run, then debug it by its pk", 2)
+        return run.result("blocked")
+    raw = _diagnose(target, yaml_text)
     unusable = not isinstance(raw, dict) or (raw.get("ok") is False and not raw.get("pb_execution"))
     code = raw.get("code") if isinstance(raw, dict) else None
     # Only read the failure off the run record when the library could not
@@ -213,12 +336,21 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
     # nothing to debug: it must block, not trigger a by-name scrape that could
     # latch onto some other run (env-dependent, so it hid in hermetic CI).
     if unusable and (code in _DECOMPILE_UNUSABLE_CODES or not isinstance(raw, dict)):
-        rf = _failure_by_name(playbook_or_id)
+        rf = _failure_by_name(target)
         if rf and (rf.get("failing_step") or rf.get("error_message")):
             raw = {"ok": True, "pb_execution": str(rf.get("pk") or ""),
                    "playbook_name": playbook_or_id, "run_status": rf.get("status"),
                    "failing_step": rf.get("failing_step"),
                    "error_message": rf.get("error_message"),
+                   "step_diagnostics": [], "hints": []}
+            unusable = False
+    if unusable and target.isdigit():
+        # A finished or still-running run has no failure to name: read its status, so it is
+        # reported as what it is instead of as "no cause found".
+        view = _run_view(target)
+        if view.get("status"):
+            raw = {"ok": True, "pb_execution": target, "playbook_name": resolved.get("playbook") or playbook_or_id,
+                   "run_status": view.get("status"), "failing_step": None, "error_message": None,
                    "step_diagnostics": [], "hints": []}
             unusable = False
     if unusable:
@@ -240,7 +372,9 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
         return run.result("blocked")
 
     pk = str(raw.get("pb_execution") or "")
-    status = raw.get("run_status")
+    view = _run_view(pk)
+    status = view.get("status") or raw.get("run_status")
+    kind = status_kind(status)
     failing_step = raw.get("failing_step")
     error = raw.get("error_message")
     if not (failing_step or error) and pk.isdigit():
@@ -251,19 +385,73 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
             failing_step = failing_step or rf["failing_step"]
             error = error or rf["error_message"]
             status = status or rf["status"]
+            kind = status_kind(status)
+    steps = view.get("steps") or []
+    if kind == "finished" and not failing_step:
+        error = None  # a finished run's top-level result text is not a failure (the box keeps old error text there)
     run.data.update({"pb_execution": pk, "playbook": raw.get("playbook_name"),
-                     "run_status": status})
+                     "run_status": status, "steps": view.get("digest") or []})
+    if resolved.get("chosen"):
+        run.data["resolved"] = {k: v for k, v in resolved.items() if k != "chosen_run"}
 
-    run_ev = run.evidence("run", pk or playbook_or_id,
+    run_ev = run.evidence("run", pk or target,
                           f"status={status}" + (f"; error={error}" if error else ""))
     step_ev: str | None = None
+    failing_rec = next((s for s in steps if s.get("name") == failing_step), None) if failing_step else None
     if failing_step:
         step_ev = run.evidence("step", str(failing_step), str(error or "")[:400])
         run.finding(f"The run failed at step {failing_step!r}"
                     + (f": {error}" if error else ""), [run_ev, step_ev], "high")
-    elif status and str(status).lower() in ("failed", "finished_with_error"):
+    elif kind == "failed":
         run.finding(f"The run ended {status} without naming a failing step",
                     [run_ev], "medium")
+    elif kind == "finished":
+        run.finding(f"The run finished ({len(steps)} steps); no step is marked failed",
+                    [run_ev], "high")
+    elif kind == "awaiting":
+        waiting = next((s for s in steps if status_kind(s.get("status")) == "awaiting"), None)
+        where = str(waiting.get("name")) if waiting else "a manual input step"
+        rows = _static_pending(pk)
+        ev = run.evidence("step", where, f"status={waiting.get('status') if waiting else status}")
+        run.finding(f"The run is awaiting input at step {where!r}" + _pending_text(rows), [run_ev, ev], "high")
+        run.data["pending_inputs"] = rows
+        if rows:
+            run.next(f"answer_input(input_id={rows[0].get('input_id')}, option=<label or index>)",
+                     "answer the waiting input (confirm=true, after the user says which option)", 3)
+        run.next(f"list_pending_inputs(run={pk!r})", "see the prompt's options and assignee", 1)
+    elif kind == "running":
+        run.unknown(f"the run is still {status}: it has not finished, so there is no failure to read yet")
+
+    connector_route: dict[str, Any] | None = None
+    # A connector call that "succeeded" with a 401 in its output (return_on_error keeps the run going).
+    for step in steps:
+        if status_kind(step.get("status")) != "finished":
+            continue
+        code_out = output_status_code(step)
+        if code_out is None:
+            continue
+        ev = run.evidence("step", str(step.get("name")),
+                          f"status finished; output HTTP {code_out}: {str(step.get('result'))[:200]}")
+        run.finding(f"The step {step.get('name')!r} finished, but its output reports HTTP {code_out}: the call "
+                    "failed and the run went on (return_on_error)", [ev, run_ev], "high")
+        conn = connector_of(step)
+        cls = _classify_output(code_out, step_error(step))
+        if conn and cls and connector_route is None:
+            connector_route = _connector_route(conn, cls, str(step.get("name")), code_out)
+
+    if failing_step:
+        conn = connector_of(failing_rec) if failing_rec else None
+        if conn is None and yaml_text:
+            by_key = _connector_ops_by_key(yaml_text)
+            hit = by_key.get(str(failing_step).strip().replace(" ", "_"))
+            if hit:
+                conn = {"connector": hit[0], "operation": hit[1]}
+        text = error or (step_error(failing_rec) if failing_rec else None)
+        cls = _classify_output(output_status_code(failing_rec) if failing_rec else None, text)
+        if conn and cls:
+            connector_route = _connector_route(conn, cls, str(failing_step), output_status_code(failing_rec or {}))
+    if connector_route:
+        _route_connector(run, connector_route, run_ev)
 
     by_key = _connector_ops_by_key(yaml_text)
     bad = [d for d in (raw.get("step_diagnostics") or [])
@@ -326,10 +514,10 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
     for h in raw.get("hints") or []:
         run.finding(str(h), [run_ev], "medium")
 
-    if not failing_step and not bad:
-        run.unknown("neither the run record nor a Jinja re-render names a cause; "
-                    "the failure is inside a connector operation or the platform")
-    if run._findings:
+    if kind == "failed" and not failing_step and not bad and connector_route is None:
+        run.unknown("neither the run record nor a Jinja re-render names a cause: the run failed without "
+                    "naming a step, so the cause is inside a connector operation or the platform")
+    if run._findings and connector_route is None and kind == "failed":
         run.next(f"repair_playbook(follow_up='{run.id}')",
                  "edit the step(s) named above, then verify", 3)
     return run.result()

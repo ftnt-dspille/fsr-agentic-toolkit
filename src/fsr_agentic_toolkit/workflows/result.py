@@ -11,6 +11,8 @@ workflow never produced, or one from a failed lookup, is refused.
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
 import threading
 import uuid
@@ -179,7 +181,71 @@ class SqliteResultStore:
         return WorkflowResult.model_validate_json(row[0]) if row else None
 
 
-_STORE: ResultStore = MemoryResultStore()
+class FileResultStore:
+    """Durable across CLI calls: one JSON file per result, pruned to the newest ``keep``.
+
+    ``fsr-agentic-toolkit call debug_playbook_run ...`` and a later
+    ``call repair_playbook '{"follow_up": "<id>"}'`` are separate processes, so the
+    in-memory store lost the debug result between them. A directory of small files
+    is enough: a result is looked up by its id, never scanned.
+    """
+
+    _ID = re.compile(r"[A-Za-z0-9_.-]{1,160}")
+
+    def __init__(self, directory: str | Path, *, keep: int = 300):
+        self._dir = Path(directory)
+        self._keep = keep
+        self._dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+
+    def _path(self, result_id: str) -> Path | None:
+        # The id arrives from a caller: refuse anything that could leave the directory.
+        if not isinstance(result_id, str) or not self._ID.fullmatch(result_id):
+            return None
+        return self._dir / f"{result_id}.json"
+
+    def put(self, result: WorkflowResult) -> None:
+        path = self._path(result.id)
+        if path is None:
+            return
+        tmp = path.with_suffix(".json.tmp")
+        with self._lock:
+            tmp.write_text(result.model_dump_json(), encoding="utf-8")
+            tmp.replace(path)  # atomic: a reader never sees a half-written result
+            self._prune()
+
+    def get(self, result_id: str) -> WorkflowResult | None:
+        path = self._path(result_id)
+        if path is None or not path.is_file():
+            return None
+        try:
+            return WorkflowResult.model_validate_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def _prune(self) -> None:
+        files = sorted(self._dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[self._keep:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
+
+def default_result_dir() -> Path:
+    """``$FSR_AGENTIC_RESULT_DIR`` or ``~/.cache/fsr-agentic-toolkit/results``."""
+    env = os.environ.get("FSR_AGENTIC_RESULT_DIR", "").strip()
+    return Path(env).expanduser() if env else Path.home() / ".cache" / "fsr-agentic-toolkit" / "results"
+
+
+def _default_store() -> ResultStore:
+    try:
+        return FileResultStore(default_result_dir())
+    except OSError:  # read-only home: degrade to this process only, never fail the workflow
+        return MemoryResultStore()
+
+
+_STORE: ResultStore | None = None
 
 
 def set_result_store(store: ResultStore) -> None:
@@ -188,6 +254,9 @@ def set_result_store(store: ResultStore) -> None:
 
 
 def result_store() -> ResultStore:
+    global _STORE
+    if _STORE is None:
+        _STORE = _default_store()
     return _STORE
 
 

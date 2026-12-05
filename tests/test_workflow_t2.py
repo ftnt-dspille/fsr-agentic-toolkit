@@ -340,5 +340,8 @@ def test_healthcheck_names_the_checked_config():
     from types import SimpleNamespace
 
     from fsr_agentic_toolkit.verbs.tools import _h_healthcheck_connector
-    client = SimpleNamespace(connectors=SimpleNamespace(healthcheck=lambda c, config=None: {"status": "Available", "config_id": None}))
+    configs = [SimpleNamespace(name="default", config_id="uuid-default", default=True)]
+    client = SimpleNamespace(connectors=SimpleNamespace(
+        configurations=lambda c: configs,
+        healthcheck=lambda c, config=None: {"status": "Available", "config_id": None}))
     assert _h_healthcheck_connector(client, connector="x", config="default")["checked_config"] == "default"

@@ -21,10 +21,24 @@ description: >-
   republishing its own YAML (`get_playbook_yaml` -> `publish_playbook`), which
   sets `is_active: true` and changes no step.
 
+- **A record trigger did not fire** -> `diagnose_trigger(playbook=..., record=...)`.
+  It checks the playbook is active, the trigger's module and kind against the record,
+  each field condition (the first false one names the record's value and the expected
+  one), and whether a run started after the record. `cannot evaluate` means the record
+  alone cannot decide that condition (e.g. `changed`); it is not a pass.
+- **A run is waiting** (`awaiting input`) -> `list_pending_inputs(run=<pk>)`, then
+  `answer_input` with the user's chosen option (confirm only after they choose).
+- **It is making duplicates** -> `find_duplicates(module=..., key=...)` lists the key
+  values that repeat with their record uuids. The key that repeats shows what the
+  playbook or ingestion must match on before it creates a record.
+
 ## The repair loop
 
-1. `debug_playbook_run(playbook_or_id=<name or run id>)`. Read its findings: the
-   failing step, the run's own error, and the evidence.
+1. `debug_playbook_run(playbook_or_id=<name or run id>)`. A name means its latest
+   failed run. Read its findings: the failing step, the run's own error, and the
+   evidence. A **connector** failure (401/403, unreachable host, missing configuration)
+   is answered with `healthcheck_connector` and `update_connector_configuration` /
+   `setup_connector`, not by editing the playbook: do not run `repair_playbook` for it.
 2. Get the playbook's YAML with `get_playbook_yaml(playbook=<name>)`. It works for
    a playbook built or edited in the designer, holds only that playbook (with its
    uuids), and publishing it updates it in place without touching the collection's

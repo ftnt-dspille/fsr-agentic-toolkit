@@ -72,12 +72,24 @@ def test_debug_run_flags_a_render_failure_first_as_root_cause(monkeypatch):
     assert any("'Close'" in f.claim and "also wrong" in f.claim for f in r.findings)
 
 
-def test_debug_run_says_what_it_could_not_find(monkeypatch):
+def test_debug_run_says_a_finished_run_finished_not_that_the_platform_failed(monkeypatch):
+    """A finished run has no failure to name: it is reported as finished, never as 'inside a connector
+    operation or the platform' (that wording is for a run that failed without naming a step)."""
     monkeypatch.setattr(D, "_diagnose", lambda p, y: _diag(
         failing_step=None, error_message=None, run_status="finished", step_diagnostics=[]))
     monkeypatch.setattr(_shared, "_live_client", lambda: None)
     r = D.debug_run("122386")
-    assert r.status == "blocked" and r.unknowns
+    assert any("finished" in f.claim and "no step is marked failed" in f.claim for f in r.findings)
+    assert not any("platform" in u for u in r.unknowns)
+
+
+def test_debug_run_says_what_it_could_not_find_for_a_failed_run_without_a_step(monkeypatch):
+    monkeypatch.setattr(D, "_diagnose", lambda p, y: _diag(
+        failing_step=None, error_message=None, run_status="failed", step_diagnostics=[]))
+    monkeypatch.setattr(_shared, "_live_client", lambda: None)
+    r = D.debug_run("122386")
+    assert any("ended failed without naming" in f.claim for f in r.findings)
+    assert any("platform" in u for u in r.unknowns)
 
 
 def test_debug_run_blocked_when_the_run_cannot_be_resolved(monkeypatch):

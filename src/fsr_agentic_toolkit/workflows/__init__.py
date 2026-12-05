@@ -6,6 +6,7 @@ MCP tools and the CLI call the same functions and render the same object.
 """
 from .result import (
     Evidence,
+    FileResultStore,
     Finding,
     InvalidCitation,
     MemoryResultStore,
@@ -21,7 +22,7 @@ from .result import (
 )
 
 __all__ = [
-    "Evidence", "Finding", "InvalidCitation", "MemoryResultStore", "NextStep",
+    "Evidence", "FileResultStore", "Finding", "InvalidCitation", "MemoryResultStore", "NextStep",
     "SqliteResultStore", "WorkflowResult", "WorkflowRun", "load_follow_up",
     "render_json", "render_text", "result_store", "set_result_store",
 ]
