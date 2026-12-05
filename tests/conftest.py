@@ -16,14 +16,21 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _isolate_workflow_globals():
+def _isolate_workflow_globals(tmp_path, monkeypatch):
     from fsr_agentic_toolkit.workflows import debug as D
+    from fsr_agentic_toolkit.workflows import result as R
     from fsr_agentic_toolkit.workflows import verify as V
 
     saved_diagnose = D._diagnose
     saved_read_record = V._read_record
+    saved_store = R._STORE
+    # The default result store is a directory under the home cache: point it at this test's tmp dir
+    # so no test writes into ~/.cache, and let each test build its own default store.
+    monkeypatch.setenv("FSR_AGENTIC_RESULT_DIR", str(tmp_path / "results"))
+    R._STORE = None
     try:
         yield
     finally:
         D._diagnose = saved_diagnose
         V._read_record = saved_read_record
+        R._STORE = saved_store

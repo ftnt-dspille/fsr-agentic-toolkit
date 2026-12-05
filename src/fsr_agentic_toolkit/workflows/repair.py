@@ -46,6 +46,14 @@ def repair_playbook(follow_up: str, yaml_text: str) -> WorkflowResult:
         run = WorkflowRun("repair_playbook")
         run.unknown(f"{err['code']}: {err['message']}")
         return run.result("blocked")
+    if prior is None:
+        # follow_up="" (or a missing id) used to reach prior.data and raise AttributeError.
+        run = WorkflowRun("repair_playbook")
+        run.unknown("follow_up is required: pass the id of a debug_playbook_run result "
+                    "(debug_playbook_run(playbook_or_id=...) returns it as its id)")
+        run.next("debug_playbook_run(playbook_or_id=<playbook name or run pk>)",
+                 "diagnose the run first; repair works from its findings", 1)
+        return run.result("blocked")
     run = WorkflowRun("repair_playbook", follow_up=prior)
     if not yaml_text:
         run.unknown("pass the playbook YAML to repair")
