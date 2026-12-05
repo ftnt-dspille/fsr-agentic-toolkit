@@ -57,6 +57,16 @@ description: >-
    A run that started before the publish still has the old definition: it can fail
    once more, so judge by a run created after it.
 
+## Look values up yourself; fix the playbook, not the data
+
+- Never ask the user for a picklist item IRI, a uuid, or a pk. Look it up: `picklists(name=<list>)` lists a
+  picklist's items, `picklists(name=<list>, value=<friendly value>)` resolves one to its IRI, and
+  `describe_module(module=..., match=<field>)` shows a field's allowed values. `find_records` finds the record.
+  Ask the user only for what only they can decide (which value is right), and give them the friendly text.
+- When the run wrote a wrong or empty value, the cause is in the playbook (the reference, the value or the
+  step that writes it). Repair that and publish it. Do not `update_record` the data it failed to write unless
+  the user asks for that one record: a hand-patched record hides the defect from the next alert.
+
 Rules:
 
 - Quote the run's own error; do not paraphrase a guess as the cause.

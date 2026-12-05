@@ -150,8 +150,9 @@ def _h_describe_module(client, *, module: str, match=None, required_only=False, 
                         f"picklists(name=...) or describe_module on the module whose field is "
                         "a picklist (its fields show picklist_name and picklist_values)."}
     # with_values: each picklist field carries its allowed values, so a picklist field is readable here.
+    _drop_live_read_caches(client)
     modules_api = getattr(client, "modules", None)
-    out = to_jsonable(modules_api.describe(module, with_values=True) if modules_api is not None
+    out = to_jsonable(modules_api.describe(module, refresh=True, with_values=True) if modules_api is not None
                       else client.describe_module(module))
     if not isinstance(out, dict):
         return out
@@ -659,15 +660,29 @@ def _h_list_comments(client, *, module, ref, limit=30) -> Any:
     return {"module": module, "ref": ref, "comments": out, "count": len(out)}
 
 
+def _drop_live_read_caches(client) -> None:
+    """pyfsr keeps picklist and module reads in-process for the client's lifetime. A long-lived client (the MCP
+    server) would keep answering with the values from before an edit made elsewhere (a value deleted in the UI
+    still listed, a new one missing), so a read of the box's picklists or module fields drops those caches first.
+    """
+    for api in (getattr(client, "picklists", None), getattr(client, "modules", None)):
+        clear = getattr(api, "clear_cache", None)
+        if callable(clear):
+            clear()
+
+
 def _h_list_picklists(client) -> Any:
+    _drop_live_read_caches(client)
     return {"picklists": client.picklists.list()}
 
 
 def _h_get_picklist_values(client, *, name) -> Any:
+    _drop_live_read_caches(client)
     return {"name": name, "values": client.picklists.values(name)}
 
 
 def _h_resolve_picklist(client, *, value, picklist=None, module=None, field=None) -> Any:
+    _drop_live_read_caches(client)
     iri = client.picklists.resolve(value, picklist=picklist, module=module, field=field)
     return {"value": value, "iri": iri, "resolved": iri is not None}
 
@@ -725,6 +740,53 @@ def _h_list_connectors(client, *, match=None, limit=None) -> Any:
     return {"connectors": rows, "count": len(rows), **({"total": total} if total != len(rows) else {})}
 
 
+def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]:
+    """One read-only operation run on the configuration, so "reachable" means the connector got an answer.
+
+    The server's healthcheck only proves the configuration exists and the box's health endpoint answers; a
+    configuration whose server does not resolve still reads "Available". The probe picks a read-only operation
+    that needs no inputs (the classifier decides read-only; a required input would make the call fail for the
+    wrong reason) and reports what the call returned.
+    """
+    from .lookups import is_read_only_operation, operation_meta, required_param_names
+
+    try:
+        raw_ops = list(client.connectors.operations(connector))
+    except Exception as e:  # noqa: BLE001 -- an unlistable connector cannot be probed; say so
+        return {"performed": False, "reason": f"the operations of {connector} could not be listed ({e})"}
+    candidates = []
+    for op in raw_ops:
+        meta = operation_meta(op)
+        if not meta.get("operation"):
+            continue
+        read_only, _why = is_read_only_operation(meta["operation"], annotation=meta.get("annotation"),
+                                                 category=meta.get("category"))
+        if read_only:
+            candidates.append((meta["operation"], required_param_names(op)))
+    if not candidates:
+        return {"performed": False,
+                "reason": f"{connector} has no read-only operation: only the configuration was checked"}
+    ready = [name for name, required in candidates if not required]
+    if not ready:
+        names = ", ".join(sorted(name for name, _ in candidates))
+        return {"performed": False,
+                "reason": f"its read-only operations ({names}) all need inputs: only the configuration was checked"}
+    operation = min(ready)
+    try:
+        res = client.connectors.execute(connector, operation, params={}, config=config_id)
+    except Exception as e:  # noqa: BLE001 -- the failure IS the answer: an unreachable server
+        return {"performed": True, "operation": operation, "reachable": False, "error": str(e)[:500]}
+    body = to_jsonable(res)
+    src = body if isinstance(body, dict) else {"status": getattr(res, "status", None),
+                                                 "message": getattr(res, "message", None)}
+    status = src.get("status")
+    ok = str(status or "").strip().lower() == "success"
+    probe = {"performed": True, "operation": operation, "reachable": ok, "status": status}
+    if not ok:
+        probe["message"] = src.get("message") or str(body)[:500]
+    return probe
+
+
 def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
     from .diagnosis_tools import resolve_config_name
 
@@ -732,8 +794,22 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
     config_id = resolve_config_name(client, connector, config) if config else None
     out = to_jsonable(client.connectors.healthcheck(connector, config=config_id))
     # The server's reply can leave config_id null; say which configuration was checked so the agent can confirm it.
-    if isinstance(out, dict):
-        out["checked_config"] = config or "default"
+    if not isinstance(out, dict):
+        return out
+    out["checked_config"] = config or "default"
+    if str(out.get("status") or "") != "Available":
+        # Not green already (no-config, timeout, error): a read would only repeat that answer.
+        out["read_check"] = {"performed": False, "reason": "the configuration check was not green; not probed"}
+        return out
+    probe = _read_probe(client, connector, config_id)
+    out["read_check"] = probe
+    if probe.get("performed") and not probe.get("reachable"):
+        # "Available" from the config check is not reachability: the read failed, so the verdict is unreachable.
+        out["config_status"] = out.get("status")
+        out["status"] = "unreachable"
+        out["message"] = (f"the configuration exists, but read-only operation {probe['operation']!r} failed: "
+                          f"{probe.get('error') or probe.get('message') or 'no answer from the server'}")
+    out["reachable"] = probe.get("reachable") if probe.get("performed") else None
     return out
 
 
@@ -2254,8 +2330,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "healthcheck_connector",
-        "Live-check whether a connector configuration is reachable. status='Available' is green; "
-        "status='no-config' means it isn't configured on this instance.",
+        "Live-check whether a connector configuration is reachable. The configuration check is followed by ONE "
+        "read-only operation (read_check) when the connector has one that needs no inputs; a failed read makes "
+        "status='unreachable' (config_status keeps the config check's answer). status='Available' with "
+        "read_check.performed=false means only the configuration was checked. status='no-config' means it isn't "
+        "configured on this instance.",
         _obj(
             {
                 "connector": {
