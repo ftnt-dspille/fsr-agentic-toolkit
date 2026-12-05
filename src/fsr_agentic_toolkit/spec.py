@@ -3,7 +3,7 @@ registry, one gate and one dispatch serve every surface (MCP, CLI, SDK)."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -25,8 +25,7 @@ class ToolSpec:
 
     ``workflow`` marks a higher-level, evidence-backed verb that does a whole job
     end to end (provision_module, orient, debug_run, ...). ``advanced`` marks a
-    low-level building block that a workflow usually subsumes (create_module,
-    publish, create_record, ...): still available, but an agent should reach for
+    low-level building block that a workflow usually subsumes (create_record, ...): still available, but an agent should reach for
     the workflow first. These drive how the surface is presented -- workflows are
     advertised first and advanced tools last, and each carries a one-word lead tag
     in its advertised description -- so a model picks the recommended path instead
@@ -52,6 +51,18 @@ class ToolSpec:
     #: Name of a boolean argument that, when true, makes an otherwise ordinary call
     #: high-impact (setup_connector's delete): it then needs confirm=true like a destructive tool.
     confirm_when: str | None = None
+    #: Name of a boolean argument that, when true, makes a destructive tool a staged-only write that
+    #: needs no confirm (provision_module's stage_only: schema is staged, nothing is published).
+    low_impact_when: str | None = None
+    #: Per former name: a function that maps that alias's old arguments onto this tool's arguments
+    #: (a rename, a fixed mode flag, a default). An alias with no entry passes its arguments through.
+    legacy_args: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = field(default_factory=dict)
+    #: An optional group, hidden unless the operator enables it (FSR_MCP_TOOL_GROUPS=<group> or all):
+    #: the dashboard and widget tools. None means always listed.
+    group: str | None = None
+    #: Per former name: a function that reshapes this tool's result into the former tool's result (the
+    #: evidence a former tool returned at top level, nested under data here). Errors pass through unchanged.
+    legacy_results: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.workflow and self.advanced:
@@ -127,3 +138,38 @@ def _obj(properties: dict[str, Any], required: list[str] | None = None) -> dict[
     if required:
         schema["required"] = required
     return schema
+
+
+def legacy_map(rename: dict[str, str] | None = None, defaults: dict[str, Any] | None = None,
+               **fixed: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """The argument map of a former tool, for :attr:`ToolSpec.legacy_args`.
+
+    ``rename`` maps the former tool's argument names onto the merged tool's; ``defaults`` fill what the former
+    tool defaulted when the caller left them out; ``fixed`` sets the argument that selects the merged mode
+    (count_only=True, source="activity", ...). Keys the map does not name pass through unchanged."""
+    rename = rename or {}
+
+    def map_args(args: dict[str, Any]) -> dict[str, Any]:
+        out = {rename.get(k, k): v for k, v in args.items()}
+        for k, v in (defaults or {}).items():
+            out.setdefault(k, v)
+        out.update(fixed)
+        return out
+
+    return map_args
+
+
+def legacy_data(key: str) -> Callable[[Any], Any]:
+    """A result reshaper for a former tool whose evidence is one check under data[key] (the merged tool nests
+    each check there). The check's own dict is returned as the former tool returned it; an error or a result
+    without that check passes through as it is."""
+
+    def reshape(result: Any) -> Any:
+        if not isinstance(result, dict) or "error" in result:
+            return result
+        data = result.get("data")
+        if isinstance(data, dict) and isinstance(data.get(key), dict):
+            return data[key]
+        return result
+
+    return reshape

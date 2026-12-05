@@ -49,4 +49,5 @@ def test_dispatch_marks_stale_only_after_a_schema_tool(monkeypatch):
     assert seen == []
     T.dispatch(SimpleNamespace(base_url="x"), "create_module", {"module": "m", "confirm": True})
     assert len(seen) == 1
-    assert T._SCHEMA_CHANGING_TOOLS >= {"provision_module", "create_module", "publish_module_changes", "delete_module"}
+    # the former create_module / publish_module_changes names dispatch to provision_module, which is in the set
+    assert T._SCHEMA_CHANGING_TOOLS >= {"provision_module", "delete_module"}

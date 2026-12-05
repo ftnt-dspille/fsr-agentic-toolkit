@@ -36,7 +36,7 @@ def test_client_from_env_missing_config_raises():
 @pytest.mark.requires_extra("mcp")
 def test_mcp_tools_mirror_registry():
     mcp_tools = mcp_mod._mcp_tools()
-    assert len(mcp_tools) == len(tools.list_tools())
+    assert len(mcp_tools) == len(tools.enabled_tools())
     names = {t.name for t in mcp_tools}
     assert "get_record" in names and "run_connector_operation" in names
     sample = next(t for t in mcp_tools if t.name == "get_record")

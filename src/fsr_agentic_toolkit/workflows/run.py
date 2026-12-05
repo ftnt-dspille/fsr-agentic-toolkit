@@ -1,7 +1,7 @@
 """run_playbook_yaml: gate -> publish -> trigger -> wait -> read the result, in one call.
 
 The loop an agent otherwise assembles from five tools (compile_playbook_yaml,
-publish_playbook, a trigger, wait_for_playbook_run, get_playbook_run) and gets
+publish_playbook, a trigger, get_playbook_run with wait=true) and gets
 wrong in the gaps. Here it is one call over the playbook's YAML. A failed gate stops
 before anything is deployed; a failed run is handed to debug_run with the YAML,
 so the diagnosis rides along with the failure.
@@ -244,7 +244,7 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
         titles = _gate_titles(yaml_text)
         run.unknown(f"no terminal state within {timeout:g}s; the run is still going"
                     + (f", most likely waiting on the prompt(s) {titles}" if titles else ""))
-        run.next(f"wait_for_playbook_run(playbook='{target}')", "keep waiting for the run", 1)
+        run.next(f"get_playbook_run(playbook='{target}', wait=true)", "keep waiting for the run", 1)
         if titles:
             run.next(f"run_playbook_yaml(..., answers={{{titles[0]!r}: <button label or value>}})",
                      "re-run answering the manual_input/approval gate", 2)

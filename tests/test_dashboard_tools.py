@@ -22,6 +22,12 @@ from fsr_agentic_toolkit.verbs import tools
 from fsr_agentic_toolkit.widget_tools import _h_place_widget, _h_read_dashboard_widget
 
 
+@pytest.fixture(autouse=True)
+def _optional_groups_on(monkeypatch):
+    # dashboard and widget tools are hidden by default (FSR_MCP_TOOL_GROUPS); these tests exercise them
+    monkeypatch.setenv("FSR_MCP_TOOL_GROUPS", "all")
+
+
 class Box:
     """One collection under a base path: GET honours ?displayName= / ?name=, PUT replaces, DELETE removes."""
 

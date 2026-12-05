@@ -296,7 +296,7 @@ def _route_connector(run: WorkflowRun, route: dict[str, Any], run_ev: str) -> No
     args = f"connector={name!r}" + (f", config={cfg!r}" if cfg else "")
     run.next(f"healthcheck_connector({args})",
              "check the configuration reaches the service before touching the playbook", 1)
-    run.next(f"update_connector_configuration(connector={name!r}, config_id=<uuid>)",
+    run.next(f"setup_connector(connector={name!r}, config_id=<uuid>)",
              "fix the credentials or the host in the configuration (never the playbook)", 2)
 
 

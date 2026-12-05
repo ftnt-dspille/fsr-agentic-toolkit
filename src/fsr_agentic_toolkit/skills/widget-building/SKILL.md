@@ -48,8 +48,8 @@ coding. Facts that bite:
   form that works is an `aggregates` entry `{"operator":"groupby","field":"<field>.itemValue","alias":"grp"}`
   next to the `countdistinct` total; each `hydra:member` is then `{grp, total}`. A `groupby` key on
   the body is silently ignored (you get one total), and a group-by on a picklist field without
-  `.itemValue` is an HTTP 500. Do not hand-roll it while exploring: `count_by` (module, field,
-  optional `where`) does it in one call and is also your independent check for the widget's numbers.
+  `.itemValue` is an HTTP 500. Do not hand-roll it while exploring: `find_records` with `group_by`
+  (module, field, optional `where`) does it in one call and is also your independent check for the widget's numbers.
 - **Date filters take ISO UTC strings, never epoch numbers.** `{"field":"createDate","operator":"gte",
   "value":"2026-11-05T01:38:16.000Z"}` works (`gte` and `lt` give rolling windows; `new Date(ms).toISOString()`).
   `createDate` reads back as an epoch float, which makes epoch the natural wrong guess: an epoch
@@ -58,7 +58,7 @@ coding. Facts that bite:
   argument and test the buckets by passing a shifted `now` to both the widget's query builder and
   your independent count.
 - **A top-N or breakdown is a group-by, and the platform ignores `limit` on it.** Sort and cut
-  client-side (`count_by` with `top` does the same). Empty values come back as `null` AND `""`:
+  client-side (`find_records` with `group_by` and `top` does the same). Empty values come back as `null` AND `""`:
   merge them, never show them as a row, and report how many were left out. A picklist groups on
   `<field>.itemValue`, any other field on its name.
 - A filter group nests: an entry of `filters` can itself be `{logic, filters}`. Put the user's
@@ -78,7 +78,7 @@ coding. Facts that bite:
 - **A group-by returns only its first 30 groups unless the request URL carries `$limit`**, and it
   says nothing: counts for those groups are wrong and the rest are missing (a field with 43
   values summed to 31 of 44 records). Post to `/api/query/<module>?$limit=5000`, in the URL, not in
-  the body. Even then results are cut at 5000 groups; `count_by` does both and flags the cut.
+  the body. Even then results are cut at 5000 groups; `find_records` with `group_by` does both and flags the cut.
 - The module list in an edit form comes from `appModulesService.load(true)` (items have
   `.type`, `.name`, `.system`). A module's picklist fields and their values come from
   `GET api/3/model_metadatas?type=<module>&$relationships=true` (without `$relationships=true` it

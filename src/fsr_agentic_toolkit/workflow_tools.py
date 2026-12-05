@@ -10,10 +10,14 @@ yes (here: ``confirm: true``; on-box: an approval card).
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
-from .spec import ToolSpec, _obj
+from pyfsr.projection import to_jsonable
+
+from .spec import ToolSpec, _obj, legacy_data
+from .spec import legacy_map as _legacy
 
 # name -> static tier. provision_module writes schema, publishes and grants a
 # role, so it is the one that needs a human yes.
@@ -34,9 +38,15 @@ WORKFLOW_TOOLS: tuple[str, ...] = tuple(WORKFLOW_TIERS)
 # Former workflow names, kept as hidden dispatch aliases after a rename so saved
 # MCP calls, scripts and skills using the old name keep working. current -> olds.
 WORKFLOW_ALIASES: dict[str, tuple[str, ...]] = {
-    "debug_playbook_run": ("debug_run",),
+    "debug_playbook_run": ("debug_run", "diagnose_playbook_run", "diagnose_run", "diagnose_trigger",
+                           "diagnose_schedule", "schedule_audit"),
     "verify_write": ("verify_effect",),
     "survey_box": ("orient",),
+    "provision_module": ("create_module", "publish_module_changes", "publish"),
+    "setup_connector": ("create_connector_configuration", "update_connector_configuration",
+                        "upsert_connector_configuration", "validate_connector_config",
+                        "get_default_connector_config", "default_connector_config",
+                        "set_default_connector_config"),
 }
 
 
@@ -58,12 +68,6 @@ def _wf(run: Callable[..., Any]) -> Callable[..., dict[str, Any]]:
     return handler
 
 
-def _debug_run(*, playbook_or_id: str, yaml_text: str | None = None):
-    from .workflows.debug import debug_run
-
-    return debug_run(playbook_or_id, yaml_text=yaml_text)
-
-
 def _verify_effect(*, module: str = "", uuid: str = "", fields: dict | None = None,
                    assertions: list | None = None):
     from .workflows.verify import verify_effect
@@ -75,6 +79,127 @@ def _orient(*, goal: str = "", modules: list | None = None, fresh: bool = False)
     from .workflows.orient import orient
 
     return orient(goal=goal, modules=modules, fresh=fresh)
+
+
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _live(client: Any) -> Any:
+    """The caller's client, or the configured live one when the call came in without one (SOC assistant)."""
+    if client is not None:
+        return client
+    from fsr_playbooks.mcp_server import _shared
+
+    live = _shared._live_client()
+    if live is None:
+        raise ValueError("no FortiSOAR instance is configured")
+    return live
+
+
+def _debug_playbook_run(client: Any, *, playbook_or_id: str = "", yaml_text: str | None = None,
+                        run: str = "", schedule: str = "", record: str = "", module: str = "",
+                        run_limit: int = 10, wait_for_fire: bool = False, timeout: int = 360) -> dict[str, Any]:
+    """Why a playbook did or did not run, in one call. The latest run (a failed one first) is diagnosed;
+    definition_vs_run diffs the playbook's steps against that run. When no run has started since the
+    record, the record trigger is evaluated (trigger); a schedule is audited (schedule). Each check's
+    evidence stays under data."""
+    from .verbs.diagnosis_tools import _h_diagnose_trigger, _parse_record
+    from .verbs.tools import _h_diagnose_run, _h_schedule_audit
+    from .workflows.debug import debug_run
+    from .workflows.result import WorkflowRun
+
+    if not (playbook_or_id or run or schedule or record):
+        raise ValueError("give playbook_or_id (a playbook name or a run pk), run, schedule or record")
+    if record:
+        _parse_record(record, module or None)  # a bare uuid without module is refused before anything runs
+    client = _live(client)
+    _bind(client)
+    run_ref = run or (playbook_or_id if str(playbook_or_id).isdigit() else "")
+    pb_uuid = str(playbook_or_id) if _UUID_RE.fullmatch(str(playbook_or_id or "")) else ""
+    audit = None
+    subs: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    if schedule:
+        try:
+            audit = _h_schedule_audit(client, name=schedule, run_limit=run_limit,
+                                      wait_for_fire=wait_for_fire, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - a check that cannot run is reported, not raised
+            errors["schedule"] = str(exc)
+    pb = "" if str(playbook_or_id).isdigit() else str(playbook_or_id or "")
+    if not pb and audit:
+        pb = str(audit.get("workflow_name") or "")
+    if pb_uuid and not run_ref:
+        # debug_run reads a bare uuid as a run id; a playbook given by uuid is debugged by its name
+        try:
+            pb = str(client.playbooks.get_definition(pb_uuid, relationships=False).get("name") or "")
+        except Exception as exc:  # noqa: BLE001
+            errors["playbook"] = f"could not read playbook {pb_uuid}: {exc}"
+    target = run_ref or pb
+    out = None
+    if target:
+        try:
+            out = debug_run(target, yaml_text=yaml_text).to_tool()
+        except Exception as exc:  # noqa: BLE001 - the sub-checks below still run and say what they found
+            errors["debug"] = str(exc)
+    if out is None:
+        wr = WorkflowRun("debug_playbook_run")
+        if audit is not None:
+            ev = wr.evidence("op", f"schedule {schedule}", f"workflow {audit.get('workflow_name')!r}")
+            problems = list(audit.get("problems") or [])
+            for p in problems:
+                wr.finding(str(p), [ev], "high")
+            if not problems:
+                wr.finding(f"schedule {schedule!r} is enabled and its target workflow exists", [ev], "high")
+        out = wr.result().to_tool()
+    if pb or pb_uuid or run_ref:
+        try:
+            subs["definition_vs_run"] = to_jsonable(_h_diagnose_run(
+                client, playbook=(pb or None) if not pb_uuid or pb else None,
+                playbook_uuid=pb_uuid or None, run=run_ref or None))
+        except Exception as exc:  # noqa: BLE001
+            errors["definition_vs_run"] = str(exc)
+    if record:
+        if not (pb or pb_uuid):
+            errors["trigger"] = "the record trigger needs the playbook (its name or uuid)"
+        else:
+            try:
+                trig = _h_diagnose_trigger(client, playbook=pb or pb_uuid, record=record, module=module or None)
+                after = trig.get("runs_after_record") or []
+                # The trigger check runs only when no run has started since the record; otherwise the record fired.
+                subs["trigger"] = trig if not after else {
+                    "fired": True, "runs_after_record": after,
+                    "note": "a run started after the record, so its trigger fired; the trigger check was skipped"}
+            except Exception as exc:  # noqa: BLE001
+                errors["trigger"] = str(exc)
+    if audit is not None:
+        subs["schedule"] = audit
+        out.setdefault("workflow", "debug_playbook_run")
+    if errors:
+        subs["errors"] = errors
+    out["data"] = {**(out.get("data") or {}), **subs}
+    return out
+
+
+def _provision_module_tool(client: Any, *, module: str = "", label: str = "", plural: str = "",
+                           fields: list | None = None, roles: list | None = None, probe_record: dict | None = None,
+                           check_only: bool = False, timeout: float = 600.0, picklists: dict | None = None,
+                           stage_only: bool = False, publish_only: bool = False, grant_to: Any = None,
+                           options: dict | None = None, poll_interval: float = 10.0,
+                           precheck: bool = True) -> Any:
+    """provision_module, and the two former tools it absorbed: stage_only (create_module: schema staged,
+    nothing published) and publish_only (publish_module_changes: commit the staged changes)."""
+    from .verbs.tools import _h_create_module, _h_publish
+
+    if publish_only:
+        return _h_publish(_live(client), timeout=timeout, poll_interval=poll_interval, precheck=precheck)
+    if not module:
+        raise ValueError("provision_module needs module (the module to create)")
+    if stage_only:
+        return _h_create_module(_live(client), module=module, fields=fields, label=label or None,
+                                plural=plural or None, grant_to=grant_to, options=options)
+    return _wf(_provision_module)(client, module=module, label=label, plural=plural, fields=fields, roles=roles,
+                                  probe_record=probe_record, check_only=check_only, timeout=timeout,
+                                  picklists=picklists)
 
 
 def _provision_module(*, module: str, label: str = "", plural: str = "",
@@ -123,15 +248,33 @@ def _run_playbook_yaml(*, yaml_text: str, playbook: str = "", inputs: dict | Non
                         timeout=timeout, overwrite_changed=overwrite_changed, cleanup=cleanup)
 
 
-def _setup_connector(*, connector: str, config_name: str = "Default", fields: dict | None = None,
+def _setup_connector(*, connector: str, config_name: str = "", fields: dict | None = None,
                      secrets: dict | None = None, version: str = "", make_default: bool = False,
                      install: bool = False, check_only: bool = False, healthcheck: bool = True,
-                     delete: bool = False):
+                     delete: bool = False, confirm_install: bool = False, config_id: str = "",
+                     agent: str = "", exist_ok: bool = True, autofill: bool = True, validate: bool = True):
     from .workflows.connector_setup import setup_connector
 
     return setup_connector(connector, config_name=config_name, fields=fields, secrets=secrets,
                            version=version, make_default=make_default, install=install,
-                           check_only=check_only, healthcheck=healthcheck, delete=delete)
+                           check_only=check_only, healthcheck=healthcheck, delete=delete,
+                           confirm_install=confirm_install, config_id=config_id, agent=agent,
+                           exist_ok=exist_ok, autofill=autofill, validate=validate)
+
+
+def _setup_connector_tool(client: Any, *, connector: str, get_default: bool = False, default_only: bool = False,
+                          config_name: str = "", config_id: str = "", version: str = "", **kwargs: Any) -> Any:
+    """setup_connector, and the configuration tools it absorbed: get_default (the default config template),
+    default_only (promote an existing configuration, changing nothing else), and everything else is a save."""
+    from .verbs.tools import _h_default_connector_config, _h_set_default_connector_config
+
+    if get_default:
+        return _h_default_connector_config(_live(client), connector=connector, version=version or None)
+    if default_only:
+        return _h_set_default_connector_config(_live(client), connector=connector, config_id=config_id or None,
+                                               name=config_name or None)
+    return _wf(_setup_connector)(client, connector=connector, config_name=config_name, config_id=config_id,
+                                 version=version, **kwargs)
 
 
 _STR = {"type": "string"}
@@ -140,18 +283,42 @@ _STRS = {"type": "array", "items": {"type": "string"}}
 WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "debug_playbook_run",
-        "Explain why a playbook run did what it did, with evidence. Give a playbook name (its "
-        "latest failed run) or a run pk. Findings cite the run and its steps: the failing step "
-        "and its error, and any step argument that does not render against the run's own vars "
-        "(the first is the likely root cause). When such an argument reads a connector step's "
-        "output and yaml_text is supplied, it also names the paths that actually resolve for "
-        "that op (from the grounded shape oracle). Pass the result id to repair_playbook.",
+        "Explain why a playbook did or did not do what it should, with evidence, in one call. Give a playbook "
+        "name (its latest failed run, else its latest run) or a run pk, and it reads that run: the failing step "
+        "and its error, any step argument that does not render against the run's own vars (the likely root "
+        "cause), and definition_vs_run (which defined steps ran, did not run or failed). When no run has started "
+        "since the record, it also checks the trigger (record=<uuid> with module: why the record trigger did not "
+        "fire); a schedule (schedule=<name>) is audited: enabled, its target still exists, and whether beat fired "
+        "it. Each check's evidence is under data. yaml_text re-renders the Jinja; pass the result id to "
+        "repair_playbook.",
         _obj({"playbook_or_id": {**_STR, "description": "Playbook name, or a run pk / task id."},
-              "yaml_text": {**_STR, "description": "The playbook YAML, to re-render its Jinja."}},
-             ["playbook_or_id"]),
-        _wf(_debug_run),
+              "yaml_text": {**_STR, "description": "The playbook YAML, to re-render its Jinja."},
+              "run": {**_STR, "description": "A specific run (pk or task id); default the playbook's latest run."},
+              "schedule": {**_STR, "description": "Schedule name: audit it (and debug its playbook when no playbook is given)."},
+              "record": {**_STR, "description": "Record uuid or IRI: why its record trigger did not fire, when no run "
+                         "has started since."},
+              "module": {**_STR, "description": "Module of the record, when record is a uuid."},
+              "run_limit": {"type": "integer", "description": "Schedule audit: recent runs to include (default 10)."},
+              "wait_for_fire": {"type": "boolean", "description": "Schedule audit: poll until it has fired (or timeout)."},
+              "timeout": {"type": "integer", "description": "Seconds for wait_for_fire (default 360)."}}),
+        _debug_playbook_run,
         workflow=True,
-        aliases=("debug_run",),
+        aliases=("debug_run", "diagnose_playbook_run", "diagnose_run", "diagnose_trigger",
+                 "diagnose_schedule", "schedule_audit"),
+        legacy_args={
+            "diagnose_playbook_run": _legacy({"playbook": "playbook_or_id", "playbook_uuid": "playbook_or_id"}),
+            "diagnose_run": _legacy({"playbook": "playbook_or_id", "playbook_uuid": "playbook_or_id"}),
+            "diagnose_trigger": _legacy({"playbook": "playbook_or_id"}),
+            "diagnose_schedule": _legacy({"name": "schedule"}),
+            "schedule_audit": _legacy({"name": "schedule"}),
+        },
+        legacy_results={
+            "diagnose_playbook_run": legacy_data("definition_vs_run"),
+            "diagnose_run": legacy_data("definition_vs_run"),
+            "diagnose_trigger": legacy_data("trigger"),
+            "diagnose_schedule": legacy_data("schedule"),
+            "schedule_audit": legacy_data("schedule"),
+        },
     ),
     ToolSpec(
         "verify_write",
@@ -181,32 +348,48 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "provision_module",
-        "Create a usable custom module in ONE call. Do NOT hand-roll create_module + publish + "
+        "Create a usable custom module in ONE call. Do NOT hand-roll a create + publish + "
         "create_record + a role grant -- this does all of it and proves it: create, publish (only "
         "when nothing else is staged; a publish already in flight is waited out and reported, so "
         "you never sleep or poll), grant the role(s) (a role that already has the access is left alone, "
         "so a re-run finishes what an interrupted call missed), then verify the caller can read and "
         "create there. A field whose picklist name does not exist is refused before anything is written "
         "(or pass picklists={name: [values]} to create it). check_only=true writes nothing, needs no confirm, and names the break "
-        "(unpublished, role, team) and the fix.",
-        _obj({"module": {**_STR, "description": "Module type, lowercase_with_underscores."},
+        "(unpublished, role, team) and the fix. stage_only=true only stages the schema (no publish, no grant; "
+        "no confirm). publish_only=true commits ALL staged schema changes appliance-wide (every staged change "
+        "ships at once; needs confirm=true).",
+        _obj({"module": {**_STR, "description": "Module type, lowercase_with_underscores (not for publish_only)."},
               "label": _STR, "plural": _STR,
               "fields": {"type": "array", "items": {"type": "object"},
                          "description": "[{name, type[, picklist][, required][, label]}]; picklist is a "
                                         "list of values (created) or the name of an existing picklist"},
               "roles": _STRS, "probe_record": {"type": "object"},
               "check_only": {"type": "boolean"},
+              "stage_only": {"type": "boolean", "description": "Stage the schema only: no publish, no role grant, no probe."},
+              "publish_only": {"type": "boolean", "description": "Publish the staged schema changes (no module needed)."},
+              "grant_to": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                           "description": "stage_only: role name(s) granted full CRUD on the staged module."},
+              "options": {"type": "object", "description": "stage_only: extra module options (ownable, taggable, ...)."},
               "picklists": {"type": "object",
                             "description": "{picklist name: [values]}: creates each picklist that does not exist "
                                            "yet (an existing one is left as it is) so the fields can bind to it."},
               "timeout": {"type": "number",
                           "description": "Seconds to wait for the publish (default 600; the call may take "
-                                         "that plus a settle)."}}, ["module"]),
-        _wf(_provision_module),
+                                         "that plus a settle)."},
+              "poll_interval": {"type": "number", "description": "publish_only: poll cadence in seconds (default 10)."},
+              "precheck": {"type": "boolean", "description": "publish_only: validate the playbooks before publishing (default true)."}}),
+        _provision_module_tool,
         mutating=True,
         destructive=True,
         read_only_when="check_only",
+        low_impact_when="stage_only",
         workflow=True,
+        aliases=("create_module", "publish_module_changes", "publish"),
+        legacy_args={
+            "create_module": _legacy(stage_only=True),
+            "publish_module_changes": _legacy(publish_only=True),
+            "publish": _legacy(publish_only=True),
+        },
     ),
     ToolSpec(
         "repair_playbook",
@@ -259,7 +442,7 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "run_playbook_yaml",
         "Run a playbook from its YAML in ONE call: compile + grounded gate, publish, trigger, "
         "wait, and read back every step's result. Do NOT chain compile_playbook_yaml, "
-        "publish_playbook, schedule_playbook, trigger_schedule_now and wait_for_playbook_run by "
+        "publish_playbook, schedule_playbook, trigger_schedule_now and get_playbook_run(wait=true) by "
         "hand. A failed gate deploys nothing; a failed run comes back with its diagnosis "
         "(debug_playbook_run) attached. cleanup=true deletes the collection and playbooks THIS "
         "call created (never ones that already existed), for throwaway probes. For a playbook "
@@ -295,15 +478,25 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "configuration and its credentials instead (confirm=true). check_only=true "
         "validates the fields and resolves the references without writing. install=true "
         "installs from Content Hub when the connector is missing and needs confirm_install=true. A configuration with the "
-        "same config_name is overwritten, and the result says so.",
+        "same config_name is overwritten, and the result says so (exist_ok=false refuses instead). config_id "
+        "updates that configuration in place. get_default=true returns the connector's default configuration "
+        "(the template to edit before saving). default_only=true makes an existing configuration (config_id or "
+        "config_name) the default and changes nothing else.",
         _obj({"connector": {**_STR, "description": "Connector machine name, e.g. virustotal."},
               "config_name": {**_STR, "description": "Name of this configuration (default 'Default')."},
+              "config_id": {**_STR, "description": "The existing configuration to update or promote, by id."},
               "fields": {"type": "object", "description": "Plain, NON-secret values by field name."},
               "secrets": {"type": "object",
                           "description": "Secret fields by name, each a reference: "
                                          "{'env': 'FSR_SECRET_<CONNECTOR>__<FIELD>'} or {'file': '<name>'}. Never a value."},
               "version": _STR,
               "make_default": {"type": "boolean"},
+              "agent": {**_STR, "description": "Save on a remote agent (its uuid); omit for the hub."},
+              "exist_ok": {"type": "boolean", "description": "A configuration with this name exists: overwrite it (default true); false refuses."},
+              "autofill": {"type": "boolean", "description": "Fill schema-defaulted fields the save omits (default true)."},
+              "validate": {"type": "boolean", "description": "Validate the save against the schema (default true)."},
+              "get_default": {"type": "boolean", "description": "Return the default configuration template instead of saving."},
+              "default_only": {"type": "boolean", "description": "Promote an existing configuration to default; nothing else changes."},
               "install": {"type": "boolean", "description": "Install from Content Hub if missing (also needs confirm_install=true)."},
               "confirm_install": {"type": "boolean", "description": "Required with install=true: installing runs third-party code on the box."},
               "check_only": {"type": "boolean", "description": "Validate and resolve; write nothing."},
@@ -314,10 +507,25 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "confirm": {"type": "boolean",
                           "description": "Required with delete=true: a configuration and its credentials are removed."}},
              ["connector"]),
-        _wf(_setup_connector),
+        _setup_connector_tool,
         mutating=True,
         confirm_when="delete",
         workflow=True,
+        aliases=("create_connector_configuration", "update_connector_configuration",
+                 "upsert_connector_configuration", "validate_connector_config",
+                 "get_default_connector_config", "default_connector_config", "set_default_connector_config"),
+        legacy_args={
+            "create_connector_configuration": _legacy({"config": "fields", "name": "config_name",
+                                                       "default": "make_default"}, defaults={"exist_ok": False}),
+            "update_connector_configuration": _legacy({"config": "fields", "name": "config_name",
+                                                       "default": "make_default"}),
+            "upsert_connector_configuration": _legacy({"config": "fields", "name": "config_name",
+                                                       "default": "make_default"}, defaults={"exist_ok": True}),
+            "validate_connector_config": _legacy({"config": "fields"}, check_only=True),
+            "get_default_connector_config": _legacy(get_default=True),
+            "default_connector_config": _legacy(get_default=True),
+            "set_default_connector_config": _legacy({"name": "config_name"}, default_only=True),
+        },
     ),
 )
 

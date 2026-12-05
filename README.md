@@ -22,7 +22,7 @@ hidden from its model until the host opts in.
 | Workflow | Tier | What it returns |
 |---|---|---|
 | `survey_box` | read | Module fields and picklists, read access (and the fix if access is broken), matching connectors |
-| `debug_playbook_run` | read | Why a run failed: the failing step, its error, and step args that don't render |
+| `debug_playbook_run` | read | Why a playbook did or did not run: the failing step, its error, step args that don't render, the defined-vs-run diff, and the trigger or schedule check when no run has started since |
 | `repair_playbook` | read | Mechanical fixes applied to a playbook's YAML and re-validated; the rest listed |
 | `build_playbook` | read | Facts to write the playbook from, or a checked playbook plus the next calls |
 | `build_connector` | read | Scaffold and statically validate a connector directory; blocking issues plus the next call (deploy is a separate pyfsr call) |
@@ -30,7 +30,7 @@ hidden from its model until the host opts in.
 | `investigate_alert` | read | Alert evidence, indicators, and the enrichment lookups available |
 | `run_playbook_yaml` | write | Gate, publish, trigger, wait and read back a playbook from its YAML in one call; a failed run returns with its diagnosis; `cleanup=true` removes only what the call created |
 | `setup_connector` | write | Install, configure and healthcheck a connector. Secrets are passed as references (`{"env": "FSR_SECRET_<CONNECTOR>__<FIELD>"}`, usable only for that connector), never as values, and the result never contains one. `install=true` also needs `confirm_install=true` |
-| `provision_module` | write, confirm | Create, publish, grant roles, then prove read and create work |
+| `provision_module` | write, confirm | Create, publish, grant roles, then prove read and create work (`stage_only` and `publish_only` are its two smaller modes) |
 
 Each one returns a `WorkflowResult`: findings with evidence ids, unknowns, next
 steps with their tier, and an id that a follow-up workflow can take.
@@ -51,6 +51,37 @@ tier 3 and need `confirm: true`. Environment policy:
 - `FSR_MCP_READONLY=1` drops every write.
 - `FSR_MCP_TOOL_TIMEOUT=<seconds>` caps every tool call (default 120; `0` disables); a timed-out call returns a `ToolTimeout` error instead of hanging the session.
 - `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` take comma-separated names.
+- `FSR_MCP_TOOL_GROUPS=dashboards,widgets` (or `all`) lists the dashboard and widget tools. They are
+  hidden by default, so an agent that does not build dashboards sees a shorter surface. A call to one
+  while hidden is refused with the switch that turns it on.
+
+## Tool surface
+
+One tool per job: a tool that used to be several (a count, a group-by, a duplicate finder, a get-or-create,
+a configuration save or check) now does all of them, selected by its arguments. A former name still
+works: it is a hidden alias that maps its arguments onto the merged tool and returns the shape it did.
+
+| Former name | Now |
+|---|---|
+| `query_records` | `find_records` (`filters`, `logic`) |
+| `count_records` | `find_records` with `count_only=true` |
+| `count_by` | `find_records` with `group_by=<field>` (`top`) |
+| `find_duplicates` | `find_records` with `group_by=<key>`, `duplicates_only=true` (`min_count`) |
+| `get_or_create_record` | `upsert_record` with `on_conflict="keep"` |
+| `list_picklists`, `get_picklist_values`, `resolve_picklist` | `picklists` (no name / `name` / `name` + `value`) |
+| `create_module` | `provision_module` with `stage_only=true` |
+| `publish_module_changes`, `publish` | `provision_module` with `publish_only=true` (needs `confirm`) |
+| `create_/update_/upsert_connector_configuration`, `validate_connector_config` | `setup_connector` (`config_id`, `exist_ok`, `check_only`) |
+| `get_default_connector_config`, `default_connector_config` | `setup_connector` with `get_default=true` |
+| `set_default_connector_config` | `setup_connector` with `default_only=true` |
+| `diagnose_playbook_run`, `diagnose_run` | `debug_playbook_run` (`run`) |
+| `diagnose_trigger` | `debug_playbook_run` with `record` (and `module`) |
+| `diagnose_schedule`, `schedule_audit` | `debug_playbook_run` with `schedule` (`run_limit`, `wait_for_fire`) |
+| `last_playbook_run` | `list_playbook_runs` with `limit=1` |
+| `wait_for_playbook_run` | `get_playbook_run` with `wait=true` |
+| `get_record_history`, `record_lifecycle` | `record_timeline` (`source="history"`) |
+| `list_record_activity`, `audit_activities` | `record_timeline` with `source="activity"` |
+| `list_comments` | `record_timeline` with `source="comments"` |
 
 ### Approving writes
 

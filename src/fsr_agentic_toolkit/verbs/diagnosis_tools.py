@@ -15,7 +15,7 @@ from ..spec import ToolSpec, _obj
 
 _STR = {"type": "string"}
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-_GROUP_LIMIT = 5000  # the platform truncates a group-by here; the same ceiling count_by uses
+_GROUP_LIMIT = 5000  # the platform truncates a group-by here; the same ceiling the group-by count uses
 _SHOWN = 10  # record uuids listed per duplicate value; the count says how many there are
 
 
@@ -46,7 +46,7 @@ def resolve_config_name(client: Any, connector: str, config: str) -> str:
             return str(cfg.config_id)
     if not configs:
         raise ValueError(f"connector {connector!r} has no configuration named {config!r}: it has no "
-                         "configurations (create one with setup_connector or create_connector_configuration)")
+                         "configurations (create one with setup_connector)")
     names = ", ".join(sorted(str(c.name) for c in configs if getattr(c, "name", None)))
     raise ValueError(f"connector {connector!r} has no configuration named {config!r}. "
                      f"Its configurations are: {names}")
@@ -232,7 +232,7 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
 
 
 # -- duplicates ---------------------------------------------------------------
-def _h_find_duplicates(client, *, module, key, where=None, limit=50) -> Any:
+def _h_find_duplicates(client, *, module, key, where=None, limit=50, min_count=2) -> Any:
     from ..query_tools import _field
 
     field = _field(client, module, key)
@@ -248,7 +248,7 @@ def _h_find_duplicates(client, *, module, key, where=None, limit=50) -> Any:
         if v is None or (isinstance(v, str) and not v.strip()):
             continue  # an empty key is not a duplicate of anything
         groups[v] = groups.get(v, 0) + int(m.get("n") or 0)
-    dups = sorted(((v, n) for v, n in groups.items() if n > 1), key=lambda t: (-t[1], str(t[0])))
+    dups = sorted(((v, n) for v, n in groups.items() if n >= min_count), key=lambda t: (-t[1], str(t[0])))
     out_groups = []
     for value, count in dups[:limit]:
         flt = {"field": group_key, "operator": "eq", "value": value}
@@ -266,11 +266,12 @@ def _h_find_duplicates(client, *, module, key, where=None, limit=50) -> Any:
     if len(dups) > limit:
         out["omitted_keys"] = len(dups) - limit
     if not dups:
-        out["note"] = "no key value occurs more than once"
+        out["note"] = ("no key value occurs more than once" if min_count == 2
+                       else f"no key value occurs in {min_count} or more records")
     return out
 
 
-# -- diagnose_trigger ---------------------------------------------------------
+# -- record-trigger check (debug_playbook_run's trigger) ---------------------------------------------------------
 def _h_diagnose_trigger(client, *, playbook, record, module=None) -> Any:
     from ..trigger_check import diagnose
 
@@ -287,21 +288,6 @@ def _h_diagnose_trigger(client, *, playbook, record, module=None) -> Any:
 
 # -- specs --------------------------------------------------------------------
 DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
-    ToolSpec(
-        "diagnose_trigger",
-        "Explain why a record trigger did not fire for a record. Checks, in order: the playbook is active; "
-        "the trigger is a record trigger (create or update) and its module is the record's module; the "
-        "record was created or updated as the trigger needs; each fieldbasedtrigger condition against the "
-        "record (the first false one is named with the record's value and the expected value); and whether "
-        "any run of the playbook started after the record was created. Operators it cannot evaluate from the "
-        "record alone (e.g. 'changed') are reported as cannot evaluate, never guessed. Returns verdict, "
-        "likely_cause, checks, filters and runs_after_record.",
-        _obj({"playbook": {**_STR, "description": "Playbook name or uuid."},
-              "record": {**_STR, "description": "Record uuid (with module) or IRI like /api/3/alerts/<uuid>."},
-              "module": {**_STR, "description": "Module of the record, when the record is given as a uuid."}},
-             ["playbook", "record"]),
-        _h_diagnose_trigger,
-    ),
     ToolSpec(
         "run_playbook",
         "Run an already-published playbook by name, and return its run pk and status. A manual playbook runs "
@@ -339,17 +325,5 @@ DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
         _h_answer_input,
         mutating=True,
         destructive=True,
-    ),
-    ToolSpec(
-        "find_duplicates",
-        "Find duplicate records: the records of a module grouped by a key field, keeping the key values that "
-        "occur more than once, with their record uuids. Counts on the server in one call. Use it for "
-        "'it is making duplicates': the key that repeats shows which field the playbook or ingestion must match on.",
-        _obj({"module": {**_STR, "description": "Module, e.g. alerts."},
-              "key": {**_STR, "description": "Field the duplicates share, e.g. name or sourceId."},
-              "where": {**_STR, "description": "Terse predicate to limit the records (as count_records)."},
-              "limit": {"type": "integer", "description": "Most duplicate keys to list (default 50)."}},
-             ["module", "key"]),
-        _h_find_duplicates,
     ),
 )

@@ -10,7 +10,7 @@ description: >-
 
 1. `investigate_alert(ref)`: the alert, its indicators and the enrichment actions that
    fit them on this box.
-2. Read the record's history (`get_record_history`) and related records.
+2. Read the record's history (`record_timeline`) and related records.
 3. Enrich with configured connectors only. If none fits, state the gap.
 4. Search for other alerts with the same host, user or destination.
 5. Verdict: disposition, confidence, and for each claim the tool result behind it.

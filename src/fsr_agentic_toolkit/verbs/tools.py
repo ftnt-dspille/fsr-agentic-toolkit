@@ -37,6 +37,7 @@ import logging
 import os
 import re
 import threading
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -49,6 +50,7 @@ from pyfsr.projection import project, to_jsonable
 
 # --------------------------------------------------------------------------- spec
 from ..spec import ToolSpec, _obj
+from ..spec import legacy_map as _legacy
 from .archetypes import map_use_case
 
 # Reusable schema fragments -------------------------------------------------
@@ -78,7 +80,7 @@ _CONNECTOR = {
 _CONFIG = {
     "type": "object",
     "description": "Connector configuration field values (the connector's own field map). "
-    "Use default_connector_config to get a complete, schema-valid starting point.",
+    "Use setup_connector(get_default=true) to get a complete, schema-valid starting point.",
 }
 _CONFIG_NAME = {
     "type": "string",
@@ -111,7 +113,7 @@ def _h_list_modules(client) -> Any:
     echoes it, while ``label`` is the real display name (``CVE``, ``Sub-technique``).
     So we surface the label as ``name`` -- the field an agent should show when a
     user asks what modules exist -- and keep ``type`` for the calls that need the
-    id (``query_records`` etc.). ``name`` is emitted only when it differs from
+    id (``find_records`` etc.). ``name`` is emitted only when it differs from
     ``type`` (many core modules already read cleanly: ``alerts``, ``incidents``),
     which also keeps the payload under the MCP output cap so no module is dropped.
     Shape: ``{"modules": [{"name"?, "type"}], "count"}``.
@@ -144,8 +146,8 @@ def _taggable(client, module: str) -> bool:
 def _h_describe_module(client, *, module: str, match=None, required_only=False, compact=False) -> Any:
     if module in _PICKLIST_STORES:
         return {"module": None, "fields": [], "error": None, "not_a_module": True,
-                "note": f"{module!r} is the picklist store, not a module. Use list_picklists, "
-                        f"get_picklist_values(name=...) or describe_module on the module whose field is "
+                "note": f"{module!r} is the picklist store, not a module. Use picklists (no name lists them), "
+                        f"picklists(name=...) or describe_module on the module whose field is "
                         "a picklist (its fields show picklist_name and picklist_values)."}
     # with_values: each picklist field carries its allowed values, so a picklist field is readable here.
     modules_api = getattr(client, "modules", None)
@@ -324,14 +326,47 @@ def _h_query_records(
     return project(page, fields=fields, summary=summary)
 
 
-def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0) -> Any:
+def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0,
+                    filters=None, logic="AND", count_only=False, group_by=None, top=0,
+                    duplicates_only=False, min_count=2) -> Any:
+    """Records of a module: the terse-predicate query, plus the modes that used to be separate tools.
+
+    count_only -> the count alone; group_by=<field> -> counts per value (count_by); group_by=<key> with
+    duplicates_only -> the key values held by more than one record (find_duplicates); filters=[...] (+
+    logic) -> the filter-JSON form (query_records). Otherwise the terse predicate (where).
+    """
+    if count_only:
+        return _h_count_records(client, module=module, where=where)
+    if group_by and duplicates_only:
+        from .diagnosis_tools import _h_find_duplicates
+
+        return _h_find_duplicates(client, module=module, key=group_by, where=where or None, limit=limit,
+                                  min_count=min_count)
+    if group_by:
+        from ..query_tools import _h_count_by
+
+        return _h_count_by(client, module=module, field=group_by, where=where, top=top)
+    if duplicates_only:
+        raise ValueError("duplicates_only needs group_by=<the key field the duplicates share>")
+    if filters is not None:
+        if where:
+            raise ValueError("give either where (the terse predicate) or filters (the JSON form), not both")
+        return _h_query_records(client, module=module, filters=filters, logic=logic, sort=sort, limit=limit,
+                                fields=fields, summary=summary)
+    return _terse_find(client, module=module, where=where, sort=sort, limit=limit, fields=fields,
+                       summary=summary, offset=offset)
+
+
+def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0) -> Any:
     """Query a module with a terse predicate instead of filter JSON.
 
     pyfsr's ``where_body`` lowers ``where`` (it owns the ``like`` wildcard and
     picklist ``.itemValue`` quirks), so the agent never writes operator JSON or
     knows the Hydra schema. Empty ``where`` lists the module.
     """
-    body = client.records(module).where_body(where, sort=sort)
+    body = client.records(module).where_body(where, sort=sort if isinstance(sort, str) else None)
+    if isinstance(sort, list):  # the filter form's sort clauses, [{field, direction}]
+        body["sort"] = sort
     _check_filter_fields(client, module, body.get("filters") or [])
     body["filters"] = _friendly_picklist_filters(client, module, body.get("filters") or [])
     offset = max(0, int(offset or 0))
@@ -746,8 +781,17 @@ def _h_get_agent_session(client, *, session_id, limit=200, connector=_AGENT_CONN
 _RUN_KEYS = ("pk", "name", "status", "created", "modified", "error_message", "parent_wf", "source")
 
 
-def _h_list_playbook_runs(client, *, playbook=None, limit=20, status=None, compact=False) -> Any:
-    runs = to_jsonable(client.playbooks.execution_history(playbook=playbook, limit=limit))
+def _latest_run(result: Any) -> Any:
+    """last_playbook_run's answer: the newest run's own dict, or {run: None} when there is none."""
+    if not isinstance(result, dict) or "error" in result:
+        return result
+    rows = result.get("runs") or []
+    return rows[0] if rows else {"run": None}
+
+
+def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False) -> Any:
+    scope = {"playbook_uuid": playbook_uuid} if playbook_uuid else {}
+    runs = to_jsonable(client.playbooks.execution_history(playbook=playbook, limit=limit, **scope))
     rows = runs if isinstance(runs, list) else (runs.get("members") or runs.get("hydra:member") or []) if isinstance(runs, dict) else []
     if status:
         want = {str(x).lower() for x in ([status] if isinstance(status, str) else status)}
@@ -758,7 +802,31 @@ def _h_list_playbook_runs(client, *, playbook=None, limit=20, status=None, compa
     return {"runs": rows, "count": len(rows), **({"status": status} if status else {})}
 
 
-def _h_get_playbook_run(client, *, run_pk) -> Any:
+_RUN_TERMINAL = frozenset({"finished", "failed", "error", "cancelled", "aborted"})
+
+
+def _h_get_playbook_run(client, *, run_pk=None, playbook=None, playbook_uuid=None, since=None, wait=False,
+                        timeout=120, poll_interval=3) -> Any:
+    """One run by pk. With wait=true: block until that run is terminal (run_pk), or until the playbook's
+    newest run (optionally one newer than ``since``) is (playbook / playbook_uuid)."""
+    if wait and not run_pk:
+        if not (playbook or playbook_uuid):
+            raise ValueError("give run_pk, or playbook / playbook_uuid to wait on its newest run")
+        return to_jsonable(client.playbooks.wait_for_run(playbook=playbook, playbook_uuid=playbook_uuid,
+                                                         since=since, timeout=timeout, poll_interval=poll_interval))
+    if not run_pk:
+        raise ValueError("give run_pk (the run's pk), or playbook with wait=true")
+    deadline = time.monotonic() + float(timeout)
+    while True:
+        out = _run_detail(client, run_pk)
+        if not wait or str(out.get("status") or "").lower() in _RUN_TERMINAL:
+            return out
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"run {run_pk} is still {out.get('status')!r} after {timeout}s")
+        time.sleep(float(poll_interval))
+
+
+def _run_detail(client, run_pk) -> Any:
     # The step detail carries each step's output, so a connector step that "finished" with a 401 in its data is
     # visible here; step_digest lists the steps compactly (name, status, connector, error, HTTP status).
     from ..workflows.run_view import run_summary
@@ -1303,7 +1371,7 @@ def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
         "on_box": _published_state(client, rows),
         "result": report_out,
         "restored": restored,
-        "note": "Verify with last_playbook_run / wait_for_playbook_run after triggering.",
+        "note": "Verify with list_playbook_runs(limit=1) / get_playbook_run(wait=true) after triggering.",
     }
 
 
@@ -1383,74 +1451,6 @@ def _h_default_connector_config(client, *, connector, version=None) -> Any:
     return client.connectors.default_config(connector, version=version)
 
 
-def _h_validate_connector_config(client, *, connector, config, version=None) -> Any:
-    result = client.connectors.validate_config(connector, config, version=version)
-    # ConfigValidationResult -> JSON-safe projection of its problem fields.
-    return {
-        "valid": bool(getattr(result, "valid", False)),
-        "missing": list(getattr(result, "missing", []) or []),
-        "invalid": list(getattr(result, "invalid", []) or []),
-        "unknown": list(getattr(result, "unknown", []) or []),
-        "errors": list(getattr(result, "errors", []) or []),
-    }
-
-
-def _h_create_connector_configuration(
-    client,
-    *,
-    connector,
-    config,
-    name,
-    default=False,
-    agent=None,
-    validate=True,
-    autofill=True,
-    exist_ok=False,
-    version=None,
-) -> Any:
-    return to_jsonable(
-        client.connectors.create_configuration(
-            connector,
-            config,
-            name=name,
-            default=default,
-            agent=agent,
-            validate=validate,
-            autofill=autofill,
-            exist_ok=exist_ok,
-            version=version,
-        )
-    )
-
-
-def _h_update_connector_configuration(
-    client,
-    *,
-    connector,
-    config_id,
-    config,
-    name,
-    default=False,
-    agent=None,
-    validate=True,
-    autofill=True,
-    version=None,
-) -> Any:
-    return to_jsonable(
-        client.connectors.update_configuration(
-            connector,
-            config_id,
-            config,
-            name=name,
-            default=default,
-            agent=agent,
-            validate=validate,
-            autofill=autofill,
-            version=version,
-        )
-    )
-
-
 def _h_set_default_connector_config(
     client,
     *,
@@ -1461,63 +1461,21 @@ def _h_set_default_connector_config(
     return to_jsonable(client.connectors.set_default_configuration(connector, config_id, name=name))
 
 
-def _h_upsert_connector_configuration(
-    client,
-    *,
-    connector,
-    config,
-    name,
-    default=False,
-    agent=None,
-    validate=True,
-    autofill=True,
-    version=None,
-) -> Any:
-    return to_jsonable(
-        client.connectors.upsert_configuration(
-            connector,
-            config,
-            name=name,
-            default=default,
-            agent=agent,
-            validate=validate,
-            autofill=autofill,
-            version=version,
-        )
-    )
-
-
 # -- playbook run debugging -------------------------------------------------
-def _h_last_playbook_run(client, *, playbook=None, playbook_uuid=None) -> Any:
-    run = client.playbooks.last_run(playbook=playbook, playbook_uuid=playbook_uuid)
-    return to_jsonable(run) if run is not None else {"run": None}
-
-
 def _h_diagnose_run(client, *, playbook=None, playbook_uuid=None, run=None) -> Any:
     return to_jsonable(client.playbooks.diagnose_run(playbook=playbook, playbook_uuid=playbook_uuid, run=run))
 
 
-def _h_wait_for_playbook_run(
-    client,
-    *,
-    playbook=None,
-    playbook_uuid=None,
-    since=None,
-    timeout=120,
-    poll_interval=3,
-) -> Any:
-    run = client.playbooks.wait_for_run(
-        playbook=playbook,
-        playbook_uuid=playbook_uuid,
-        since=since,
-        timeout=timeout,
-        poll_interval=poll_interval,
-    )
-    return to_jsonable(run)
-
-
 # -- record upsert ----------------------------------------------------------
-def _h_upsert_record(client, *, module, data, key=None, resolve_picklists=True, strict_picklists=True) -> Any:
+def _h_upsert_record(client, *, module, data, key=None, resolve_picklists=True, strict_picklists=True,
+                     on_conflict="update") -> Any:
+    """on_conflict="update" (default): insert, or update the record that matches key. "keep": get-or-create --
+    return the matching record if one exists, else create it ({record, created}); key defaults to uuid there."""
+    if on_conflict == "keep":
+        return _h_get_or_create_record(client, module=module, data=data, key=key or "uuid",
+                                       resolve_picklists=resolve_picklists, strict_picklists=strict_picklists)
+    if on_conflict != "update":
+        raise ValueError(f"on_conflict must be 'update' or 'keep', not {on_conflict!r}")
     data, converted = _prepare_write(client, module, data)
     rec = client.records(module).upsert(
         data, key=key, resolve_picklists=resolve_picklists, strict_picklists=strict_picklists
@@ -1830,6 +1788,42 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
 
 # --------------------------------------------------------------------------- registry
 
+# -- merged verbs -------------------------------------------------------------
+# One tool per job. A former tool's name is kept as an alias on the merged one, and its arguments are
+# mapped by ToolSpec.legacy_args: _legacy renames keys, sets the argument that selects the merged mode, and
+# fills defaults the former tool had (only when the caller left them out).
+def _h_picklists(client, *, name=None, value=None, module=None, field=None) -> Any:
+    """No name: the picklist names. name: that picklist's values. name + value (or module + field to find the
+    picklist from a field): the IRI the friendly value resolves to."""
+    if value is not None:
+        return _h_resolve_picklist(client, value=value, picklist=name, module=module, field=field)
+    if name:
+        return _h_get_picklist_values(client, name=name)
+    return _h_list_picklists(client)
+
+
+def _record_uuid(ref: str) -> str:
+    text = str(ref or "").strip()
+    return text.rstrip("/").rsplit("/", 1)[-1] if text.startswith("/api/3/") else text
+
+
+def _h_record_timeline(client, *, ref, module=None, source="history", include_executions=True, start_date=None,
+                       end_date=None, operation=None, limit=None) -> Any:
+    """A record's trail. source=history: audit events and playbook runs, oldest first (get_record_history).
+    source=activity: the raw audit log, optionally one operation (list_record_activity). source=comments:
+    the analyst comments (list_comments; needs module)."""
+    if source == "comments":
+        return _h_list_comments(client, module=_module_from_ref(module, ref), ref=ref, limit=limit or 30)
+    uuid = _record_uuid(ref)
+    if source == "activity":
+        return _h_audit_activities(client, entity_uuid=uuid, operation=operation, entity_type=module,
+                                   start_date=start_date, end_date=end_date, limit=limit or 50)
+    if source != "history":
+        raise ValueError(f"source must be history, activity or comments, not {source!r}")
+    return _h_record_lifecycle(client, entity_uuid=uuid, entity_type=module,
+                               include_executions=include_executions, start_date=start_date, end_date=end_date)
+
+
 _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "list_modules",
@@ -1883,46 +1877,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _h_search_records,
     ),
     ToolSpec(
-        "query_records",
-        "Structured query of a module with filter conditions. Each filter is "
-        "{field, operator, value}; operator is one of eq/neq/gt/gte/lt/lte/in/contains/like/etc. "
-        "Returns a compact identity+triage summary per record by default (summary=true); "
-        "pass summary=false for full records, or fields=[...] to pick exact keys.",
-        _obj(
-            {
-                "module": _MODULE,
-                "filters": {
-                    "type": "array",
-                    "description": "Filter conditions, each {field, operator, value}.",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "field": {"type": "string"},
-                            "operator": {"type": "string"},
-                            "value": {},
-                        },
-                        "required": ["field", "operator"],
-                    },
-                },
-                "logic": {
-                    "type": "string",
-                    "enum": ["AND", "OR"],
-                    "description": "How to combine filters (default AND).",
-                },
-                "sort": {
-                    "type": "array",
-                    "description": "Sort clauses, each {field, direction} (direction ASC/DESC).",
-                    "items": {"type": "object"},
-                },
-                "limit": _LIMIT,
-                "fields": _FIELDS,
-                "summary": _SUMMARY,
-            },
-            ["module"],
-        ),
-        _h_query_records,
-    ),
-    ToolSpec(
         "find_records",
         "Query a module with a terse predicate instead of filter JSON: "
         "where=\"status=Open and severity=High\". Operators: = != > >= < <= , "
@@ -1931,7 +1885,12 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "the FortiSOAR quirks for you -- contains adds SQL wildcards, and a picklist field (like "
         "status/severity) is matched by its display value -- so you never write operator JSON or "
         ".itemValue. Empty where lists the module. Returns a compact summary per record "
-        "(summary=true default; fields=[...] for exact keys). Sort with sort=\"createDate desc\".",
+        "(summary=true default; fields=[...] for exact keys). Sort with sort=\"createDate desc\". "
+        "The same call answers the counting questions: count_only=true returns just the count; "
+        "group_by=<field> returns the counts per value (a picklist by its value; top=N keeps the largest N); "
+        "group_by=<key field> with duplicates_only=true lists the key values held by more than one record "
+        "(min_count, default 2) with their record uuids. filters=[{field, operator, value}] (+ logic) is the "
+        "JSON form for a condition the terse predicate cannot say.",
         _obj(
             {
                 "module": _MODULE,
@@ -1940,18 +1899,35 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "description": "Terse predicate, e.g. 'status=Open and severity=High'. "
                     "Empty lists the module.",
                 },
+                "filters": {
+                    "type": "array",
+                    "description": "JSON form instead of where: each {field, operator, value}.",
+                    "items": {"type": "object"},
+                },
+                "logic": {"type": "string", "enum": ["AND", "OR"], "description": "How to combine filters (default AND)."},
                 "sort": {
-                    "type": "string",
-                    "description": "Terse sort, e.g. 'createDate desc' or 'severity asc, name'.",
+                    "description": "Sort: a terse 'createDate desc' / 'severity asc, name', or a list of {field, direction}.",
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "object"}}],
                 },
                 "limit": _LIMIT,
                 "offset": {"type": "integer", "minimum": 0, "description": "Skip this many matches (paging: 'total' is the box's count)."},
                 "fields": _FIELDS,
                 "summary": _SUMMARY,
+                "count_only": {"type": "boolean", "description": "Return only the count (no rows)."},
+                "group_by": {"type": "string", "description": "Count per value of this field (or, with duplicates_only, the key the duplicates share)."},
+                "top": {"type": "integer", "description": "With group_by: keep only the largest N groups."},
+                "duplicates_only": {"type": "boolean", "description": "With group_by: only the key values held by more than one record."},
+                "min_count": {"type": "integer", "minimum": 2, "description": "With duplicates_only: the fewest records a key value needs (default 2)."},
             },
             ["module"],
         ),
         _h_find_records,
+        aliases=("query_records", "count_records", "count_by", "find_duplicates"),
+        legacy_args={
+            "count_records": _legacy(count_only=True),
+            "count_by": _legacy({"field": "group_by"}),
+            "find_duplicates": _legacy({"key": "group_by"}, defaults={"limit": 50}, duplicates_only=True),
+        },
     ),
     ToolSpec(
         "bulk_update_records",
@@ -2083,21 +2059,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
         destructive=True,
     ),
     ToolSpec(
-        "count_records",
-        "Count records matching a terse predicate, WITHOUT pulling any rows -- a cheap "
-        "decision input (e.g. how many Open criticals). where uses the same grammar as "
-        "find_records (status=Open and severity=High); empty where counts the whole module. "
-        "Returns {module, where, count}.",
-        _obj(
-            {
-                "module": _MODULE,
-                "where": {"type": "string", "description": "Terse predicate; empty counts all."},
-            },
-            ["module"],
-        ),
-        _h_count_records,
-    ),
-    ToolSpec(
         "list_related_records",
         "List the records related to a record through a relationship field (e.g. an alert's "
         "'indicators', 'assets' or 'incidents'). Returns a compact summary of each related "
@@ -2190,53 +2151,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_add_comment,
         mutating=True,
-    ),
-    ToolSpec(
-        "list_comments",
-        "List a record's comments, each compacted to {text, by, at}. The human-readable "
-        "annotation trail for an investigation.",
-        _obj(
-            {
-                "module": _MODULE,
-                "ref": _REF,
-                "limit": _LIMIT,
-            },
-            ["module", "ref"],
-        ),
-        _h_list_comments,
-    ),
-    ToolSpec(
-        "list_picklists",
-        "List every picklist name on the appliance.",
-        _obj({}),
-        _h_list_picklists,
-    ),
-    ToolSpec(
-        "get_picklist_values",
-        "List a picklist's items (itemValue, uuid, iri, ordinal).",
-        _obj({"name": {"type": "string", "description": "Picklist name, e.g. 'Severity'."}}, ["name"]),
-        _h_get_picklist_values,
-    ),
-    ToolSpec(
-        "resolve_picklist",
-        "Resolve a friendly picklist value (e.g. 'High') to its IRI. Provide either an explicit "
-        "picklist name or a (module, field) pair to auto-discover the picklist.",
-        _obj(
-            {
-                "value": {
-                    "type": "string",
-                    "description": "Friendly value to resolve, e.g. 'High'.",
-                },
-                "picklist": {"type": "string", "description": "Explicit picklist name."},
-                "module": _MODULE,
-                "field": {
-                    "type": "string",
-                    "description": "Field name to discover the picklist from.",
-                },
-            },
-            ["value"],
-        ),
-        _h_resolve_picklist,
     ),
     ToolSpec(
         "list_connectors",
@@ -2362,15 +2276,13 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "list_playbook_runs",
-        "List recent playbook runs (live + historical, newest first). Scope to one playbook by name; "
+        "List recent playbook runs (live + historical, newest first). Scope to one playbook by name or uuid; "
         "status=[\"failed\"] keeps only those runs; compact=true returns id/name/status/times only (50 full "
-        "runs are ~20k chars).",
+        "runs are ~20k chars). The latest run is limit=1 (the first row).",
         _obj(
             {
-                "playbook": {
-                    "type": "string",
-                    "description": "Playbook name to scope to (optional).",
-                },
+                "playbook": {"type": "string", "description": "Playbook name to scope to (optional)."},
+                "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
                 "status": {"description": "Keep runs with this status (e.g. failed, finished, active), or a list.",
                            "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                 "compact": {"type": "boolean", "description": "Only id, name, status and times per run."},
@@ -2378,12 +2290,30 @@ _TOOLS: tuple[ToolSpec, ...] = (
             }
         ),
         _h_list_playbook_runs,
+        aliases=("last_playbook_run",),
+        legacy_args={"last_playbook_run": _legacy(limit=1)},
+        legacy_results={"last_playbook_run": _latest_run},
     ),
     ToolSpec(
         "get_playbook_run",
-        "Fetch one playbook run by its pk (the trailing id of a run's @id).",
-        _obj({"run_pk": {"type": "string", "description": "The run's primary key."}}, ["run_pk"]),
+        "Fetch one playbook run by its pk (the trailing id of a run's @id). wait=true blocks until the run "
+        "reaches a terminal state: give run_pk to wait on that run, or playbook (name or playbook_uuid) to wait "
+        "on that playbook's newest run, only one newer than since (ISO timestamp) when given. A run still "
+        "running at the timeout is an error.",
+        _obj(
+            {
+                "run_pk": {"type": "string", "description": "The run's primary key."},
+                "playbook": _PLAYBOOK,
+                "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
+                "wait": {"type": "boolean", "description": "Block until the run finishes (default false)."},
+                "since": {"type": "string", "description": "With playbook and wait: only runs newer than this (ISO timestamp)."},
+                "timeout": {"type": "number", "description": "Max seconds to wait (default 120)."},
+                "poll_interval": {"type": "number", "description": "Poll cadence in seconds (default 3)."},
+            }
+        ),
         _h_get_playbook_run,
+        aliases=("wait_for_playbook_run",),
+        legacy_args={"wait_for_playbook_run": _legacy(wait=True)},
     ),
     ToolSpec(
         "run_fortiai_investigation",
@@ -2461,47 +2391,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
         destructive=True,
     ),
     ToolSpec(
-        "create_module",
-        "Prefer provision_module to create a module -- it creates, publishes (with settle), grants "
-        "the role and verifies in one gated call. Use create_module directly only to stage schema "
-        "WITHOUT publishing. It creates a new module in STAGING (call publish to make it live) and "
-        "optionally grants a role via grant_to (e.g. ['Full App Permissions']) -- otherwise the new "
-        "module gets no role permissions and record writes 403 until you grant them. A module left "
-        "staged-but-unpublished, or published without a role grant, is NOT usable; that is why "
-        "provision_module is the recommended path. Returns the created staging module.",
-        _obj(
-            {
-                "module": _MODULE,
-                "fields": {
-                    "type": "array",
-                    "description": "Field definitions, each {name, type[, picklist][, required][, label]}. "
-                    "type is a display type: text, textarea, richtext, integer, decimal, datetime, "
-                    "checkbox, email, url, phone, ipv4, filehash, or picklist (then also pass "
-                    "picklist: the picklist name, e.g. 'Severity'). Full attribute-metadata dicts "
-                    "(with formType) pass through unchanged.",
-                    "items": {"type": "object"},
-                },
-                "label": {"type": "string", "description": "Display label (defaults to module name)."},
-                "plural": {"type": "string", "description": "Plural label."},
-                "grant_to": {
-                    "oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
-                    "description": "Role name(s) to grant full CRUD+execute on the new module "
-                    "(e.g. 'Full App Permissions'). Explicit opt-in; never auto-grants.",
-                },
-                "options": {
-                    "type": "object",
-                    "description": "Extra create_module options passed through (ownable, trackable, "
-                    "indexable, taggable, queueable, recycle_bin, multi_tenancy, record_uniqueness, "
-                    "default_sort, create_view_templates). All have sensible defaults.",
-                },
-            },
-            ["module"],
-        ),
-        _h_create_module,
-        mutating=True,
-        advanced=True,
-    ),
-    ToolSpec(
         "delete_module",
         "Delete a module -- the only operation that actually removes one. By default detaches "
         "reverse relationships, publishes the change, and (when drop_orphan_tables is set) drops "
@@ -2531,240 +2420,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
         destructive=True,
     ),
     ToolSpec(
-        "publish_module_changes",
-        "For creating a module, prefer provision_module (it publishes with the post-publish settle "
-        "handled, so you never sleep or poll). Use publish directly only to commit OTHER staged "
-        "schema changes. It commits ALL staged schema changes appliance-wide (module "
-        "creates/deletes/edits) -- every staged change ships at once, not just yours -- and polls "
-        "until the job finishes. Right after a publish the box rejects record writes for a few "
-        "seconds; do NOT add your own sleep/poll, the workflow already waits that out.",
-        _obj(
-            {
-                "timeout": {"type": "number", "description": "Max seconds to wait (default 600)."},
-                "poll_interval": {"type": "number", "description": "Poll cadence in seconds (default 10)."},
-                "precheck": {
-                    "type": "boolean",
-                    "description": "Validate the playbook before publishing (default true).",
-                },
-            }
-        ),
-        _h_publish,
-        mutating=True,
-        destructive=True,
-        advanced=True,
-        aliases=("publish",),
-    ),
-    ToolSpec(
-        "get_default_connector_config",
-        "Build a complete, runtime-valid default configuration for a connector -- every field's "
-        "default plus the onchange-revealed sub-fields. Call this first, edit the values you need "
-        "(credentials etc.), then pass the result as `config` to create_/upsert_connector_configuration.",
-        _obj(
-            {
-                "connector": _CONNECTOR,
-                "version": {"type": "string", "description": "Connector version (resolved if omitted)."},
-            },
-            ["connector"],
-        ),
-        _h_default_connector_config,
-        aliases=("default_connector_config",),
-    ),
-    ToolSpec(
-        "validate_connector_config",
-        "Validate a connector config dict against the connector's schema BEFORE submitting. Returns "
-        "{valid, missing, invalid, unknown, errors} so you can fix problems client-side rather than "
-        "discovering them as a runtime failure.",
-        _obj(
-            {
-                "connector": _CONNECTOR,
-                "config": _CONFIG,
-                "version": {"type": "string", "description": "Connector version (resolved if omitted)."},
-            },
-            ["connector", "config"],
-        ),
-        _h_validate_connector_config,
-    ),
-    ToolSpec(
-        "create_connector_configuration",
-        "Create a named connector configuration (persists credentials)."
-        + _NO_SECRETS_NOTE
-        + " For a config that may "
-        "already exist, set exist_ok=true (delegates to upsert; safe to re-run) instead of failing "
-        "on a duplicate name. autofill=true (default) fills any schema-defaulted fields you omit.",
-        _obj(
-            {
-                "connector": _CONNECTOR,
-                "config": _CONFIG,
-                "name": _CONFIG_NAME,
-                "default": {"type": "boolean", "description": "Mark this the connector's default config."},
-                "agent": {"type": "string", "description": "Run on a remote agent (its uuid); omit for self-agent."},
-                "validate": {"type": "boolean", "description": "Validate config against schema first (default true)."},
-                "autofill": {"type": "boolean", "description": "Fill schema-defaulted fields (default true)."},
-                "exist_ok": {
-                    "type": "boolean",
-                    "description": "Delegate to upsert if a config with this name exists (default false).",
-                },
-                "version": {"type": "string", "description": "Connector version (resolved if omitted)."},
-            },
-            ["connector", "config", "name"],
-        ),
-        _h_create_connector_configuration,
-        mutating=True,
-    ),
-    ToolSpec(
-        "update_connector_configuration",
-        "Update an existing connector configuration identified by its config_id (PUT)."
-        + _NO_SECRETS_NOTE
-        + " Same options "
-        "as create for validation and autofill.",
-        _obj(
-            {
-                "connector": _CONNECTOR,
-                "config_id": _CONFIG_ID,
-                "config": _CONFIG,
-                "name": _CONFIG_NAME,
-                "default": {"type": "boolean", "description": "Mark this the connector's default config."},
-                "agent": {"type": "string", "description": "Run on a remote agent (its uuid); omit for self-agent."},
-                "validate": {"type": "boolean", "description": "Validate config against schema first (default true)."},
-                "autofill": {"type": "boolean", "description": "Fill schema-defaulted fields (default true)."},
-                "version": {"type": "string", "description": "connector version (resolved if omitted)."},
-            },
-            ["connector", "config_id", "config", "name"],
-        ),
-        _h_update_connector_configuration,
-        mutating=True,
-    ),
-    ToolSpec(
-        "set_default_connector_config",
-        "Mark an existing configuration the connector's default, changing nothing else. Use this instead of "
-        "update_connector_configuration when the ONLY change is the default flag: there is no flag-only route, "
-        "so a hand-built PUT replaces the whole record, and the connector listing returns config:null -- which "
-        "wipes live credentials. This re-reads the stored config and echoes it back verbatim. Fixes a connector "
-        "whose healthcheck fails with 'Could not find a configuration matching the id get_default_config'.",
-        _obj(
-            {
-                "connector": _CONNECTOR,
-                "config_id": {
-                    "type": "string",
-                    "description": "The configuration to promote. Omit when the connector has exactly one.",
-                },
-                "name": {
-                    "type": "string",
-                    "description": "Select the configuration by its label instead of config_id.",
-                },
-            },
-            ["connector"],
-        ),
-        _h_set_default_connector_config,
-        mutating=True,
-    ),
-    ToolSpec(
-        "upsert_connector_configuration",
-        "Create a named configuration, or update it in place if one already exists with the same name."
-        + _NO_SECRETS_NOTE
-        + " It is "
-        "the idempotent write safe to re-run from a deploy script. Preferred over create_connector_configuration "
-        "when the config may already exist.",
-        _obj(
-            {
-                "connector": _CONNECTOR,
-                "config": _CONFIG,
-                "name": _CONFIG_NAME,
-                "default": {"type": "boolean", "description": "Mark this the connector's default config."},
-                "agent": {"type": "string", "description": "Run on a remote agent (its uuid); omit for self-agent."},
-                "validate": {"type": "boolean", "description": "Validate config against schema first (default true)."},
-                "autofill": {"type": "boolean", "description": "Fill schema-defaulted fields (default true)."},
-                "version": {"type": "string", "description": "Connector version (resolved if omitted)."},
-            },
-            ["connector", "config", "name"],
-        ),
-        _h_upsert_connector_configuration,
-        mutating=True,
-    ),
-    ToolSpec(
-        "last_playbook_run",
-        "Return the most recent run of a playbook (live or historical). Returns {run: null} if none. "
-        "Use debug_run for why it failed (with evidence), or get_playbook_run for a full run by pk.",
-        _obj(
-            {
-                "playbook": _PLAYBOOK,
-                "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
-            }
-        ),
-        _h_last_playbook_run,
-    ),
-    ToolSpec(
-        "diagnose_playbook_run",
-        "Diff a playbook's DEFINITION (step graph) against a RUN (executed step statuses): "
-        "which defined steps ran / didn't run / failed, the run's overall status + the first "
-        "failing step + its error, and a one-word verdict (completed/failed/running/no_run/"
-        "no_definition). Answers 'did my playbook run do what I defined?' without cross-"
-        "referencing get_definition/run_env/why_failed by hand. Uses the latest run, or pass "
-        "run (a pk/task_id) for a specific one.",
-        _obj(
-            {
-                "playbook": _PLAYBOOK,
-                "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
-                "run": {
-                    "type": "string",
-                    "description": "A specific run pk / @id path / task_id. Defaults to the playbook's latest run.",
-                },
-            }
-        ),
-        _h_diagnose_run,
-        aliases=("diagnose_run",),
-    ),
-    ToolSpec(
-        "wait_for_playbook_run",
-        "Block until the newest run of a playbook reaches a terminal state, then return its summary. "
-        "Pass since (an ISO timestamp or prior run's modified time) to wait for a run newer than that. "
-        "Raises TimeoutError (returned as an error) if no terminal state within timeout.",
-        _obj(
-            {
-                "playbook": _PLAYBOOK,
-                "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
-                "since": {
-                    "type": "string",
-                    "description": "Only consider runs newer than this (ISO timestamp). Use after triggering.",
-                },
-                "timeout": {"type": "number", "description": "Max seconds to wait (default 120)."},
-                "poll_interval": {"type": "number", "description": "Poll cadence in seconds (default 3)."},
-            }
-        ),
-        _h_wait_for_playbook_run,
-    ),
-    ToolSpec(
-        "get_record_history",
-        "Build a full change-history timeline for a record: audit events (create/update/link/"
-        "comment/trigger) plus playbook executions, sorted oldest-first. Answers 'what happened "
-        "to this alert and in what order?' Returns a one-line summary plus the timeline; each "
-        "entry carries kind (audit/execution), operation, timestamp, user, and playbook name.",
-        _obj(
-            {
-                "entity_uuid": _ENTITY_UUID,
-                "entity_type": {
-                    "type": "string",
-                    "description": "Entity type filter (e.g. 'alerts'). Optional.",
-                },
-                "include_executions": {
-                    "type": "boolean",
-                    "description": "Also merge playbook execution history into the timeline (default true).",
-                },
-                "start_date": {
-                    "type": "string",
-                    "description": "Window start (ISO-8601 or epoch). Optional.",
-                },
-                "end_date": {
-                    "type": "string",
-                    "description": "Window end (ISO-8601 or epoch). Optional.",
-                },
-            },
-            ["entity_uuid"],
-        ),
-        _h_record_lifecycle,
-        aliases=("record_lifecycle",),
-    ),
-    ToolSpec(
         "get_execution_context",
         "Cross-reference a playbook run against concurrent record changes. Answers 'why did "
         "this playbook see state X when I expected state Y?' by showing what other playbooks or "
@@ -2774,7 +2429,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
             {
                 "run_pk": {
                     "type": "string",
-                    "description": "Execution pk (from RunSummary.pk or last_playbook_run).",
+                    "description": "Execution pk (from RunSummary.pk or list_playbook_runs).",
                 },
                 "window_seconds": {
                     "type": "integer",
@@ -2788,45 +2443,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
         aliases=("execution_context",),
     ),
     ToolSpec(
-        "list_record_activity",
-        "Query the raw audit log for a record (create/update/link/unlink/comment/trigger events). "
-        "Lower-level than get_record_history -- use when you need the raw audit entries without the "
-        "execution merge, or to filter by a specific operation type. Returns {total, activities}.",
-        _obj(
-            {
-                "entity_uuid": _ENTITY_UUID,
-                "operation": {
-                    "type": "string",
-                    "description": "Filter by operation type: Create, Update, Link, Unlink, Comment, "
-                    "Trigger, Import, etc.",
-                },
-                "entity_type": {
-                    "type": "string",
-                    "description": "Entity type filter (e.g. 'alerts'). Optional.",
-                },
-                "start_date": {
-                    "type": "string",
-                    "description": "Window start (ISO-8601 or epoch). Optional.",
-                },
-                "end_date": {
-                    "type": "string",
-                    "description": "Window end (ISO-8601 or epoch). Optional.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum audit entries to return (default 50).",
-                    "minimum": 1,
-                },
-            },
-            ["entity_uuid"],
-        ),
-        _h_audit_activities,
-        aliases=("audit_activities",),
-    ),
-    ToolSpec(
         "upsert_record",
         "Insert a record or update an existing one. With key omitted, FortiSOAR matches by natural key; "
-        "pass key (a field name) to match on that field. Friendly picklist values map to IRIs by default.",
+        "pass key (a field name) to match on that field. Friendly picklist values map to IRIs by default. "
+        "on_conflict=keep makes it get-or-create: the matching record is returned as it is, or created when "
+        "none matches ({record, created}; key then defaults to uuid and must be in data).",
         _obj(
             {
                 "module": _MODULE,
@@ -2835,6 +2456,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                     "description": "Field name(s) to match an existing record on (default: natural key).",
                 },
+                "on_conflict": {"type": "string", "enum": ["update", "keep"],
+                                "description": "update (default): update the match. keep: return the match, or create it."},
                 "resolve_picklists": {
                     "type": "boolean",
                     "description": "Map friendly picklist values to IRIs before sending (default true).",
@@ -2849,40 +2472,15 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_upsert_record,
         mutating=True,
-    ),
-    ToolSpec(
-        "get_or_create_record",
-        "Look up a record by key field(s); create it if absent. Returns {record, created} where created "
-        "is true if the record was newly made. key defaults to 'uuid'; multiple keys are AND'ed.",
-        _obj(
-            {
-                "module": _MODULE,
-                "data": {"type": "object", "description": "Field -> value mapping to match/create on."},
-                "key": {
-                    "oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
-                    "description": "Field name(s) to match on (default 'uuid'). Must be present in data.",
-                },
-                "resolve_picklists": {
-                    "type": "boolean",
-                    "description": "Map friendly picklist values to IRIs before sending (default true).",
-                },
-                "strict_picklists": {
-                    "type": "boolean",
-                    "description": "Raise pre-flight on a friendly value that doesn't resolve "
-                    "(see create_record). Default true.",
-                },
-            },
-            ["module", "data"],
-        ),
-        _h_get_or_create_record,
-        mutating=True,
+        aliases=("get_or_create_record",),
+        legacy_args={"get_or_create_record": _legacy(on_conflict="keep")},
     ),
     ToolSpec(
         "schedule_playbook",
         "Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc). "
         "Returns the created schedule with its server-generated id. The playbook fires "
         "asynchronously on the cron; use trigger_schedule_now to fire it immediately and "
-        "wait_for_playbook_run to track the resulting run. cron is 5-field: "
+        "get_playbook_run(wait=true) to track the resulting run. cron is 5-field: "
         "'minute hour day_of_month month_of_year day_of_week' (e.g. '7 2 * * *' = 02:07 daily).",
         _obj(
             {
@@ -2917,7 +2515,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "trigger_schedule_now",
         "Fire a scheduled task immediately, out-of-band of its cron. The trigger is "
-        "asynchronous; pair with wait_for_playbook_run to track the resulting run. Identify "
+        "asynchronous; pair with get_playbook_run(wait=true) to track the resulting run. Identify "
         "the schedule by name (resolved to its id) or by task_id (the id from schedule_playbook).",
         _obj(
             {
@@ -2943,34 +2541,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _h_delete_schedule,
         mutating=True,
         destructive=True,
-    ),
-    ToolSpec(
-        "diagnose_schedule",
-        "Health-check a schedule by name: is it enabled, does its target workflow still exist, "
-        "has the cron actually fired (beat's last_run_at / total_run_count), and what did its "
-        "recent playbook runs do. Returns a 'problems' list -- empty means the schedule is "
-        "firing and its runs finish. Use after schedule_playbook to confirm the schedule is "
-        "live, and whenever a schedule 'does not seem to run': the common findings are a "
-        "disabled schedule, a deleted target workflow (the cron fires into nothing, silently), "
-        "and run logs already purged (beat's counter is the durable evidence).",
-        _obj(
-            {
-                "name": {"type": "string", "description": "Schedule display name to audit."},
-                "run_limit": {
-                    "type": "integer",
-                    "description": "Max recent runs to include (default 10).",
-                },
-                "wait_for_fire": {
-                    "type": "boolean",
-                    "description": "Poll until the schedule has fired (or timeout) instead of answering now. "
-                    "Use this rather than sleeping in a shell.",
-                },
-                "timeout": {"type": "integer", "description": "Max seconds for wait_for_fire (default 360)."},
-            },
-            ["name"],
-        ),
-        _h_schedule_audit,
-        aliases=("schedule_audit",),
     ),
     ToolSpec(
         "plan_use_case",
@@ -3063,8 +2633,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "install_connector",
         "Install a connector: by name from Content Hub, or by path to a local .tgz bundle "
         "(path wins when both are given). Waits for the install job by default, then "
-        "healthchecks. Configure it afterwards with default_connector_config + "
-        "upsert_connector_configuration.",
+        "healthchecks. Configure it afterwards with setup_connector (get_default=true, then save).",
         _obj(
             {
                 "name": {"type": "string", "description": "Content Hub connector name, e.g. 'virustotal'."},
@@ -3127,7 +2696,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "closed if a live playbook has UI-edited steps the YAML lacks; pass "
         "overwrite_changed=true only after telling the user those edits will be "
         "discarded. Returns {ok, published, playbooks, result}. Verify afterwards by "
-        "triggering and wait_for_playbook_run. Requires the optional fsr_playbooks package.",
+        "triggering and get_playbook_run(wait=true). Requires the optional fsr_playbooks package.",
         _obj(
             {
                 "yaml_text": {"type": "string", "description": "The playbook collection YAML source."},
@@ -3201,12 +2770,57 @@ from ..workflow_tools import WORKFLOW_SPECS
 _TOOLS = _TOOLS + WORKFLOW_SPECS
 
 from ..dashboard_tools import DASHBOARD_SPECS
-from ..query_tools import QUERY_SPECS
 from ..widget_tools import WIDGET_SPECS
 from .admin_tools import caller_roles, permission_error
 from .diagnosis_tools import DIAGNOSIS_SPECS
 
-_TOOLS = _TOOLS + WIDGET_SPECS + QUERY_SPECS + DASHBOARD_SPECS + DIAGNOSIS_SPECS
+_MERGED_SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        "picklists",
+        "Picklists on the box. No name: every picklist name. name: that picklist's items (itemValue, uuid, iri, "
+        "ordinal). name + value (or module + field, to find the picklist from a field): the IRI the friendly "
+        "value (e.g. 'High') resolves to.",
+        _obj({
+            "name": {"type": "string", "description": "Picklist name, e.g. 'Severity'."},
+            "value": {"type": "string", "description": "Friendly value to resolve, e.g. 'High'."},
+            "module": _MODULE,
+            "field": {"type": "string", "description": "Field to discover the picklist from (with module)."},
+        }),
+        _h_picklists,
+        aliases=("list_picklists", "get_picklist_values", "resolve_picklist"),
+        legacy_args={"resolve_picklist": _legacy({"picklist": "name"})},
+    ),
+    ToolSpec(
+        "record_timeline",
+        "A record's trail in one tool. source=history (default): audit events (create/update/link/comment/trigger) "
+        "plus playbook executions, oldest first -- 'what happened to this alert and in what order?'. "
+        "source=activity: the raw audit log, optionally one operation (Create, Update, Link, Unlink, Comment, "
+        "Trigger, ...). source=comments: the analyst comments, each {text, by, at}. ref is the record uuid or its "
+        "IRI; module is its module (required for comments, an optional scope otherwise).",
+        _obj({
+            "ref": {"type": "string", "description": "Record uuid, or its IRI /api/3/<module>/<uuid>."},
+            "module": {"type": "string", "description": "The record's module, e.g. alerts."},
+            "source": {"type": "string", "enum": ["history", "activity", "comments"],
+                       "description": "What to read (default history)."},
+            "include_executions": {"type": "boolean", "description": "history: also merge playbook executions (default true)."},
+            "operation": {"type": "string", "description": "activity: only this operation type (Create, Update, ...)."},
+            "start_date": {"type": "string", "description": "Window start (ISO-8601 or epoch). Optional."},
+            "end_date": {"type": "string", "description": "Window end (ISO-8601 or epoch). Optional."},
+            "limit": {"type": "integer", "minimum": 1,
+                      "description": "activity: most entries (default 50); comments: most comments (default 30)."},
+        }, ["ref"]),
+        _h_record_timeline,
+        aliases=("get_record_history", "record_lifecycle", "list_record_activity", "audit_activities", "list_comments"),
+        legacy_args={
+            "get_record_history": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="history"),
+            "record_lifecycle": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="history"),
+            "list_record_activity": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="activity"),
+            "audit_activities": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="activity"),
+            "list_comments": _legacy(source="comments"),
+        },
+    ),
+)
+_TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + DIAGNOSIS_SPECS + _MERGED_SPECS
 
 #: Registry keyed by tool name, plus hidden back-compat aliases (former names
 #: after a rename). Advertising iterates _TOOLS, never REGISTRY, so an alias
@@ -3229,6 +2843,8 @@ del _t
 # - FSR_MCP_READONLY=1        refuse every mutating tool (destructive included).
 # - FSR_MCP_ALLOW_TOOLS=a,b*  expose only matching tools (fnmatch globs).
 # - FSR_MCP_DENY_TOOLS=a,b*   hide matching tools (applied after ALLOW).
+# - FSR_MCP_TOOL_GROUPS=dashboards,widgets (or all)  list an optional group, hidden by default (the
+#                             dashboard and widget tools). FSR_MCP_ALLOW_TOOLS on one of them lists it too.
 # - destructive tools always require confirm=true in their arguments.
 
 _TRUTHY = {"1", "true", "yes", "on"}
@@ -3246,6 +2862,13 @@ def _globs(var: str, env: dict[str, str] | None = None) -> list[str]:
     return [p.strip() for p in raw.split(",") if p.strip()]
 
 
+def group_enabled(group: str, env: dict[str, str] | None = None) -> bool:
+    """Whether an optional tool group (dashboards, widgets) is switched on: FSR_MCP_TOOL_GROUPS lists groups
+    (comma-separated), and ``all`` switches every group on."""
+    on = {g.lower() for g in _globs("FSR_MCP_TOOL_GROUPS", env)}
+    return group in on or "all" in on
+
+
 def tool_enabled(spec: ToolSpec, env: dict[str, str] | None = None) -> bool:
     """Apply the env policy (readonly / allow / deny) to one tool.
 
@@ -3259,7 +2882,10 @@ def tool_enabled(spec: ToolSpec, env: dict[str, str] | None = None) -> bool:
         return False
     all_names = (spec.name, *spec.aliases)
     allow = _globs("FSR_MCP_ALLOW_TOOLS", env)
-    if allow and not any(fnmatchcase(n, pat) for pat in allow for n in all_names):
+    explicit = bool(allow) and any(fnmatchcase(n, pat) for pat in allow for n in all_names)
+    if allow and not explicit:
+        return False
+    if spec.group and not explicit and not group_enabled(spec.group, env):
         return False
     deny = _globs("FSR_MCP_DENY_TOOLS", env)
     return not (deny and any(fnmatchcase(n, pat) for pat in deny for n in all_names))
@@ -3279,11 +2905,13 @@ def enabled_tools(env: dict[str, str] | None = None) -> list[ToolSpec]:
 def _policy_refusal(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any] | None:
     """Return an error dict when the env policy or confirm gate blocks this call."""
     if not tool_enabled(spec):
-        reason = (
-            "read-only mode (FSR_MCP_READONLY) blocks mutating tools"
-            if readonly_mode() and spec.mutating
-            else "this tool is disabled by FSR_MCP_ALLOW_TOOLS/FSR_MCP_DENY_TOOLS"
-        )
+        if readonly_mode() and spec.mutating:
+            reason = "read-only mode (FSR_MCP_READONLY) blocks mutating tools"
+        elif spec.group and not group_enabled(spec.group):
+            reason = (f"the {spec.group} tools are off by default: set FSR_MCP_TOOL_GROUPS={spec.group} "
+                      "(or all) to enable them")
+        else:
+            reason = "this tool is disabled by FSR_MCP_ALLOW_TOOLS/FSR_MCP_DENY_TOOLS"
         return {
             "error": {
                 "type": "ToolDisabled",
@@ -3291,7 +2919,7 @@ def _policy_refusal(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]
                 "tool": spec.name,
             }
         }
-    as_read = bool(spec.read_only_when) and arguments.get(spec.read_only_when) is True
+    as_read = any(arguments.get(flag) is True for flag in (spec.read_only_when, spec.low_impact_when) if flag)
     high_impact = spec.destructive or (bool(spec.confirm_when) and arguments.get(spec.confirm_when) is True)
     if high_impact and arguments.get("confirm") is not True and not as_read:
         plan = _change_plan(spec, arguments)
@@ -3398,7 +3026,7 @@ _TIMEOUT_MARGIN = 30.0
 def _tool_deadline(args: dict[str, Any], name: str | None = None) -> float | None:
     """Seconds this call may run, or None for no ceiling.
 
-    A tool that takes its own ``timeout`` (wait_for_playbook_run,
+    A tool that takes its own ``timeout`` (get_playbook_run with wait=true,
     install_connector, ...) is bounded by that value plus a margin; a tool with a
     per-tool floor (``TOOL_DEFAULT_TIMEOUTS``) gets at least that floor; every
     other tool gets ``FSR_MCP_TOOL_TIMEOUT`` (default 120s).
@@ -3500,7 +3128,7 @@ def _agent_error(exc: Exception, *, tool: str) -> dict[str, Any]:
         err["hint"] = (
             "This operation needs a user or admin JWT; the current client is an API "
             "key. Use an API-key-compatible read instead (whoami still answers with "
-            "the key's identity; orient, list_modules, query_records all work), or "
+            "the key's identity; orient, list_modules, find_records all work), or "
             "re-run with a username/password client for this specific operation."
         )
     # Surface the structured fields of a picklist miss so the agent can pick a
@@ -3546,7 +3174,7 @@ def _add_next_action(exc: Exception, err: dict[str, Any]) -> None:
     elif isinstance(exc, TimeoutError) and "has no runs" in text:
         err["next_action"] = ("No run of this playbook started in that time; the box answered. "
                               "Check the trigger matches the record you made (list_playbook_runs, "
-                              "diagnose_playbook_run). Right after a publish the first trigger can "
+                              "debug_playbook_run). Right after a publish the first trigger can "
                               "take a minute or two, so one retry with a longer timeout is reasonable.")
     elif isinstance(exc, (TimeoutError, ConnectionError)) or "timed out" in text:
         err["next_action"] = "The appliance did not answer in time. Wait, then retry once."
@@ -3821,13 +3449,10 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
 
 
 #: Tools that change a module's schema on the box. After one, the box's playbook catalog is marked stale.
-_SCHEMA_CHANGING_TOOLS = frozenset({"provision_module", "create_module", "publish_module_changes", "delete_module"})
+_SCHEMA_CHANGING_TOOLS = frozenset({"provision_module", "delete_module"})
 _PICKLIST_MODULES = frozenset({"picklists", "picklist_names"})
 #: Connector installs and configuration writes. The compile reads their definitions and configurations from the catalog.
-_CONNECTOR_STATE_TOOLS = frozenset({
-    "install_connector", "republish_connector", "setup_connector", "create_connector_configuration",
-    "update_connector_configuration", "upsert_connector_configuration", "set_default_connector_config",
-})
+_CONNECTOR_STATE_TOOLS = frozenset({"install_connector", "republish_connector", "setup_connector"})
 
 
 def _mark_catalog_stale(client) -> None:
@@ -3894,6 +3519,10 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
             }
         }
     args = dict(arguments or {})
+    reshape = None
+    if name != spec.name and name in spec.legacy_args:
+        args = spec.legacy_args[name](args)  # a former name's arguments, mapped onto the merged tool
+        reshape = spec.legacy_results.get(name)
     refusal = _policy_refusal(spec, args)
     if refusal is not None:
         return refusal
@@ -3931,7 +3560,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
         out = _agent_error(exc, tool=name)
         permission_error(client, out["error"])  # a module's 403 names the module, action and roles
         return out
-    if name in _SCHEMA_CHANGING_TOOLS or name in _CONNECTOR_STATE_TOOLS or (
+    if spec.name in _SCHEMA_CHANGING_TOOLS or spec.name in _CONNECTOR_STATE_TOOLS or (
         # A picklist value or list written as a record changes what the compiler checks values against.
         spec.mutating and str(args.get("module") or "").strip("/").split("/")[-1] in _PICKLIST_MODULES
     ):
@@ -3941,6 +3570,8 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     # repr string, which both inflates the payload and defeats the list-aware
     # truncation (a string has no list to trim). to_jsonable is pyfsr's own
     # model→dict coercion; plain dict/list/str results pass through unchanged.
+    if reshape is not None:
+        result = reshape(to_jsonable(result))  # the former tool's result shape, for a caller that parses it
     if full:
         return to_jsonable(result)
     return _cap_output(to_jsonable(result), tool=name)

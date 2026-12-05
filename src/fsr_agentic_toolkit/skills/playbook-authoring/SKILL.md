@@ -18,10 +18,10 @@ description: >-
 3. Write the YAML, then `compile_playbook_yaml`. Fix every `errors`, `required_fixes`
    entry, read every warning, and compile again until `ok` is true.
 4. `publish_playbook` (or `run_playbook_yaml` for a one-off test run that cleans up).
-5. Prove it: create a test record that should trigger it, `wait_for_playbook_run`,
+5. Prove it: create a test record that should trigger it, `get_playbook_run(wait=true)`,
    then read the record back. The read-back is the proof, not the run status. A
    scheduled playbook has no test record: `schedule_playbook`, then
-   `diagnose_schedule(wait_for_fire=true)` and read its last run.
+   `debug_playbook_run(schedule=..., wait_for_fire=true)` and read its last run.
 
 **Changing an existing playbook** (including one built or edited in the designer):
 start from `get_playbook_yaml(playbook=<name>)`, edit that, compile, publish. It
@@ -101,7 +101,7 @@ create the same record twice.
 
 - **Dedup by a unique key.** Give every ingested record the source's own id (for alerts,
   `sourceId`) and write it with an upsert: `upsert_record` with `key="sourceId"`, or
-  `get_or_create_record` on that key. Never a
+  `upsert_record` with `on_conflict="keep"` on that key. Never a
   plain `create_record` in a loop. `sourceId` on an alert is unique, so a repeat pull
   updates the row instead of adding one.
 - **Last-pull watermark.** Store the time of the last successful pull (a `last_pull`

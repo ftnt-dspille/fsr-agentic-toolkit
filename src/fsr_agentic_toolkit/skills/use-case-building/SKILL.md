@@ -20,7 +20,7 @@ Work in this order. Each step's result feeds the next; do not skip ahead.
    and connectors already exist. Reuse an existing module or connector over creating
    a new one.
 3. **Module.** `provision_module(...)` for any new module. It creates, publishes and
-   checks the caller can read and create. Never hand-roll create_module + publish.
+   checks the caller can read and create. Never hand-roll create + publish (provision_module does both).
    Publishing takes minutes; let it finish.
 4. **Connectors.** For each connector the plan needs: installed and healthy
    (`healthcheck_connector`)? If not, `setup_connector` with secrets by reference
@@ -28,7 +28,7 @@ Work in this order. Each step's result feeds the next; do not skip ahead.
 5. **Playbook.** Follow the playbook-authoring skill: write the YAML against the
    module's real fields, `build_playbook(goal, yaml_text, modules)` until it is ready,
    then `publish_playbook`.
-6. **Prove.** Create one realistic test record, `wait_for_playbook_run`, and read back
+6. **Prove.** Create one realistic test record, `get_playbook_run(wait=true)`, and read back
    both the record and whatever the playbook made (an alert, an update). Show the
    user the evidence, including a negative case if the trigger has a condition.
 

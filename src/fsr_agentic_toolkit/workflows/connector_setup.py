@@ -157,12 +157,13 @@ def _is_secret_field(name: str, schema: dict[str, dict]) -> bool:
     return (spec is not None and spec.get("type") == "password") or bool(_SECRETISH.search(name))
 
 
-def setup_connector(connector: str, *, config_name: str = "Default",
+def setup_connector(connector: str, *, config_name: str = "",
                     fields: dict | None = None, secrets: dict | None = None,
                     version: str = "", make_default: bool = False,
                     install: bool = False, check_only: bool = False,
                     healthcheck: bool = True, confirm_install: bool = False,
-                    delete: bool = False) -> WorkflowResult:
+                    delete: bool = False, config_id: str = "", agent: str = "",
+                    exist_ok: bool = True, autofill: bool = True, validate: bool = True) -> WorkflowResult:
     run = WorkflowRun("setup_connector")
     redact = _Redactor()
     fields, secrets = dict(fields or {}), dict(secrets or {})
@@ -173,10 +174,11 @@ def setup_connector(connector: str, *, config_name: str = "Default",
     if delete:
         # Removes one named configuration and its saved credentials; the connector stays installed.
         # The tool's confirm gate (confirm_when="delete") has already run.
-        return _delete_configuration(run, client, connector, config_name)
+        return _delete_configuration(run, client, connector, config_name or "Default")
     try:
         return _setup(run, redact, client, connector, config_name, fields, secrets,
-                      version, make_default, install, check_only, healthcheck, confirm_install)
+                      version, make_default, install, check_only, healthcheck, confirm_install,
+                      config_id=config_id, agent=agent, exist_ok=exist_ok, autofill=autofill, validate=validate)
     except Exception as exc:  # noqa: BLE001 - never raise; never leak a value in the text
         run.unknown(redact(f"{type(exc).__name__}: {exc}"))
         return run.result("blocked")
@@ -237,7 +239,8 @@ def _definition_has_schema(api: Any, connector: str, version: str) -> bool:
 
 def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, config_name: str,
            fields: dict, secrets: dict, version: str, make_default: bool, install: bool,
-           check_only: bool, healthcheck: bool, confirm_install: bool = False) -> WorkflowResult:
+           check_only: bool, healthcheck: bool, confirm_install: bool = False, *, config_id: str = "",
+           agent: str = "", exist_ok: bool = True, autofill: bool = True, validate: bool = True) -> WorkflowResult:
     api = client.connectors
 
     # 1. installed?
@@ -359,8 +362,22 @@ def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, con
         run.next("setup_connector(...)", "call again once those are fixed", 2)
         return run.result("blocked")
 
-    existing = {c.name for c in api.configurations(connector)}
-    action = "update" if config_name in existing else "create"
+    # A configuration named here is overwritten (the result says so) unless exist_ok is false; config_id
+    # names the one to update in place, and its own name is kept unless config_name gives a new one.
+    cfgs = list(api.configurations(connector))
+    by_id = [c for c in cfgs if str(c.config_id) == str(config_id)] if config_id else []
+    if config_id and not by_id:
+        run.unknown(f"{connector!r} has no configuration with id {config_id!r}; nothing was written")
+        run.next(f"setup_connector(connector='{connector}', config_name=...)", "name the configuration instead", 2)
+        return run.result("blocked")
+    config_name = config_name or (str(by_id[0].name) if by_id else "Default")
+    existing = {c.name for c in cfgs}
+    was_default = any(bool(getattr(c, "default", False)) for c in by_id)
+    action = "update" if (config_id or config_name in existing) else "create"
+    if action == "update" and exist_ok is False:
+        run.unknown(f"a configuration named {config_name!r} already exists on {connector!r}; nothing was written "
+                    "(exist_ok=false refuses to overwrite it)")
+        return run.result("blocked")
     run.data.update({"connector": connector, "config_name": config_name, "action": action,
                      "destination_hosts": sorted({h for h in dest.values() if h}), "fields": fields, "secrets": {k: f"from {w}" for k, w in sources.items()}})
     if check_only:
@@ -376,12 +393,18 @@ def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, con
     try:
         # A connector's FIRST configuration becomes its default (as the UI's form does): with none marked default, every
         # version-less run and healthcheck fails "Could not find a configuration matching ... the default configuration".
-        api.upsert_configuration(connector, config, name=config_name,
-                                 version=version or None, default=make_default or not existing)
+        default = make_default or was_default or not existing
+        if config_id:
+            api.update_configuration(connector, config_id, config, name=config_name, default=default,
+                                     agent=agent or None, validate=validate, autofill=autofill,
+                                     version=version or None)
+        else:
+            api.upsert_configuration(connector, config, name=config_name, version=version or None,
+                                     default=default, agent=agent or None, validate=validate, autofill=autofill)
     except Exception as exc:  # noqa: BLE001
         run.evidence("op", f"{action} configuration {config_name}", redact(exc), ok=False)
         run.unknown(redact(f"saving the configuration failed: {exc}"))
-        run.next(f"validate_connector_config(connector='{connector}', ...)",
+        run.next(f"setup_connector(connector='{connector}', check_only=true, ...)",
                  "check the field values against the connector's schema", 1)
         return run.result("blocked")
     wev = run.evidence("op", f"{action} configuration {config_name}",

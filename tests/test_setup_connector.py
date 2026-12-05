@@ -53,10 +53,15 @@ class FakeConnectors:
     def configurations(self, connector):
         return [SimpleNamespace(name=n) for n in self.existing]
 
-    def upsert_configuration(self, connector, config, *, name, version=None, default=False):
+    def upsert_configuration(self, connector, config, *, name, version=None, default=False, agent=None,
+                             validate=True, autofill=True):
         if self.save_error:
             raise RuntimeError(self.save_error)
         self.saved.append((connector, dict(config), name, default))
+
+    def update_configuration(self, connector, config_id, config, *, name, default=False, agent=None,
+                             validate=True, autofill=True, version=None):
+        self.updated = getattr(self, "updated", []) + [(config_id, dict(config), name, default)]
 
     def healthcheck(self, connector, config=None):
         return SimpleNamespace(status=self.health[0], message=self.health[1])
