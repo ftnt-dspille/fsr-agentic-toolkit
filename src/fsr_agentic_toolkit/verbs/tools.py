@@ -704,7 +704,15 @@ def _h_list_playbook_runs(client, *, playbook=None, limit=20, status=None, compa
 
 
 def _h_get_playbook_run(client, *, run_pk) -> Any:
-    return to_jsonable(client.playbooks.get_execution(run_pk))
+    # The step detail carries each step's output, so a connector step that "finished" with a 401 in its data is
+    # visible here; step_digest lists the steps compactly (name, status, connector, error, HTTP status).
+    from ..workflows.run_view import run_summary
+
+    full = client.playbooks.get_execution(run_pk, step_detail=True)
+    out = to_jsonable(full)
+    if isinstance(out, dict):
+        out["step_digest"] = run_summary(full)["digest"]
+    return out
 
 
 def _investigation_out(task_id, status, result=None, *, waited=None, timeout=None) -> dict[str, Any]:
@@ -3085,8 +3093,9 @@ _TOOLS = _TOOLS + WORKFLOW_SPECS
 from ..dashboard_tools import DASHBOARD_SPECS
 from ..query_tools import QUERY_SPECS
 from ..widget_tools import WIDGET_SPECS
+from .diagnosis_tools import DIAGNOSIS_SPECS
 
-_TOOLS = _TOOLS + WIDGET_SPECS + QUERY_SPECS + DASHBOARD_SPECS
+_TOOLS = _TOOLS + WIDGET_SPECS + QUERY_SPECS + DASHBOARD_SPECS + DIAGNOSIS_SPECS
 
 #: Registry keyed by tool name, plus hidden back-compat aliases (former names
 #: after a rename). Advertising iterates _TOOLS, never REGISTRY, so an alias
