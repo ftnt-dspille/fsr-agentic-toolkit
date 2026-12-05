@@ -109,8 +109,10 @@ def test_describe_module_filters():
 
     assert [f["name"] for f in tools._h_describe_module(C(), module="alerts", match="ip")["fields"]] == ["sourceIp"]
     assert [f["name"] for f in tools._h_describe_module(C(), module="alerts", required_only=True)["fields"]] == ["name"]
+    # compact keeps the picklist's name, so a picklist field says which list it is bound to
     assert tools._h_describe_module(C(), module="alerts", match=["sever"], compact=True)["fields"] == [
-        {"name": "severity", "title": "Severity", "type": "picklists", "required": False}]
+        {"name": "severity", "title": "Severity", "type": "picklists", "required": False,
+         "picklist_name": "Severity"}]
     assert len(tools._h_describe_module(C(), module="alerts")["fields"]) == 3
 
 

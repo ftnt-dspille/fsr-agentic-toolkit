@@ -13,8 +13,16 @@ from urllib.parse import quote
 from fsr_playbooks.mcp_server import _shared
 from fsr_playbooks.mcp_server._record_lookup import live_request
 
+from ..verbs.admin_tools import caller_roles, module_access
 from . import access as A
 from .result import WorkflowResult, WorkflowRun
+
+
+def _permissions(client: Any, module: str, roles: list[str] | None) -> dict[str, Any]:
+    """create/update/delete for the caller on ``module``, from the roles' module permissions."""
+    got = module_access(client, module, roles)
+    return {k: (None if got.get(k) is None else bool(got[k])) for k in ("read", "create", "update", "delete")} | {
+        "granted_by": got.get("granted_by")}
 
 _PICKLIST_VALUES = 5  # picklist fields per module whose values are listed
 _ALL_FIELDS_UP_TO = 30  # a module with more fields shows only the goal's and the required ones
@@ -132,6 +140,7 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
                     "list_modules lists every module, survey_box(modules=[...]) describes some")
         run.next("list_modules()", "every module on the box, by display name and API type", 2)
 
+    roles_for_access = caller_roles(client) if modules else None
     for module in modules or []:
         if not A._IDENT.fullmatch(module or ""):
             run.unknown(f"{module!r} is not a module name")
@@ -184,8 +193,19 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
                      else "update_record(...)", A.fix_for(acc), 3)
         else:
             run.unknown(f"{module}: read access could not be determined (HTTP {code})")
-        # Create permission needs a write to prove; provision_module does that.
-        info["access"]["create"] = "not probed (provision_module verifies it)"
+        # create/update/delete come from the caller's roles' module permissions (read, never written).
+        perm = _permissions(client, module, roles_for_access)
+        info["access"].update({k: perm[k] for k in ("create", "update", "delete")})
+        if perm["granted_by"] is not None:
+            info["access"]["granted_by"] = perm["granted_by"]
+            run.evidence("permission", f"roles -> {module}",
+                         f"create={perm['create']} update={perm['update']} delete={perm['delete']} "
+                         f"via {', '.join(perm['granted_by']) or 'no role'}")
+            missing = [k for k in ("create", "update") if perm[k] is False]
+            if missing:
+                run.finding(f"the caller cannot {' or '.join(missing)} {module} records (its roles grant "
+                            f"{', '.join(k for k in ('read', 'create', 'update', 'delete') if info['access'].get(k)) or 'nothing'}); "
+                            f"an admin grants it in Settings > Roles", [acc_ev], "high")
         run.data["modules"][module] = info
 
     if connectors:

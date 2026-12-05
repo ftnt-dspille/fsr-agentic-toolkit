@@ -79,11 +79,13 @@ def _orient(*, goal: str = "", modules: list | None = None, fresh: bool = False)
 
 def _provision_module(*, module: str, label: str = "", plural: str = "",
                       fields: list | None = None, roles: list | None = None,
-                      probe_record: dict | None = None, check_only: bool = False):
+                      probe_record: dict | None = None, check_only: bool = False,
+                      timeout: float = 600.0, picklists: dict | None = None):
     from .workflows.provision import provision_module
 
     return provision_module(module, label=label, plural=plural, fields=fields, roles=roles,
-                            probe_record=probe_record, check_only=check_only)
+                            probe_record=probe_record, check_only=check_only, timeout=timeout,
+                            picklists=picklists)
 
 
 def _repair_playbook(*, follow_up: str, yaml_text: str):
@@ -123,12 +125,13 @@ def _run_playbook_yaml(*, yaml_text: str, playbook: str = "", inputs: dict | Non
 
 def _setup_connector(*, connector: str, config_name: str = "Default", fields: dict | None = None,
                      secrets: dict | None = None, version: str = "", make_default: bool = False,
-                     install: bool = False, check_only: bool = False, healthcheck: bool = True):
+                     install: bool = False, check_only: bool = False, healthcheck: bool = True,
+                     delete: bool = False):
     from .workflows.connector_setup import setup_connector
 
     return setup_connector(connector, config_name=config_name, fields=fields, secrets=secrets,
                            version=version, make_default=make_default, install=install,
-                           check_only=check_only, healthcheck=healthcheck)
+                           check_only=check_only, healthcheck=healthcheck, delete=delete)
 
 
 _STR = {"type": "string"}
@@ -156,7 +159,9 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "(module + uuid) and the field values the write should have set; any mismatch makes the "
         "result partial, naming the field. Use after create_record / update_record / a run.",
         _obj({"module": _STR, "uuid": _STR,
-              "fields": {"type": "object", "description": "field -> expected value"},
+              "fields": {"type": "object", "description": "field -> expected value. A picklist value may be its label, "
+                         "or {'@id': <item IRI>, 'itemValue': <label it had>} to compare by item: a same item under a "
+                         "new label is reported as 'value renamed'."},
               "assertions": {"type": "array", "items": {"type": "object"}}}),
         _wf(_verify_effect),
         workflow=True,
@@ -179,17 +184,28 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "Create a usable custom module in ONE call. Do NOT hand-roll create_module + publish + "
         "create_record + a role grant -- this does all of it and proves it: create, publish (only "
         "when nothing else is staged; a publish already in flight is waited out and reported, so "
-        "you never sleep or poll), grant the role(s), then verify the caller can read and create "
-        "there. check_only=true writes nothing and names the break (unpublished, role, team) and the fix.",
+        "you never sleep or poll), grant the role(s) (a role that already has the access is left alone, "
+        "so a re-run finishes what an interrupted call missed), then verify the caller can read and "
+        "create there. A field whose picklist name does not exist is refused before anything is written "
+        "(or pass picklists={name: [values]} to create it). check_only=true writes nothing, needs no confirm, and names the break "
+        "(unpublished, role, team) and the fix.",
         _obj({"module": {**_STR, "description": "Module type, lowercase_with_underscores."},
               "label": _STR, "plural": _STR,
               "fields": {"type": "array", "items": {"type": "object"},
-                         "description": "[{name, type[, picklist][, required][, label]}]"},
+                         "description": "[{name, type[, picklist][, required][, label]}]; picklist is a "
+                                        "list of values (created) or the name of an existing picklist"},
               "roles": _STRS, "probe_record": {"type": "object"},
-              "check_only": {"type": "boolean"}}, ["module"]),
+              "check_only": {"type": "boolean"},
+              "picklists": {"type": "object",
+                            "description": "{picklist name: [values]}: creates each picklist that does not exist "
+                                           "yet (an existing one is left as it is) so the fields can bind to it."},
+              "timeout": {"type": "number",
+                          "description": "Seconds to wait for the publish (default 600; the call may take "
+                                         "that plus a settle)."}}, ["module"]),
         _wf(_provision_module),
         mutating=True,
         destructive=True,
+        read_only_when="check_only",
         workflow=True,
     ),
     ToolSpec(
@@ -275,7 +291,8 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "FortiSOAR. A literal value for a secret field is refused. Only variables named "
         "FSR_SECRET_<CONNECTOR>__* resolve, and only for that connector; {'file': '<connector>/<name>'} "
         "reads a file inside $FSR_SECRETS_DIR. The "
-        "result names where each secret came from and never contains it. check_only=true "
+        "result names where each secret came from and never contains it. delete=true removes the named "
+        "configuration and its credentials instead (confirm=true). check_only=true "
         "validates the fields and resolves the references without writing. install=true "
         "installs from Content Hub when the connector is missing and needs confirm_install=true. A configuration with the "
         "same config_name is overwritten, and the result says so.",
@@ -290,10 +307,16 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "install": {"type": "boolean", "description": "Install from Content Hub if missing (also needs confirm_install=true)."},
               "confirm_install": {"type": "boolean", "description": "Required with install=true: installing runs third-party code on the box."},
               "check_only": {"type": "boolean", "description": "Validate and resolve; write nothing."},
-              "healthcheck": {"type": "boolean", "description": "Check reachability after saving (default true)."}},
+              "healthcheck": {"type": "boolean", "description": "Check reachability after saving (default true)."},
+              "delete": {"type": "boolean",
+                         "description": "Delete the configuration named config_name (its saved credentials go with it) "
+                                        "instead of saving one. Needs confirm=true. The connector stays installed."},
+              "confirm": {"type": "boolean",
+                          "description": "Required with delete=true: a configuration and its credentials are removed."}},
              ["connector"]),
         _wf(_setup_connector),
         mutating=True,
+        confirm_when="delete",
         workflow=True,
     ),
 )

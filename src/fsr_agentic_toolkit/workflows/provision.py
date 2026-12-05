@@ -70,10 +70,46 @@ def _schema_fields(client: Any, module: str) -> list[dict] | None:
     return out
 
 
+def _missing_picklists(client: Any, fields: list[dict] | None) -> list[tuple[str, str]]:
+    """``(field, picklist)`` for each field bound by name to a picklist that does not exist.
+
+    pyfsr binds a string ``picklist`` to the named list without checking it, so a typo
+    or an uncreated list made a field that silently accepted no values."""
+    missing = []
+    picklists = getattr(client, "picklists", None)
+    if picklists is None:
+        return missing
+    for f in fields or []:
+        pl = f.get("picklist") if isinstance(f, dict) else None
+        if not isinstance(pl, str) or not pl.strip():
+            continue
+        if picklists.get_picklist(pl) is None:
+            missing.append((str(f.get("name")), pl))
+    return missing
+
+
+_FULL_ACCESS = ("canRead", "canCreate", "canUpdate", "canDelete")
+
+
+def _already_granted(role_api: Any, role: str, module: str) -> bool:
+    """True when ``role`` already has read, create, update and delete on ``module`` (read, not written)."""
+    try:
+        perms = role_api.module_permissions(role)
+    except Exception:  # noqa: BLE001 - an unreadable role is granted again, which is harmless
+        return False
+    for p in perms:
+        d = dict(p) if not isinstance(p, dict) else p
+        mod = d.get("module")
+        mtype = (mod.get("type") or mod.get("name")) if isinstance(mod, dict) else None
+        if mtype == module and all(d.get(k) is True for k in _FULL_ACCESS):
+            return True
+    return False
+
+
 def provision_module(module: str, label: str = "", plural: str = "",
                      fields: list[dict] | None = None, roles: list[str] | None = None,
-                     probe_record: dict | None = None, check_only: bool = False
-                     ) -> WorkflowResult:
+                     probe_record: dict | None = None, check_only: bool = False,
+                     timeout: float = 600.0, picklists: dict[str, list[str]] | None = None) -> WorkflowResult:
     run = WorkflowRun("provision_module")
     run.data["module"] = module
     if not A._IDENT.fullmatch(module or ""):
@@ -86,6 +122,27 @@ def provision_module(module: str, label: str = "", plural: str = "",
         run.unknown("this client cannot administer modules (no modules_admin); "
                     "run with a pyfsr client against the box")
         return run.result("blocked")
+
+    # picklists={name: [values]} creates the lists it names (an existing one is left alone) before the
+    # fields bind to them; any other missing list refuses the whole call before a write.
+    wanted = {str(k): [str(v) for v in vals] for k, vals in (picklists or {}).items()}
+    for name, vals in wanted.items():
+        if not name.strip() or not vals or not all(v.strip() for v in vals):
+            run.unknown(f"picklists[{name!r}] needs a name and a non-empty list of values")
+            return run.result("blocked")
+    missing = [(f, pl) for f, pl in _missing_picklists(client, fields) if pl not in wanted]
+    if missing:
+        names = "; ".join(f"{f!r} -> {pl!r}" for f, pl in missing)
+        run.finding(f"not creating {module}: field(s) bound to a picklist that does not exist: {names}",
+                    [run.evidence("schema", "picklists", names)], "high")
+        run.next(f"provision_module(module='{module}', picklists={{{missing[0][1]!r}: [...values]}}, ...)",
+                 "name each missing picklist with its values so this call creates it, or fix the picklist name",
+                 3)
+        return run.result("blocked")
+    if wanted and not check_only:
+        for name, vals in wanted.items():
+            _pl, created = client.picklists.get_or_create_picklist(name, options=vals)
+            run.evidence("schema", f"picklist {name}", "created" if created else "already existed; values unchanged")
 
     published = bool(admin.is_published(module))
     staged = admin.get_staging(module) is not None
@@ -131,7 +188,7 @@ def provision_module(module: str, label: str = "", plural: str = "",
         progress: list[str] = []
         try:
             try:
-                admin.publish(progress=progress.append)
+                admin.publish(timeout=timeout, progress=progress.append)
             except TypeError:  # a pyfsr without the progress callback
                 admin.publish()
         except TimeoutError as exc:
@@ -153,6 +210,11 @@ def provision_module(module: str, label: str = "", plural: str = "",
         if role_api is None:
             run.unknown("this client cannot change roles (no roles API)")
             break
+        if _already_granted(role_api, role, module):
+            # A re-run after an interrupted call finishes only what is missing.
+            run.finding(f"{role!r} already has read/create/update/delete on {module} (nothing to grant)",
+                        [run.evidence("permission", f"{role} -> {module}", "already granted")], "high")
+            continue
         try:
             role_api.grant_module_permissions(role, module=module, can_execute=False)
             run.finding(f"granted {role!r} read/create/update/delete on {module}",

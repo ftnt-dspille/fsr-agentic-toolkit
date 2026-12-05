@@ -161,7 +161,8 @@ def setup_connector(connector: str, *, config_name: str = "Default",
                     fields: dict | None = None, secrets: dict | None = None,
                     version: str = "", make_default: bool = False,
                     install: bool = False, check_only: bool = False,
-                    healthcheck: bool = True, confirm_install: bool = False) -> WorkflowResult:
+                    healthcheck: bool = True, confirm_install: bool = False,
+                    delete: bool = False) -> WorkflowResult:
     run = WorkflowRun("setup_connector")
     redact = _Redactor()
     fields, secrets = dict(fields or {}), dict(secrets or {})
@@ -169,12 +170,69 @@ def setup_connector(connector: str, *, config_name: str = "Default",
     if client is None:
         run.unknown("no FortiSOAR instance is configured")
         return run.result("blocked")
+    if delete:
+        # Removes one named configuration and its saved credentials; the connector stays installed.
+        # The tool's confirm gate (confirm_when="delete") has already run.
+        return _delete_configuration(run, client, connector, config_name)
     try:
         return _setup(run, redact, client, connector, config_name, fields, secrets,
                       version, make_default, install, check_only, healthcheck, confirm_install)
     except Exception as exc:  # noqa: BLE001 - never raise; never leak a value in the text
         run.unknown(redact(f"{type(exc).__name__}: {exc}"))
         return run.result("blocked")
+
+
+def _delete_configuration(run: WorkflowRun, client: Any, connector: str, config_name: str) -> WorkflowResult:
+    api = client.connectors
+    try:
+        cid = api.resolve_config(connector, config_name or None)
+    except Exception as exc:  # noqa: BLE001 - an unknown name is a refusal, not a crash
+        run.unknown(f"{connector!r} has no configuration named {config_name!r}: {exc}")
+        return run.result("blocked")
+    if not cid:
+        run.unknown(f"{connector!r} has no configuration named {config_name!r}")
+        return run.result("blocked")
+    api.delete_configuration(cid)
+    ev = run.evidence("op", f"delete configuration {config_name} on {connector}", f"config_id={cid}")
+    run.finding(f"deleted configuration {config_name!r} of {connector!r} (its saved credentials went with it); "
+                "the connector stays installed", [ev], "high")
+    return run.result()
+
+
+def _flatten_schema(rows: list[dict], parent: str | None = None, option: Any = None) -> dict[str, dict]:
+    """The configuration fields by name, including the sub-fields an ``onchange`` option reveals.
+
+    ``onchange`` maps a controlling field's option (or "true"/"false" for a checkbox) to the fields that
+    appear when it is chosen (generic-http's basic_username/basic_password appear under its auth type).
+    Those were missing from the schema, so a valid value was refused as "has no field". Each revealed
+    field carries ``revealed_by={parent: option}``."""
+    out: dict[str, dict] = {}
+    for f in rows:
+        name = f.get("name")
+        if not name:
+            continue
+        item = dict(f)
+        if parent is not None:
+            item["revealed_by"] = {parent: option}
+        out.setdefault(name, item)
+        onchange = f.get("onchange")
+        if isinstance(onchange, dict):
+            for opt, subs in onchange.items():
+                subs = [x if isinstance(x, dict) else getattr(x, "model_dump", dict)() for x in (subs or [])]
+                for name_, sub in _flatten_schema(subs, name, opt).items():
+                    out.setdefault(name_, sub)
+    return out
+
+
+def _definition_has_schema(api: Any, connector: str, version: str) -> bool:
+    """True when the connector's definition came back with a configuration schema, even an empty one."""
+    try:
+        defn = api.definition(connector, version=version or None)
+    except Exception:  # noqa: BLE001 - an unreadable definition is a read failure
+        return False
+    # a typed ConfigSchema (fields=[]) or a dict: present is what counts, not its length
+    schema = defn.get("config_schema") if isinstance(defn, dict) else getattr(defn, "config_schema", None)
+    return schema is not None
 
 
 def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, config_name: str,
@@ -217,12 +275,13 @@ def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, con
         # pyfsr returns ConfigSchemaField models, not dicts; keep dict access either way
         rows = [f if isinstance(f, dict) else f.model_dump()
                 for f in api.config_schema(connector, version=version or None)]
-        return {f["name"]: f for f in rows if f.get("name")}
+        return _flatten_schema(rows)
 
-    # The library answers [] when the definition read fails (a busy box), which would read as
-    # "this connector has no such field". Retry once, then say it was a read failure.
+    # The library answers [] both when the definition read fails (a busy box) and when the connector
+    # has no configuration fields at all. Retry once; an empty answer is a failed read only when the
+    # definition itself did not come back with a config_schema.
     schema = read_schema() or read_schema()
-    if not schema:
+    if not schema and not _definition_has_schema(api, connector, version):
         run.unknown(f"could not read {connector!r}'s configuration schema (the box may be busy, "
                     "or that version is not installed); nothing was written")
         run.next(f"setup_connector(connector='{connector}', ...)", "retry in a moment", 2)
@@ -276,10 +335,20 @@ def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, con
         if k in schema and not _is_secret_field(k, schema):
             problems.append(f"{k!r} is not a secret field; pass it in fields= as a plain value")
 
-    # 5. required fields with no default
+    # 5. required fields with no default; a field revealed by an onchange option is required only
+    # when its controlling field is set to that option
     given = {*fields, *resolved}
+
+    def _active(name: str, f: dict) -> bool:
+        rb = f.get("revealed_by")
+        if not rb:
+            return True
+        (parent, option), = rb.items()
+        current = fields.get(parent, (schema.get(parent) or {}).get("value"))
+        return str(current).lower() == str(option).lower()
+
     missing = [n for n, f in schema.items()
-               if f.get("required") and n not in given and f.get("value") in (None, "")]
+               if f.get("required") and _active(n, f) and n not in given and f.get("value") in (None, "")]
     for n in missing:
         how = "secrets={'" + n + "': {'env': 'FSR_SECRET_<CONNECTOR>__<FIELD>'}}" if _is_secret_field(n, schema) \
             else f"fields={{'{n}': <value>}}"

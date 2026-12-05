@@ -16,6 +16,14 @@ connectors. Then `healthcheck_connector` on each configured connector,
 result that shows it. Nothing here needs an approval; if you are asked to approve a
 change during a survey, something is wrong.
 
+## Find the operation before you use it
+
+A connector does not necessarily have the lookup you expect. Before a playbook calls
+one, run `list_connector_operations(connector=...)` on this box and use an operation it
+lists by name. Live example: VirusTotal on 8.0.1 has no domain-reputation operation, so
+a domain lookup must use the one it has (or another connector) instead of guessing.
+If the operation you need is missing, say so; do not reuse a similar name.
+
 ## Record forensics
 
 `get_record_history(module, ref)` merges audit rows and playbook runs;
