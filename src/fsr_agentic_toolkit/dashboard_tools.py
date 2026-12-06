@@ -9,6 +9,7 @@ no presets: read a tile that exists with ``get_dashboard`` (full) and reuse its 
 """
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from pyfsr.layout import Layout
@@ -50,8 +51,39 @@ def _h_get_dashboard(client, *, dashboard: str, kind: str = "dashboard", full: b
     return out
 
 
-def _h_create_dashboard(client, *, name: str, rows: list[dict[str, Any]] | None = None, kind: str = "dashboard") -> Any:
-    return {**_summary(_api(client, kind).create(name, rows or [])), "created": True}
+def _tiles_as_rows(api, tiles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows from ``tiles`` entries: each copies the first tile of the dashboard it names (its type and settings, read on the
+    box, so no config is typed by the agent). Entries with the same ``row`` share one row, in order; others get a row each."""
+    rows: list[dict[str, Any]] = []
+    shared: dict[Any, dict[str, Any]] = {}
+    for t in tiles:
+        if not isinstance(t, dict) or not t.get("copy_from"):
+            raise ValueError("each tiles entry needs copy_from: the name or uuid of a dashboard whose first tile it copies")
+        src = api.get(str(t["copy_from"]))
+        found = list(Layout(src.config if isinstance(src.config, dict) else {}).tiles())
+        if not found:
+            raise ValueError(f"{t['copy_from']} has no tile to copy")
+        config = copy.deepcopy(found[0].widget.get("config") or {})
+        config.pop("wid", None)   # a copied wid would make two tiles share one id; each new tile gets its own
+        col = {"style": t.get("style") or "col-lg-12", "widgets": [{"type": found[0].type, "config": config}]}
+        key = t.get("row")
+        if key is not None and key in shared:
+            shared[key]["columns"].append(col)
+        else:
+            row = {"columns": [col]}
+            rows.append(row)
+            if key is not None:
+                shared[key] = row
+    return rows
+
+
+def _h_create_dashboard(client, *, name: str, rows: list[dict[str, Any]] | None = None, tiles: list[dict[str, Any]] | None = None,
+                        kind: str = "dashboard") -> Any:
+    api = _api(client, kind)
+    if not rows and not tiles:
+        raise ValueError("give tiles (the easy way: copy each tile from its own dashboard) or rows (a full layout)")
+    all_rows = list(rows or []) + (_tiles_as_rows(api, tiles) if tiles else [])
+    return {**_summary(api.create(name, all_rows)), "created": True}
 
 
 def _h_update_dashboard(client, *, dashboard: str, actions: list[dict[str, Any]], kind: str = "dashboard") -> Any:
@@ -81,6 +113,11 @@ def _h_update_view_layout(client, *, template: str, actions: list[dict[str, Any]
 
 
 _TILE = {"type": "object", "properties": {"type": {"type": "string"}, "config": {"type": "object"}}, "required": ["type"]}
+_TILE_FROM = {"type": "object", "properties": {
+    "copy_from": {"type": "string", "description": "Name or uuid of the dashboard whose first tile this copies."},
+    "style": {"type": "string", "description": "Column width, e.g. col-lg-6 (two per row) or col-lg-12 (default)."},
+    "row": {"type": "integer", "description": "Tiles with the same number share one row. Leave out for one tile per row."}},
+    "required": ["copy_from"]}
 _COLUMN = {"type": "object", "properties": {"style": {"type": "string", "description": "e.g. col-lg-6 (12 columns wide)"},
                                              "widgets": {"type": "array", "items": _TILE}}}
 _ACTIONS = ("rename {name}; add_row {columns, index?}; remove_row {wid}; move_row {wid, index}; "
@@ -109,10 +146,12 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "create_dashboard",
-        "Create a dashboard (or report) of rows of columns of tiles. Every tile gets a wid. A tile is {type, config}: a "
-        "built-in type such as 'cardCount' (copy its config from get_dashboard full=true on one that has it) or an "
-        "installed widget as '<name>-<version>'. Refuses a name that already exists.",
+        "Create a dashboard (or report) with the tiles you name, each copied from an existing dashboard's tile. Give "
+        "tiles: one entry per tile, {copy_from: the dashboard it is on, style: col-lg-6 for half width, row: a number "
+        "to share a row with the other tiles that have that number}. Refuses a name that already exists. Rows (a full "
+        "layout of {type, config} tiles) is the advanced form: copy a config with get_dashboard full=true.",
         _obj({"name": {"type": "string"}, "kind": _KIND,
+              "tiles": {"type": "array", "items": _TILE_FROM},
               "rows": {"type": "array", "items": {"type": "object", "properties": {"columns": {"type": "array", "items": _COLUMN}}}}},
              ["name"]),
         _h_create_dashboard,
