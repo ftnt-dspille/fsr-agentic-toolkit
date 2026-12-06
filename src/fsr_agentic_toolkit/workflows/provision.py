@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from fsr_playbooks.mcp_server import _shared
+from fsr_playbooks.mcp_server._record_lookup import live_request
 
 from . import access as A
 from .result import WorkflowResult, WorkflowRun
@@ -246,7 +247,60 @@ def provision_module(module: str, label: str = "", plural: str = "",
         run.finding(f"the caller cannot create {module} records: {cacc} "
                     f"(HTTP {ccode}). Fix: {A.fix_for(cacc) or 'check the probe record fields'}",
                     [cev], "high")
-    usable = acc == "ok" and cacc == "ok"
+    # 5. a playbook write. The grants above were checked as the caller; a playbook writes as the playbook
+    # engine, which is another caller, so only a run proves it can write.
+    pacc, _pdetail = _probe_playbook_write(run, module, record, client)
+    usable = acc == "ok" and cacc == "ok" and pacc != "refused"
     if usable:
         run.next("build_playbook(...)", f"{module} is ready for automation", 1)
     return run.result("answered" if usable else "partial")
+
+
+def _probe_yaml(module: str, record: dict) -> str:
+    """A one-step playbook: start, then create one probe record in ``module``."""
+    import yaml
+
+    name = f"provision probe {module}"
+    doc = {"collection": name, "visible": True, "playbooks": [{"name": name, "steps": [
+        {"name": "Start", "type": "start", "next": "Write probe"},
+        {"name": "Write probe", "type": "create_record", "module": module, "fields": record},
+    ]}]}
+    return yaml.safe_dump(doc, sort_keys=False)
+
+
+def _probe_playbook_write(run: WorkflowRun, module: str, record: dict, client: Any) -> tuple[str, str]:
+    """Run the probe playbook once and remove the record it created. Returns ``(access, detail)``:
+    ``ok`` (the write landed), ``refused`` (the playbook's write was denied: a 403 on the module, so the
+    playbook engine's role lacks access) or ``unknown`` (the probe could not run or finish)."""
+    import re
+
+    from ..workflows.run import run_playbook_yaml  # lazy: the run workflow imports the debug workflow
+
+    rr = run_playbook_yaml(_probe_yaml(module, record), cleanup=True, timeout=120)
+    data = rr.to_tool().get("data") or {}
+    steps = (data.get("run") or {}).get("steps") or []
+    write = next((s for s in steps if s.get("name") == "Write probe"), {}) or {}
+    text = " ".join(str(s.get("result") or s.get("error") or "") for s in steps)
+    status = (data.get("run") or {}).get("status")
+    created = re.search(rf"/api/3/{re.escape(module)}/([0-9a-f-]{{36}})", text)
+    if created:
+        try:
+            live_request("delete", client, f"{client.base_url}/api/3/{module}/{created.group(1)}")
+        except Exception as exc:  # noqa: BLE001 -- a leftover probe record is reported, not hidden
+            run.unknown(f"the playbook probe record {created.group(1)} in {module} was not removed: {exc}")
+    if status == "finished" and write.get("status") == "finished" and created:
+        ev = run.evidence("playbook", f"probe playbook -> {module}", "Write probe finished; the record was written")
+        run.finding(f"a playbook can write to {module} (probe run finished; probe record removed)", [ev], "high")
+        return "ok", "finished"
+    refused = bool(re.search(r"\b403\b|Access Denied", text))
+    if refused:
+        ev = run.evidence("permission", f"playbook -> {module}", "403 Access Denied on the probe's write")
+        run.finding(f"a playbook cannot write to {module}: its write was refused (403). Fix: "
+                    f"{A.PLAYBOOK_GRANT_FIX.format(module=module)} (grants the playbook engine's role "
+                    "the module)", [ev], "high")
+        run.next(A.PLAYBOOK_GRANT_FIX.format(module=module),
+                 "grant the playbook runtime role on the module, then run provision_module again", 3)
+        return "refused", text[:200]
+    run.unknown(f"the playbook write probe did not finish for {module} (run {status or 'unknown'}): "
+                f"{text[:200] or 'no step output'}")
+    return "unknown", text[:200]

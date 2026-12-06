@@ -456,6 +456,18 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
             connector_route = _connector_route(conn, cls, str(failing_step), output_status_code(failing_rec or {}))
     if connector_route:
         _route_connector(run, connector_route, run_ev)
+    elif failing_step:
+        # A playbook's own write to a module refused with 403: the playbook engine's role has no grant there.
+        from . import access as A
+
+        denied = A.denied_module(error or (step_error(failing_rec) if failing_rec else None))
+        if denied:
+            ev = run.evidence("step", str(failing_step), f"403 Access Denied on a write to /api/3/{denied}/")
+            fix = A.PLAYBOOK_GRANT_FIX.format(module=denied)
+            run.finding(f"The step {failing_step!r} was refused (403) writing to module {denied!r}: the playbook "
+                        f"engine's role has no access to it. Fix: {fix}", [ev, run_ev], "high")
+            run.next(fix, f"grant the playbook runtime role ({A.PLAYBOOK_RUNTIME_ROLE!r}) on {denied}, then "
+                          "re-run the playbook", 3)
 
     by_key = _connector_ops_by_key(yaml_text)
     bad = [d for d in (raw.get("step_diagnostics") or [])

@@ -1833,6 +1833,22 @@ def _h_create_module(
 DELETE_MODULE_CEILING_S = 240.0
 
 
+def _delete_readback(client, module, report) -> Any:
+    """The delete's report plus a read-back of what it left: the navigation entry and the module itself.
+
+    pyfsr drops the nav entry only when it publishes, so an entry still there is removed here and read
+    again. ``nav_removed`` is True only when the read-back finds no entry for the module."""
+    out = dict(to_jsonable(report) or {})
+    nav_found = client.app_config.find_navigation_item(module=module) is not None
+    if nav_found:
+        client.app_config.remove_navigation_item(module=module, missing_ok=True)
+    out["nav_entry_found"] = nav_found
+    out["nav_removed"] = client.app_config.find_navigation_item(module=module) is None
+    out["module_gone"] = (not client.modules_admin.is_published(module)
+                          and client.modules_admin.get_staging(module) is None)
+    return out
+
+
 def _h_delete_module(
     client,
     *,
@@ -1846,11 +1862,14 @@ def _h_delete_module(
     import concurrent.futures as _cf
 
     def _run() -> Any:
+        # remove_from_nav: pyfsr's default is False, so without it the module's navigation entry was left
+        # behind (live: nav_removed came back None and the entry still resolved after the delete).
         return client.modules_admin.delete_module(
             module,
             detach_relationships=detach_relationships,
             drop_orphan_tables=drop_orphan_tables,
             publish=publish,
+            remove_from_nav=True,
             timeout=min(float(timeout), DELETE_MODULE_CEILING_S),
             poll_interval=poll_interval,
         )
@@ -1860,7 +1879,7 @@ def _h_delete_module(
     pool = _cf.ThreadPoolExecutor(max_workers=1, thread_name_prefix="delete-module")
     fut = pool.submit(_run)
     try:
-        return fut.result(timeout=DELETE_MODULE_CEILING_S)
+        return _delete_readback(client, module, fut.result(timeout=DELETE_MODULE_CEILING_S))
     except _cf.TimeoutError:
         return {"error": {
             "type": "TimeoutError",

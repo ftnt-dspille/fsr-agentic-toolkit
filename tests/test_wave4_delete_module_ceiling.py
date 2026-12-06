@@ -22,6 +22,11 @@ def test_a_hung_delete_returns_a_bounded_unknown_state(monkeypatch):
 
 
 def test_a_quick_delete_returns_its_report():
-    client = SimpleNamespace(modules_admin=SimpleNamespace(
-        delete_module=lambda module, **k: {"module": module, "published": True}))
-    assert T._h_delete_module(client, module="m") == {"module": "m", "published": True}
+    client = SimpleNamespace(
+        modules_admin=SimpleNamespace(delete_module=lambda module, **k: {"module": module, "published": True},
+                                      is_published=lambda module: False, get_staging=lambda module: None),
+        app_config=SimpleNamespace(find_navigation_item=lambda module=None, title=None: None,
+                                   remove_navigation_item=lambda **k: None))
+    out = T._h_delete_module(client, module="m")
+    assert out["module"] == "m" and out["published"] is True
+    assert out["nav_removed"] is True and out["module_gone"] is True
