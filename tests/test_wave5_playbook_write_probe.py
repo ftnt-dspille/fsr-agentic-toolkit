@@ -25,9 +25,13 @@ def _steps(write_status, result="", error=None):
     return [{"name": "Start", "status": "finished"}, write]
 
 
-def _probe(monkeypatch, result):
+def _probe(monkeypatch, result, *, ready_timeout=0.0):
     deleted = []
-    monkeypatch.setattr("fsr_agentic_toolkit.workflows.run.run_playbook_yaml", lambda *a, **k: result)
+    results = list(result) if isinstance(result, list) else None
+    monkeypatch.setattr("fsr_agentic_toolkit.workflows.run.run_playbook_yaml",
+                        lambda *a, **k: results.pop(0) if results else result)
+    monkeypatch.setattr(P, "PLAYBOOK_READY_TIMEOUT", ready_timeout)
+    monkeypatch.setattr(P, "PLAYBOOK_READY_POLL", 0.0)
     monkeypatch.setattr(P, "live_request", lambda method, client, url, **k: deleted.append((method, url)))
     client = SimpleNamespace(base_url="https://box")
     run = WorkflowRun("provision_module")
@@ -90,3 +94,14 @@ def test_debug_names_the_grant_when_a_playbook_write_is_refused(monkeypatch):
     findings = " ".join(f["claim"] for f in r.to_tool()["findings"])
     assert "refused (403)" in findings and f"'{MODULE}'" in findings
     assert any("Playbook Administrator" in n["action"] for n in r.to_tool()["next"])
+
+
+def test_a_403_right_after_publish_is_waited_out_when_the_engine_catches_up(monkeypatch):
+    err = f"Access Denied. URL: https://localhost/api/3/{MODULE}/{UUID} failed with status code 403"
+    refused = _run_result("failed", _steps("failed", error=err))
+    wrote = _run_result("finished", _steps("finished", result=f"{{'@id': '/api/3/{MODULE}/{UUID}'}}"))
+    (access, _), run, _ = _probe(monkeypatch, [refused, refused, wrote], ready_timeout=60.0)
+    assert access == "ok"
+    out = run.result("answered").to_tool()
+    assert any("playbook engine caught up" in f["claim"] for f in out["findings"])
+    assert not any("cannot write" in f["claim"] for f in out["findings"])

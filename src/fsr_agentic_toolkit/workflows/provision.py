@@ -268,31 +268,52 @@ def _probe_yaml(module: str, record: dict) -> str:
     return yaml.safe_dump(doc, sort_keys=False)
 
 
+PLAYBOOK_READY_TIMEOUT = 120.0
+PLAYBOOK_READY_POLL = 10.0
+
+
 def _probe_playbook_write(run: WorkflowRun, module: str, record: dict, client: Any) -> tuple[str, str]:
     """Run the probe playbook once and remove the record it created. Returns ``(access, detail)``:
     ``ok`` (the write landed), ``refused`` (the playbook's write was denied: a 403 on the module, so the
     playbook engine's role lacks access) or ``unknown`` (the probe could not run or finish)."""
     import re
+    import time
 
     from ..workflows.run import run_playbook_yaml  # lazy: the run workflow imports the debug workflow
 
-    rr = run_playbook_yaml(_probe_yaml(module, record), cleanup=True, timeout=120)
-    data = rr.to_tool().get("data") or {}
-    steps = (data.get("run") or {}).get("steps") or []
-    write = next((s for s in steps if s.get("name") == "Write probe"), {}) or {}
-    text = " ".join(str(s.get("result") or s.get("error") or "") for s in steps)
-    status = (data.get("run") or {}).get("status")
-    created = re.search(rf"/api/3/{re.escape(module)}/([0-9a-f-]{{36}})", text)
-    if created:
-        try:
-            live_request("delete", client, f"{client.base_url}/api/3/{module}/{created.group(1)}")
-        except Exception as exc:  # noqa: BLE001 -- a leftover probe record is reported, not hidden
-            run.unknown(f"the playbook probe record {created.group(1)} in {module} was not removed: {exc}")
+    # The probe is also the readiness gate: right after a publish and a grant, the playbook engine can still
+    # refuse the module for a short while. A refusal is retried until PLAYBOOK_READY_TIMEOUT, and only a
+    # refusal that outlasts it is reported as a missing grant.
+    started = time.monotonic()
+    attempts = 0
+    while True:
+        attempts += 1
+        rr = run_playbook_yaml(_probe_yaml(module, record), cleanup=True, timeout=120)
+        data = rr.to_tool().get("data") or {}
+        steps = (data.get("run") or {}).get("steps") or []
+        write = next((s for s in steps if s.get("name") == "Write probe"), {}) or {}
+        text = " ".join(str(s.get("result") or s.get("error") or "") for s in steps)
+        status = (data.get("run") or {}).get("status")
+        created = re.search(rf"/api/3/{re.escape(module)}/([0-9a-f-]{{36}})", text)
+        if created:
+            try:
+                live_request("delete", client, f"{client.base_url}/api/3/{module}/{created.group(1)}")
+            except Exception as exc:  # noqa: BLE001 -- a leftover probe record is reported, not hidden
+                run.unknown(f"the playbook probe record {created.group(1)} in {module} was not removed: {exc}")
+        refused = bool(re.search(r"\b403\b|Access Denied", text))
+        waited = time.monotonic() - started
+        if refused and waited < PLAYBOOK_READY_TIMEOUT:
+            time.sleep(PLAYBOOK_READY_POLL)
+            continue
+        break
+    if attempts > 1:
+        run.evidence("playbook", f"playbook readiness for {module}",
+                     f"{attempts} probe runs over {waited:.0f}s ({'ready' if not refused else 'still refused'})")
     if status == "finished" and write.get("status") == "finished" and created:
         ev = run.evidence("playbook", f"probe playbook -> {module}", "Write probe finished; the record was written")
-        run.finding(f"a playbook can write to {module} (probe run finished; probe record removed)", [ev], "high")
+        note = f" after {waited:.0f}s of 403s while the playbook engine caught up" if attempts > 1 else ""
+        run.finding(f"a playbook can write to {module} (probe run finished; probe record removed){note}", [ev], "high")
         return "ok", "finished"
-    refused = bool(re.search(r"\b403\b|Access Denied", text))
     if refused:
         ev = run.evidence("permission", f"playbook -> {module}", "403 Access Denied on the probe's write")
         run.finding(f"a playbook cannot write to {module}: its write was refused (403). Fix: "
