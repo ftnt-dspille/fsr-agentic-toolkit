@@ -154,6 +154,7 @@ def test_run_playbook_referenced_takes_inputs_and_does_not_wait_when_asked():
                    {"playbook": "Sample Run Playbook", "inputs": {"ip": "1.2.3.4"}, "wait": False})
     assert ("trigger", "pb-9", {"ip": "1.2.3.4"}) in pb.calls
     assert out["status"] == "started" and out["run_pk"] == "812"  # the pk is resolved; nothing was waited on
+    assert out["trigger"] == "manual" and out["trigger_step"] == "cybersponse.abstract_trigger"
     assert not any(c[0] in ("wait", "wait_for_task") for c in pb.calls)
 
 

@@ -882,9 +882,11 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
         raise ValueError(f"{connector} has no operation {operation!r}; "
                          + (f"closest: {', '.join(close)}; " if close else "")
                          + f"its operations: {', '.join(sorted(known)[:40])}")
+    meta = next((o for o in ops if o.get("operation") == operation), None) or {"operation": operation}
+    # A required input left out reaches the box as "Invalid params" with no name; name it here instead.
+    _refuse_missing_required(meta, connector, operation, params)
     # A read-only lookup (get_/search_/lookup_/list_ with no write verb) runs without confirm; anything
     # else (block, isolate, create, an unknown op) needs confirm=true after the user has seen the plan.
-    meta = next((o for o in ops if o.get("operation") == operation), None) or {"operation": operation}
     read_only, why = is_read_only_operation(operation, annotation=meta.get("annotation"),
                                             category=meta.get("category"))
     if not read_only and confirm is not True:
@@ -899,6 +901,18 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out
+
+
+def _refuse_missing_required(meta: dict, connector: str, operation: str, params) -> None:
+    """Name the unconditionally required inputs left out of ``params``, before the box is called.
+
+    The box answers a missing input with "Parameters X have either blank value or not provided" and no
+    hint at the name the agent should use; this raises the names instead."""
+    missing = [p for p in (meta or {}).get("required_params") or [] if (params or {}).get(p) in (None, "")]
+    if missing:
+        raise ValueError(f"{connector}.{operation} needs {missing} in params (required inputs). Pass them in "
+                         "params={...}; list_connector_operations(connector=..., operation=...) lists each "
+                         "input with its type and options.")
 
 
 def _h_lookup_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
@@ -924,6 +938,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
                        "run_connector_operation with confirm=true after the user agrees.",
             "tool": "lookup_connector_operation",
         }}
+    _refuse_missing_required(meta, connector, operation, params)
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out
 
@@ -972,40 +987,63 @@ _RUN_TERMINAL = frozenset({"finished", "failed", "error", "cancelled", "aborted"
 
 
 def _h_get_playbook_run(client, *, run_pk=None, playbook=None, playbook_uuid=None, since=None, wait=False,
-                        timeout=120, poll_interval=3) -> Any:
+                        timeout=120, poll_interval=3, fields=None, steps=None) -> Any:
     """One run by pk. With wait=true: block until that run is terminal (run_pk), or until the playbook's
-    newest run (optionally one newer than ``since``) is (playbook / playbook_uuid)."""
+    newest run (optionally one newer than ``since``) is (playbook / playbook_uuid).
+
+    ``fields`` keeps only those top-level keys of the run; ``steps`` keeps the digest rows of those step names
+    and adds their full records (each step's whole output). Transport details (request headers, cookies,
+    the box's host, client addresses) are removed from every path."""
+    from ..output_scrub import narrow, scrub
+
     if wait and not run_pk:
         if not (playbook or playbook_uuid):
             raise ValueError("give run_pk, or playbook / playbook_uuid to wait on its newest run")
-        return to_jsonable(client.playbooks.wait_for_run(playbook=playbook, playbook_uuid=playbook_uuid,
-                                                         since=since, timeout=timeout, poll_interval=poll_interval))
+        out = scrub(to_jsonable(client.playbooks.wait_for_run(playbook=playbook, playbook_uuid=playbook_uuid,
+                                                              since=since, timeout=timeout,
+                                                              poll_interval=poll_interval)))
+        return narrow(out, fields) if isinstance(out, dict) else out
     if not run_pk:
         raise ValueError("give run_pk (the run's pk), or playbook with wait=true")
     deadline = time.monotonic() + float(timeout)
     while True:
-        out = _run_detail(client, run_pk)
+        out = _run_detail(client, run_pk, steps=steps)
         if not wait or str(out.get("status") or "").lower() in _RUN_TERMINAL:
-            return out
+            return narrow(out, fields) if isinstance(out, dict) else out
         if time.monotonic() >= deadline:
             raise TimeoutError(f"run {run_pk} is still {out.get('status')!r} after {timeout}s")
         time.sleep(float(poll_interval))
 
 
-def _run_detail(client, run_pk) -> Any:
+def _run_detail(client, run_pk, *, steps=None) -> Any:
     # The step detail carries each step's output, so a connector step that "finished" with a 401 in its data is
     # visible here; step_digest lists the steps compactly (name, status, connector, error, HTTP status).
+    from ..output_scrub import scrub
     from ..workflows.run_view import run_summary
 
     full = client.playbooks.get_execution(run_pk, step_detail=True)
     out = to_jsonable(full)
     if not isinstance(out, dict):
         return out
+    # Scrub before anything is derived from the record: the digest and the envelope both come from the clean copy.
+    clean = scrub(out)
+    digest = run_summary(clean)["digest"]
+    wanted = [str(s) for s in steps] if steps else None
+    if wanted is not None:
+        digest = [row for row in digest if row.get("name") in wanted]
     # The full step records run to ~100 KB and the output cap would cut the digest off the end, so the digest
     # comes first and the raw steps (each with its whole output) are not repeated in the envelope.
-    rest = {k: v for k, v in out.items() if k != "steps"}
-    return {"step_digest": run_summary(full)["digest"], **rest,
-            "steps_note": "each step's output is cut to 300 chars in step_digest; read one step in full with run_env"}
+    rest = {k: v for k, v in clean.items() if k != "steps"}
+    result: dict[str, Any] = {"step_digest": digest, **rest,
+                              "steps_note": "each step's output is cut to 300 chars in step_digest; read one step "
+                                            "in full with steps=[<name>] or run_env"}
+    if wanted is not None:
+        by_name = {str(s.get("name")): s for s in clean.get("steps") or [] if isinstance(s, dict)}
+        result["steps_detail"] = [by_name[n] for n in wanted if n in by_name]
+        absent = [n for n in wanted if n not in by_name]
+        if absent:
+            result["steps_absent"] = absent
+    return result
 
 
 def _investigation_out(task_id, status, result=None, *, waited=None, timeout=None) -> dict[str, Any]:
@@ -1606,6 +1644,37 @@ def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None
     }
 
 
+def _noop_payload_warnings(yaml_text: str) -> list[dict[str, Any]]:
+    """Warn about a ``cyops_utilities`` no_op step that carries parameters (message, content, record, ...).
+
+    no_op takes no parameters and does nothing, so a comment or note written into it is never posted: the
+    branch that was meant to write it runs green and writes nothing. Best effort; unparseable YAML yields none.
+    """
+    try:
+        import yaml
+        doc = yaml.safe_load(yaml_text) or {}
+    except Exception:  # noqa: BLE001 -- the compile gate reports the YAML error itself
+        return []
+    if not isinstance(doc, dict):
+        return []
+    out: list[dict[str, Any]] = []
+    for pb in doc.get("playbooks") or []:
+        for step in (pb.get("steps") or []) if isinstance(pb, dict) else []:
+            if not isinstance(step, dict) or step.get("connector") != "cyops_utilities" \
+                    or step.get("operation") != "no_op":
+                continue
+            carried = sorted(k for k in step if k not in ("name", "type", "connector", "operation", "next",
+                                                          "description", "comment", "when"))
+            if carried:
+                out.append({"code": "NOOP_CARRIES_PARAMS", "severity": "warning",
+                            "message": f"step {step.get('name')!r} is a cyops_utilities no_op with {carried}: "
+                                       "no_op does nothing, so that text is never posted or written. To write a "
+                                       "record comment, use the post_comment: key on a step (see "
+                                       "playbook_yaml_reference, Universal step keys).",
+                            "path": f"playbooks[{pb.get('name')!r}].steps[{step.get('name')!r}]"})
+    return out
+
+
 def _h_compile_playbook_yaml(client, *, yaml_text) -> Any:
     # Offline gate: compile (structure) THEN the grounded checks (run-time
     # reference resolvability, effects). One gate, so any path that reaches here
@@ -1618,6 +1687,7 @@ def _h_compile_playbook_yaml(client, *, yaml_text) -> Any:
     wfs = compiled.get("workflows") or []
     out["collection"] = compiled.get("name")
     out["playbooks"] = [w.get("name") for w in wfs if isinstance(w, dict)]
+    out["errors"] = out["errors"] + _noop_payload_warnings(yaml_text)
     warnings = [e for e in out["errors"] if e.get("severity") == "warning"]
     # A warning is not clean: say how many there are, so the note never contradicts errors[].
     warn_note = (f" It has {len(warnings)} warning(s) in errors[]; read them before publish_playbook."
@@ -1758,6 +1828,11 @@ def _h_create_module(
     return to_jsonable(client.modules_admin.create_module(module, **kwargs))
 
 
+#: Wall-clock ceiling for a module delete. pyfsr's publish wait can outlast its own ``timeout`` (a
+#: wedged settle or a request with no socket deadline), and an agent that waits on it blocks the whole run.
+DELETE_MODULE_CEILING_S = 240.0
+
+
 def _h_delete_module(
     client,
     *,
@@ -1768,14 +1843,34 @@ def _h_delete_module(
     timeout=600.0,
     poll_interval=10.0,
 ) -> Any:
-    return client.modules_admin.delete_module(
-        module,
-        detach_relationships=detach_relationships,
-        drop_orphan_tables=drop_orphan_tables,
-        publish=publish,
-        timeout=timeout,
-        poll_interval=poll_interval,
-    )
+    import concurrent.futures as _cf
+
+    def _run() -> Any:
+        return client.modules_admin.delete_module(
+            module,
+            detach_relationships=detach_relationships,
+            drop_orphan_tables=drop_orphan_tables,
+            publish=publish,
+            timeout=min(float(timeout), DELETE_MODULE_CEILING_S),
+            poll_interval=poll_interval,
+        )
+
+    # The delete runs in a worker thread so a stuck publish cannot hold the agent past the ceiling. The thread
+    # cannot be killed; the server may still finish the delete. The answer says so and how to check it.
+    pool = _cf.ThreadPoolExecutor(max_workers=1, thread_name_prefix="delete-module")
+    fut = pool.submit(_run)
+    try:
+        return fut.result(timeout=DELETE_MODULE_CEILING_S)
+    except _cf.TimeoutError:
+        return {"error": {
+            "type": "TimeoutError",
+            "message": f"delete_module({module!r}) did not finish within {DELETE_MODULE_CEILING_S:.0f}s. The "
+                       "server may still finish the delete in the background, so the state is UNKNOWN. Do not "
+                       "retry the delete yet: check describe_module(module=...) and the module list, then "
+                       "retry only if the module still exists.",
+            "module": module, "state": "unknown"}}
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _h_publish(client, *, timeout=600.0, poll_interval=10.0, precheck=True) -> Any:
@@ -2065,6 +2160,7 @@ def _paged(out: dict[str, Any], text: str, part: int) -> dict[str, Any]:
 # Words agents use for a section whose heading says it differently (live: FortiAgent asked for "loop", "start_manual",
 # "on_create trigger", "record trigger" -- the last three had no section and came back as an error).
 _TOPIC_ALIASES = {
+    "decision": "Routing", "decisions": "Routing", "branch": "Routing", "if": "Routing",
     "trigger": "Triggers", "triggers": "Triggers", "start": "Triggers", "start_manual": "Triggers",
     "start_scheduled": "Triggers", "manual trigger": "Triggers", "schedule": "Triggers", "on_create": "Triggers",
     "loop": "for_each", "loops": "for_each", "foreach": "for_each", "python": "code_snippet", "code": "code_snippet",
@@ -2690,6 +2786,12 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "since": {"type": "string", "description": "With playbook and wait: only runs newer than this (ISO timestamp)."},
                 "timeout": {"type": "number", "description": "Max seconds to wait (default 120)."},
                 "poll_interval": {"type": "number", "description": "Poll cadence in seconds (default 3)."},
+                "fields": {"type": "array", "items": {"type": "string"},
+                           "description": "Only these top-level keys of the run (e.g. [\"status\", \"step_digest\"]). "
+                                          "Narrow with this when the run is large."},
+                "steps": {"type": "array", "items": {"type": "string"},
+                          "description": "Only these steps (by name): their digest rows, plus their full records "
+                                         "(steps_detail) with each step's whole output."},
             }
         ),
         _h_get_playbook_run,
@@ -3894,6 +3996,33 @@ def _mark_catalog_stale(client) -> None:
         logging.getLogger(__name__).warning("could not mark the playbook catalog stale (%s)", exc)
 
 
+#: Obvious synonyms an agent guesses for a tool's argument. Applied only when the canonical name is in the tool's
+#: schema and the call did not already pass it, so a tool with its own ``run`` argument is not changed.
+_ARG_ALIASES: dict[str, tuple[str, ...]] = {
+    "run_pk": ("run", "run_id", "pk"),
+    "run": ("run_pk", "run_id", "pk"),
+    "ref": ("uuid", "record_uuid"),
+    "uuid": ("ref",),
+    "record": ("ref",),
+    "playbook": ("playbook_or_id", "playbook_name"),
+}
+
+
+def map_argument_aliases(args: dict[str, Any], props: dict[str, Any]) -> dict[str, Any]:
+    """Rename an alias argument to its canonical name when the tool takes the canonical one and it is not set."""
+    if not props:
+        return args
+    out = dict(args)
+    for key in list(out):
+        if key in props:
+            continue
+        for canon in _ARG_ALIASES.get(key, ()):
+            if canon in props and canon not in out:
+                out[canon] = out.pop(key)
+                break
+    return out
+
+
 def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full: bool = False) -> Any:
     """Execute a tool call against ``client`` and return a JSON-safe result.
 
@@ -3939,6 +4068,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
         args.pop("confirm", None)
     # A wrong argument name is the commonest agent slip: name the accepted ones, and the near miss, before calling.
     props = spec.input_schema.get("properties") or {}
+    args = map_argument_aliases(args, props)
     unknown = [k for k in args if k not in props and k not in ("offset", "timeout", "instance")]
     if unknown and props:
         import difflib
@@ -3977,9 +4107,13 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     # model→dict coercion; plain dict/list/str results pass through unchanged.
     if reshape is not None:
         result = reshape(to_jsonable(result))  # the former tool's result shape, for a caller that parses it
+    # Output layer: header, cookie, credential and client-address keys never reach the agent, for any tool
+    # (run and step records carry the request that started them).
+    from ..output_scrub import scrub
+
     if full:
-        return to_jsonable(result)
-    return _cap_output(to_jsonable(result), tool=name)
+        return scrub(to_jsonable(result))
+    return _cap_output(scrub(to_jsonable(result)), tool=name)
 
 
 def quiet_insecure(client) -> None:

@@ -20,8 +20,10 @@ _TIME_KEY = re.compile(r"(?i)^(since|until|from|to|start|end|window|time|date|ti
 _TIME_EXPR = re.compile(r"arrow\.|strftime|int_timestamp|\.timestamp|now\(\)|vars\.(last|curr|window|start|end)",
                         re.IGNORECASE)
 
-# Result keys a connector uses for its rows.
-_ROW_KEYS = ("data", "records", "rows", "items", "hydra:member", "results")
+# Result keys a connector uses for its rows. ``result`` is a key too: a JSON-RPC envelope (FortiAnalyzer's
+# ``{"data": {"id": 1, "result": {"data": [...]}, "jsonrpc": "2.0"}}``) carries its rows two levels down.
+_ROW_KEYS = ("data", "records", "rows", "items", "hydra:member", "results", "result")
+_ROW_SEARCH_DEPTH = 4
 
 
 def _time_params(params: Any) -> list[tuple[str, str]]:
@@ -34,8 +36,31 @@ def _time_params(params: Any) -> list[tuple[str, str]]:
     return out
 
 
+def _row_lists(value: Any, depth: int = 0) -> list[list[Any]]:
+    """Every row list a result carries under a row key, searched through nested envelopes.
+
+    A ``None`` under a row key counts as an empty list (a connector that returned no rows as null).
+    """
+    if depth > _ROW_SEARCH_DEPTH or not isinstance(value, dict):
+        return []
+    found: list[list[Any]] = []
+    for key in _ROW_KEYS:
+        if key not in value:
+            continue
+        val = value[key]
+        if val is None:
+            found.append([])
+        elif isinstance(val, list):
+            found.append(val)
+        elif isinstance(val, dict):
+            found.extend(_row_lists(val, depth + 1))
+    return found
+
+
 def _zero_rows(result: Any) -> bool:
-    """True when a finished connector result carries no rows."""
+    """True when a finished connector result carries rows and none of them: an explicit empty row list, at the
+    top level or inside an envelope. A result with no row list at all is not zero rows (it is unknown), so it is
+    not flagged."""
     if result in (None, "", "[]", "{}"):
         return True
     if isinstance(result, str):
@@ -45,12 +70,8 @@ def _zero_rows(result: Any) -> bool:
             return False
     if isinstance(result, list):
         return not result
-    if isinstance(result, dict):
-        for key in _ROW_KEYS:
-            if key in result:
-                val = result[key]
-                return val is None or (isinstance(val, (list, dict)) and not val)
-    return False
+    lists = _row_lists(result)
+    return bool(lists) and all(not rows for rows in lists)
 
 
 def zero_row_time_window_steps(yaml_text: str | None, steps: list[dict[str, Any]]) -> list[str]:

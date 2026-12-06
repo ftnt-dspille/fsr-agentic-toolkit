@@ -12,6 +12,8 @@ playbook that already existed on the box is never removed.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 from fsr_playbooks.mcp_server import _shared
@@ -212,6 +214,50 @@ def _cleanup(client: Any, run: WorkflowRun, report: dict[str, Any],
     run.data["cleaned_up"] = True
 
 
+@contextmanager
+def _stop_at_open_gate(client: Any, sink: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """End the wait at the first open manual_input/approval gate, when no answers were given.
+
+    pyfsr's run_and_wait attaches its poll hook only when ``answers`` is set, so without them a run paused on a
+    gate was waited on for the whole timeout. This hook reads the run tree's open gates on each poll and ends
+    the wait at the first one; the gates (as pending-input rows) go into ``sink["pending"]``. It is set on the
+    playbooks object run_and_wait calls (run_and_wait waits through ``self.wait_for_task``) and removed on exit.
+    """
+    from ..verbs.diagnosis_tools import _input_row
+
+    pb = client.playbooks
+    real_wait = getattr(pb, "wait_for_task", None)
+    if real_wait is None:  # a playbooks object without the pyfsr wait: nothing to hook
+        yield sink
+        return
+
+    def open_gates(task_id: str) -> list[Any]:
+        try:
+            return list(pb._pending_in_run_tree(task_id) or [])
+        except Exception:  # noqa: BLE001 -- no tree yet, or an unreadable child: the root run's gates still count
+            return list(client.manual_input.pending_for_run(task_id) or [])
+
+    def wait_for_task(task_id: str, **kw: Any) -> Any:
+        if kw.get("on_poll") is None:
+            def on_poll(_progress: Any) -> bool | None:
+                gates = open_gates(task_id)
+                if not gates:
+                    return None
+                sink["pending"] = [_input_row(g, g) for g in gates]
+                return False  # pyfsr stops the wait here: a person has to choose
+            kw["on_poll"] = on_poll
+        return real_wait(task_id, **kw)
+
+    pb.wait_for_task = wait_for_task
+    try:
+        yield sink
+    finally:
+        try:
+            del pb.wait_for_task
+        except AttributeError:
+            pass
+
+
 def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None = None,
                  env: dict | None = None, record_uuid: str = "", module: str = "",
                  answers: dict | None = None, timeout: float = 120,
@@ -275,6 +321,7 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
                     "restored before publishing (no action needed)", [rev], "high")
 
     status: str = "answered"
+    pause: dict[str, Any] = {}
     try:
         uuid = _uuid_of(yaml_text, target, client)
         # FortiSOAR records set_variable values and step results only for a debug run;
@@ -283,11 +330,14 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
         # inputs= alone fills vars.inputs only; the declared ones are sent as trigger values too, so
         # vars.input.params.<name> (the form a parent playbook's call and the Execute dialog fill) works.
         mirror = input_env_mirror(inputs, _declared_inputs(yaml_text, target))
-        res = client.playbooks.run_and_wait(
-            None if uuid else target, playbook_uuid=uuid, inputs=inputs,
-            env={"force_debug": True, **mirror, **(env or {})},
-            record_uuid=record_uuid or None, module=module or None,
-            answers=answers, timeout=timeout)
+        # Without answers, the wait ends at the first open gate (its rows come back in `pause`) instead of
+        # running out the timeout. With answers, pyfsr answers the gates itself and keeps waiting.
+        with (nullcontext() if answers else _stop_at_open_gate(client, pause)):
+            res = client.playbooks.run_and_wait(
+                None if uuid else target, playbook_uuid=uuid, inputs=inputs,
+                env={"force_debug": True, **mirror, **(env or {})},
+                record_uuid=record_uuid or None, module=module or None,
+                answers=answers, timeout=timeout)
     except TimeoutError:
         titles = _gate_titles(yaml_text)
         run.unknown(f"no terminal state within {timeout:g}s; the run is still going"
@@ -318,6 +368,22 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
         run.unknown(f"trigger failed ({rev}): {exc}")
         run.next("survey_box(goal=...)", "check the playbook's trigger type: a record-scoped "
                  "trigger needs record_uuid + module", 1)
+        status = "partial"
+        res = None
+
+    if pause.get("pending"):
+        rows = pause["pending"]
+        run.data["paused"] = True
+        run.data["pending_inputs"] = [{k: r.get(k) for k in ("input_id", "title", "options", "fields")}
+                                      for r in rows]
+        run.data["run"] = {"pk": str(rows[0].get("run") or ""), "status": "awaiting input"}
+        run.unknown("waiting on a person: " + "; ".join(
+            f"{r.get('title')!r} (input {r.get('input_id')}, options {r.get('options')}, "
+            f"fields {r.get('fields') or 'none'})" for r in rows))
+        run.next(f"answer_input(input_id={rows[0].get('input_id')}, option=<the user's choice>, "
+                 "inputs={...} if the prompt has fields, confirm=true)",
+                 "ask the user which option to choose (and any field values), then answer the gate", 1)
+        run.next(f"get_playbook_run(run_pk={rows[0].get('run')!r}, wait=true)", "read the run back once answered", 2)
         status = "partial"
         res = None
 
