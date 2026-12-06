@@ -55,8 +55,16 @@ def _h_create_dashboard(client, *, name: str, rows: list[dict[str, Any]] | None 
 
 
 def _h_update_dashboard(client, *, dashboard: str, actions: list[dict[str, Any]], kind: str = "dashboard") -> Any:
-    change = _api(client, kind).update(dashboard, actions)
-    return {**_summary(change.record), "changed": change.changed, "done": change.done}
+    api = _api(client, kind)
+    change = api.update(dashboard, actions)
+    out = {**_summary(change.record), "changed": change.changed, "done": change.done}
+    # Every set_widget_config is read back: a key the box did not keep, or a wid it does not know, is named.
+    from .widget_tools import config_check
+    checks = [{"wid": a.get("wid"), **config_check(api, dashboard, a.get("wid"), a["config"])}
+              for a in actions if a.get("action") == "set_widget_config" and isinstance(a.get("config"), dict)]
+    if checks:
+        out["config_checks"] = checks
+    return out
 
 
 def _h_delete_dashboard(client, *, dashboard: str, kind: str = "dashboard") -> Any:
@@ -76,7 +84,8 @@ _TILE = {"type": "object", "properties": {"type": {"type": "string"}, "config": 
 _COLUMN = {"type": "object", "properties": {"style": {"type": "string", "description": "e.g. col-lg-6 (12 columns wide)"},
                                              "widgets": {"type": "array", "items": _TILE}}}
 _ACTIONS = ("rename {name}; add_row {columns, index?}; remove_row {wid}; move_row {wid, index}; "
-            "set_widget_config {wid, config} (merged into the tile's settings, its wid is kept); "
+            "set_widget_config {wid, config} (merged into the tile's settings, its wid is kept, and read back as "
+            "config_checks: config_missing names any key not kept; a count widget's query goes in config.sources); "
             "remove_widget {wid}")
 
 DASHBOARD_SPECS: tuple[ToolSpec, ...] = (

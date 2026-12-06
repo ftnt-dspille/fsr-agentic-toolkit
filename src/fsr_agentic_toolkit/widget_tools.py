@@ -112,6 +112,37 @@ def _h_deploy_widget(client, *, path: str, replace: bool = True, timeout: float 
     return out
 
 
+_MISSING = object()
+
+
+def _contains(stored: Any, sent: Any) -> bool:
+    """Whether the stored value keeps everything that was sent (dicts by key, lists item by item)."""
+    if isinstance(sent, dict):
+        return isinstance(stored, dict) and all(k in stored and _contains(stored[k], v) for k, v in sent.items())
+    if isinstance(sent, list):
+        return isinstance(stored, list) and len(stored) == len(sent) and all(_contains(a, b) for a, b in zip(stored, sent))
+    return stored == sent
+
+
+def config_check(api: Any, dashboard: str, wid: str, sent: dict[str, Any]) -> dict[str, Any]:
+    """Read the tile's stored config back and name every key that was sent but not kept.
+
+    The box keeps whatever keys it is given, so a kept key proves the save, not that the widget reads it.
+    The check catches a dropped key or a wrong wid; a widget that ignores a key it does not read shows as
+    an empty tile, which verify_widget with render=true reports.
+    """
+    try:
+        layout = api.layout(dashboard)
+        tile = next((t for t in layout.tiles() if t.wid == wid), None)
+    except ValueError:
+        tile = None
+    if tile is None:
+        return {"config_saved": False, "config_missing": sorted(sent), "config_note": "no tile with this wid on the dashboard"}
+    stored = tile.widget.get("config") or {}
+    missing = sorted(k for k, v in sent.items() if not _contains(stored.get(k, _MISSING), v))
+    return {"config_saved": not missing, "config_missing": missing}
+
+
 def _h_place_widget(client, *, dashboard: str, widget: str, version: str, title: str = "",
                     config: dict[str, Any] | None = None, kind: str = "dashboard") -> Any:
     """Add an installed widget to a dashboard or report (created when missing) as a new row.
@@ -126,9 +157,12 @@ def _h_place_widget(client, *, dashboard: str, widget: str, version: str, title:
     except ValueError:
         existed = False
     rec, wid = api.place_widget(dashboard, widget, version, title=title or None, config=config)
-    return {"dashboard": dashboard, "uuid": rec.uuid, "wid": wid, "type": f"{widget}-{version}", "created": not existed,
-            "next": "open it, open the widget's settings, save them, then reload: the widget must show its data and "
-                    "read_dashboard_widget must show its settings with this wid still in place"}
+    out = {"dashboard": dashboard, "uuid": rec.uuid, "wid": wid, "type": f"{widget}-{version}", "created": not existed,
+           "next": "open it, open the widget's settings, save them, then reload: the widget must show its data and "
+                   "read_dashboard_widget must show its settings with this wid still in place"}
+    if config:
+        out.update(config_check(api, dashboard, wid, config))
+    return out
 
 
 def _h_read_dashboard_widget(client, *, dashboard: str, widget: str, kind: str = "dashboard") -> Any:
@@ -248,9 +282,13 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "place_widget",
         "Put an installed widget on a dashboard as a new row (the dashboard is created when it does not "
         "exist). Use it to see a widget in the real platform: it returns the dashboard and the placement's "
-        "wid. Open it, set the widget's settings, save, reload; then call read_dashboard_widget to confirm "
-        "the settings persisted with the wid intact. Changes a dashboard, so it needs confirm=true; use a "
-        "test dashboard on an experimental box.",
+        "wid. config is read back: config_saved is false and config_missing names each key the box did not "
+        "keep. A widget that counts records keeps its query in config.sources: a list of {module, query: "
+        "{logic, filters: [{field, operator, value}]}}, one entry per module (the open-work count widget is "
+        "configured this way); a top-level key the widget does not read leaves its tile empty. Open it, set "
+        "the widget's settings, save, reload; then call read_dashboard_widget to confirm the settings persisted "
+        "with the wid intact. Changes a dashboard, so it needs confirm=true; use a test dashboard on an "
+        "experimental box.",
         _obj({"dashboard": {"type": "string", "description": "Dashboard name."},
               "widget": {"type": "string", "description": "Widget name, e.g. 'openAlertCount'."},
               "version": {"type": "string", "description": "Installed version, e.g. '1.0.0'."},

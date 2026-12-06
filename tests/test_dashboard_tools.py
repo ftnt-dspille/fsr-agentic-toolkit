@@ -127,3 +127,49 @@ def test_update_view_layout_keeps_the_rest_of_the_template():
                                 actions=[{"action": "add_row", "columns": COLS}])
     assert out["changed"] and out["rows"][0]["columns"][0]["tiles"][0]["type"] == "cardCount"
     assert c.boxes[2].store["t1"]["config"]["actionButtons"] == [{"id": "a"}]
+
+
+OPEN_SOURCES = [{"module": "alerts", "query": {"logic": "AND", "filters": [{"field": "status", "operator": "nin", "value": ["x"]}]}}]
+
+
+def test_place_widget_reads_its_config_back_and_keeps_the_sources():
+    c = make_client()
+    placed = _h_place_widget(c, dashboard="Open", widget="openWorkCount", version="1.0.0", title="Open work",
+                             config={"sources": OPEN_SOURCES})
+    assert placed["config_saved"] is True and placed["config_missing"] == []
+    stored = _h_read_dashboard_widget(c, dashboard="Open", widget="openWorkCount")["placements"][0]["config"]
+    assert stored["sources"] == OPEN_SOURCES
+
+
+def test_config_check_names_each_key_the_box_did_not_keep():
+    from types import SimpleNamespace
+
+    from fsr_agentic_toolkit.widget_tools import config_check
+
+    class Layout:
+        def tiles(self):
+            return [SimpleNamespace(wid="w1", widget={"config": {"title": "Open", "modules": ["alerts"]}})]
+
+    api = SimpleNamespace(layout=lambda dashboard: Layout())
+    out = config_check(api, "D", "w1", {"title": "Open", "sources": OPEN_SOURCES, "modules": ["alerts"]})
+    assert out == {"config_saved": False, "config_missing": ["sources"]}
+    assert config_check(api, "D", "w2", {"title": "Open"}) == {"config_saved": False, "config_missing": ["title"],
+                                                              "config_note": "no tile with this wid on the dashboard"}
+
+
+def test_a_sources_list_must_keep_its_length_and_its_items():
+    from fsr_agentic_toolkit.widget_tools import _contains
+    assert _contains({"sources": OPEN_SOURCES, "title": "T"}, {"sources": OPEN_SOURCES})
+    assert not _contains({"sources": []}, {"sources": OPEN_SOURCES})
+    assert not _contains({"sources": [{"module": "incidents"}]}, {"sources": [{"module": "alerts"}]})
+
+
+def test_update_dashboard_reads_each_set_widget_config_back():
+    c = make_client()
+    placed = _h_place_widget(c, dashboard="Ops", widget="openWorkCount", version="1.0.0", title="Open")
+    out = _h_update_dashboard(c, dashboard="Ops", actions=[
+        {"action": "set_widget_config", "wid": placed["wid"], "config": {"sources": OPEN_SOURCES}}])
+    assert out["config_checks"] == [{"wid": placed["wid"], "config_saved": True, "config_missing": []}]
+    with pytest.raises(ValueError, match="no tile with wid"):
+        _h_update_dashboard(c, dashboard="Ops", actions=[
+            {"action": "set_widget_config", "wid": "no-such-wid", "config": {"sources": OPEN_SOURCES}}])
