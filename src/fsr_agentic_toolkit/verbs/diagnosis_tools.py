@@ -178,12 +178,81 @@ def pending_inputs(client: Any, *, run_pk: str | None = None, playbook: str | No
     return list(rows.values())
 
 
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _run_pk(client: Any, run: Any) -> str | None:
+    """The numeric run pk for ``run``: a pk as given, or the top-level run a task_id (uuid) belongs to.
+    None when neither reads (a typo, or a run the log no longer lists)."""
+    text = str(run).strip()
+    if text.isdigit():
+        return text
+    if not _UUID.fullmatch(text):
+        return None
+    try:
+        resp = client.playbooks.log_list(task_id=text, limit=50)
+    except Exception:  # noqa: BLE001 -- a task id the log cannot read has no pk to report
+        return None
+    # log_list answers a Hydra collection of RunSummary rows (a child run shares its parent's task_id,
+    # so the top-level row, the one with no parent_wf, is the run).
+    members = list(getattr(resp, "members", None) or (resp.get("hydra:member") if isinstance(resp, dict) else []) or [])
+    root = next((m for m in members if not _get(m, "parent_wf")), members[0] if members else None)
+    if root is None:
+        return None
+    pk = str(_get(root, "pk") or "")
+    if pk.isdigit():
+        return pk
+    tail = str(_get(root, "@id") or "").rstrip("/").rsplit("/", 1)[-1]
+    return tail if tail.isdigit() else None
+
+
+def _run_status(client: Any, pk: str) -> str | None:
+    """The run's status (finished, terminated, ...) from its execution record, or None when the pk reads nothing."""
+    try:
+        status = _get(client.playbooks.get_execution(str(pk)), "status")
+    except Exception:  # noqa: BLE001 -- a pk the box does not know has no status to report
+        return None
+    return str(status) if status else None
+
+
+def _is_bad_run_choice(exc: Exception) -> bool:
+    """True for the 400 the box answers to a run filter whose pk is not a run it can list
+    (a run that is no longer listed, a typo): its ``workflow`` filter is a choice field, and the
+    choice is "Select a valid choice"."""
+    resp = getattr(exc, "response", None)
+    body = str(getattr(resp, "text", "") or "") + str(exc)
+    return getattr(resp, "status_code", None) == 400 and "Select a valid choice" in body
+
+
 def _h_list_pending_inputs(client, *, playbook=None, run=None) -> Any:
-    rows = pending_inputs(client, run_pk=str(run) if run else None, playbook=playbook)
-    out: dict[str, Any] = {"inputs": rows, "count": len(rows)}
+    """Pending inputs, optionally for one run (its pk, or its task_id). A run with nothing waiting (finished,
+    terminated or unknown) is an empty list with the run's status, never a raw 400."""
+    if not run:
+        rows = pending_inputs(client, playbook=playbook)
+        out: dict[str, Any] = {"inputs": rows, "count": len(rows)}
+        if not rows:
+            out["note"] = ("none pending in the inbox (assigned_to=all). A playbook paused on a manual input "
+                           "shows here; a team-assigned input is visible to members of that team")
+        return out
+    pk = _run_pk(client, run)
+    if pk is None:
+        return {"inputs": [], "count": 0, "run": str(run), "run_status": "not found",
+                "note": f"no run {run} on this box; pass the run's numeric pk (or its task_id)"}
+    try:
+        rows = pending_inputs(client, run_pk=pk, playbook=playbook)
+    except Exception as exc:  # only the run-filter 400 is an answer; anything else is a real error
+        if not _is_bad_run_choice(exc):
+            raise
+        rows = []
+    status = _run_status(client, pk)
+    out = {"inputs": rows, "count": len(rows), "run": pk, "run_status": status or "not found"}
+    if str(run) != pk:
+        out["task_id"] = str(run)
     if not rows:
-        out["note"] = ("none pending in the inbox (assigned_to=all). A playbook paused on a manual input "
-                       "shows here; a team-assigned input is visible to members of that team")
+        if status is None:
+            out["note"] = f"run {pk} is not readable on this box; check the pk"
+        else:
+            out["note"] = f"run {pk} is {status}; no manual input is waiting on it"
     return out
 
 

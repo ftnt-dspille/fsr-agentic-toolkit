@@ -84,3 +84,18 @@ def probe_create(module: str, record: dict[str, Any],
             live_request("delete", client, f"{client.base_url}{iri}")
         return "ok", status, "probe record created and removed"
     return classify(status, text), status, text[:200]
+
+
+# A playbook writes as the playbook engine, not as the caller. The grant that let a playbook write a module
+# the caller had already been granted was the playbook runtime role (Playbook Administrator on this box).
+PLAYBOOK_RUNTIME_ROLE = "Playbook Administrator"
+PLAYBOOK_GRANT_FIX = ("provision_module(module='{module}', roles=['Full App Permissions', "
+                      "'Playbook Administrator'])")
+
+
+def denied_module(text: str | None) -> str | None:
+    """The module a 403 names in a failed playbook write (``.../api/3/<module>/<uuid>`` with Access Denied), or None."""
+    if not text or not re.search(r"\b403\b|Access Denied", text):
+        return None
+    hit = re.search(r"/api/3/([A-Za-z0-9_]+)/", text)
+    return hit.group(1) if hit else None

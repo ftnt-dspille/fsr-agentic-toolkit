@@ -188,12 +188,32 @@ class FakeModulesAdmin:
         self.store["delete_module"] = (module, kwargs)
         return {"module": module, "published": kwargs.get("publish", True)}
 
+    def is_published(self, module):
+        return False
+
+    def get_staging(self, module):
+        return None
+
+
     def publish(self, progress=None, **kwargs):
         self.store["publish"] = kwargs
         # A box already mid-publish: pyfsr waits it out and reports each state.
         for state in self.store.get("busy_states", []):
             progress(state)
         return {"status": "Success", "last_publish_time": "now"}
+
+
+class FakeAppConfig:
+    """The navigation tree read-back after a delete: empty unless a test puts an entry in."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def find_navigation_item(self, module=None, title=None):
+        return self.store.get("nav", {}).get(module)
+
+    def remove_navigation_item(self, module=None, title=None, *, missing_ok=True):
+        self.store.get("nav", {}).pop(module, None)
 
 
 class FakeClient:
@@ -203,6 +223,7 @@ class FakeClient:
         self.connectors = FakeConnectors()
         self.playbooks = FakePlaybooks()
         self.modules_admin = FakeModulesAdmin(self.store)
+        self.app_config = FakeAppConfig(self.store)
         self.audit = FakeAudit()
 
     def records(self, module, **kwargs):
@@ -386,6 +407,9 @@ def test_dispatch_delete_module(client):
     module, kwargs = client.store["delete_module"]
     assert module == "crew"
     assert kwargs["drop_orphan_tables"] == "Facts"
+    # pyfsr's default leaves the navigation entry behind; the delete must ask for it to go.
+    assert kwargs["remove_from_nav"] is True
+    assert out["nav_removed"] is True and out["nav_entry_found"] is False and out["module_gone"] is True
 
 
 def test_dispatch_publish(client):
