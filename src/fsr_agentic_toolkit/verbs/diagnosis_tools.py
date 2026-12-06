@@ -80,22 +80,55 @@ def _option_labels(detail: Any) -> list[str]:
 
 def _input_row(item: Any, detail: Any) -> dict[str, Any]:
     assigned = _get(item, "assignment_type")
-    return {"input_id": _get(item, "id"), "title": _get(item, "title"),
+    # The prompt's title is its schema title (the step's `title:`); a pending row from the run-scoped listing
+    # carries it only there.
+    title = _get(item, "title") or _get(_prompt_schema(detail), "title") or _get(_prompt_schema(item), "title")
+    return {"input_id": _get(item, "id"), "title": title,
             "is_approval": bool(_get(item, "is_approval")), "run": str(_get(detail, "workflow") or "") or None,
             "step_id": _get(detail, "step_id") or _get(item, "step_id"),
             "assigned": None if assigned in (None, "", "none") else assigned,
             "assignees": _assignees(item) or _assignees(detail),
-            "options": _option_labels(detail), "fields": _field_names(detail), "created": _get(item, "created")}
+            "options": _option_labels(detail), "fields": _field_names(detail),
+            "field_info": _field_info(detail), "created": _get(item, "created")}
+
+
+def _prompt_schema(detail: Any) -> Any:
+    """The prompt's ``input.schema`` (title, description, inputVariables): a dict from the raw record, or a
+    pyfsr model (``schema_``). A pydantic model's ``schema`` is a method, so it is never taken."""
+    form = _get(detail, "input")
+    for name in ("schema_", "schema"):
+        cand = _get(form, name)
+        if cand is not None and not callable(cand):
+            return cand
+    return None
+
+
+def _input_variables(detail: Any) -> list[Any]:
+    """The form fields a prompt declares. The box keeps them at ``input.schema.inputVariables`` (the wire
+    shape the Manual Input step writes). The flat ``inputs`` list is read only as a fallback: the box never
+    returns it on a prompt, which is why a comment textarea showed as ``fields: []``."""
+    variables = _get(_prompt_schema(detail), "inputVariables") or _get(detail, "inputs") or []
+    return [v for v in variables if v is not None]
+
+
+def _field_info(detail: Any) -> list[dict[str, Any]]:
+    """Each declared field: its ``name`` (the key answer_input takes), label, form kind and whether it is required.
+    Empty for an options-only gate."""
+    out: list[dict[str, Any]] = []
+    for f in _input_variables(detail):
+        name = _get(f, "name")
+        if not name:
+            continue
+        row: dict[str, Any] = {"name": str(name), "label": _get(f, "label") or str(name),
+                               "kind": _get(f, "formType") or _get(f, "type") or None,
+                               "required": bool(_get(f, "required"))}
+        out.append(row)
+    return out
 
 
 def _field_names(detail: Any) -> list[str]:
-    """The form fields a prompt asks for (``inputs[].name``), empty for an options-only gate."""
-    out = []
-    for f in _get(detail, "inputs") or []:
-        name = _get(f, "name")
-        if name:
-            out.append(str(name))
-    return out
+    """The names of the form fields a prompt asks for, empty for an options-only gate."""
+    return [str(f["name"]) for f in _field_info(detail)]
 
 
 def pending_inputs(client: Any, *, run_pk: str | None = None, playbook: str | None = None,
@@ -155,12 +188,26 @@ def _h_list_pending_inputs(client, *, playbook=None, run=None) -> Any:
 
 
 def _h_answer_input(client, *, input_id, option, inputs=None) -> Any:
-    labels = _option_labels(client.manual_input.retrieve(input_id))
+    prompt = client.manual_input.retrieve(input_id)
+    labels = _option_labels(prompt)
     choice: int | str = int(option) if str(option).lstrip("-").isdigit() else str(option)
     if isinstance(choice, str) and labels and choice.lower() not in (x.lower() for x in labels):
         raise ValueError(f"input {input_id} has no option {choice!r}; its options are: {', '.join(labels)}")
-    res = client.manual_input.answer(input_id=int(input_id), option=choice, inputs=inputs or None)
-    return {"input_id": int(input_id), "option": choice, "resumed": to_jsonable(res)}
+    fields = _field_info(prompt)
+    names = [f["name"] for f in fields]
+    values = dict(inputs or {})
+    unknown = [k for k in values if k not in names]
+    if unknown:
+        have = ", ".join(names) if names else "none (this prompt has no form fields; answer with option only)"
+        raise ValueError(f"input {input_id} has no field(s) {unknown}; its fields are: {have}")
+    missing = [f["name"] for f in fields if f["required"] and values.get(f["name"]) in (None, "")]
+    if missing:
+        raise ValueError(f"input {input_id} needs a value for required field(s) {missing}: pass inputs={{...}}")
+    res = client.manual_input.answer(input_id=int(input_id), option=choice, inputs=values or None)
+    out: dict[str, Any] = {"input_id": int(input_id), "option": choice, "resumed": to_jsonable(res)}
+    if values:
+        out["fields"] = sorted(values)
+    return out
 
 
 # -- run a published playbook -------------------------------------------------
@@ -252,8 +299,11 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
 
     task = _get(resp, "task_id")
     task_id = task[0] if isinstance(task, list) and task else task
-    out: dict[str, Any] = {"playbook": definition.get("name") or playbook, "trigger": kind,
-                           "task_id": task_id, "started": bool(task_id)}
+    # A bare start (designer "Referenced", cybersponse.abstract_trigger) is started by a person through the same
+    # Execute route as a manual one, so it is reported as manual; the designer's own type rides along as trigger_step.
+    out: dict[str, Any] = {"playbook": definition.get("name") or playbook,
+                           "trigger": "manual" if kind in ("manual", "referenced") else kind,
+                           "trigger_step": st.get("name"), "task_id": task_id, "started": bool(task_id)}
     if not task_id:
         out["note"] = "the box accepted the request but returned no task id; find the run with list_playbook_runs"
         return out
@@ -383,6 +433,29 @@ def _h_diagnose_trigger(client, *, playbook, record, module=None) -> Any:
     return out
 
 
+def _h_terminate_playbook_run(client, *, run_pk) -> Any:
+    """Cancel a run that is parked on a person and will never resume (its playbook was deleted or its gate is
+    stale): the UI's Terminate, then a read-back of the run and of the pending inputs it left. An input the
+    terminated run still holds is deleted, since nothing can answer it any more."""
+    from ..workflows.run_view import status_kind
+
+    pk = str(run_pk).strip()
+    before = _get(client.playbooks.get_execution(pk), "status")
+    if status_kind(before) not in ("awaiting", "running"):
+        raise ValueError(f"run {pk} is {before!r}: only a run that is awaiting or running can be terminated")
+    resp = client.playbooks.terminate(pk)
+    after = str(_get(client.playbooks.get_execution(pk), "status") or "")
+    leftover = pending_inputs(client, run_pk=pk)
+    deleted: list[Any] = []
+    for row in leftover:
+        client.manual_input.delete(int(row["input_id"]))
+        deleted.append(row["input_id"])
+    still = pending_inputs(client, run_pk=pk) if deleted else leftover
+    return {"run_pk": pk, "status_before": before, "status_after": after, "terminate": to_jsonable(resp),
+            "inputs_deleted": deleted, "pending_after": [r["input_id"] for r in still],
+            "verified": after.lower() in ("terminated", "cancelled", "canceled", "failed", "finished") and not still}
+
+
 # -- specs --------------------------------------------------------------------
 DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
@@ -419,12 +492,26 @@ DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
         _h_list_pending_inputs,
     ),
     ToolSpec(
+        "terminate_playbook_run",
+        "Cancel a playbook run that is awaiting a person (or running) and will never resume, for example one whose "
+        "playbook was deleted. Terminates the run, reads it back, and deletes any pending input it left. A run "
+        "that has finished is refused. Use answer_input instead when the run can still resume and the user has "
+        "chosen an option.",
+        _obj({"run_pk": {**_STR, "description": "The run's pk (from list_pending_inputs or get_playbook_run)."}},
+             ["run_pk"]),
+        _h_terminate_playbook_run,
+        mutating=True,
+        destructive=True,
+    ),
+    ToolSpec(
         "answer_input",
         "Answer a waiting manual input or approval by its input id and an option (its label or its index), "
         "which resumes the playbook. It acts as the caller: confirm only after the user has chosen the option.",
         _obj({"input_id": {"type": "integer", "description": "The input id from list_pending_inputs."},
               "option": {**_STR, "description": "The option label (e.g. Approve) or its index (0-based)."},
-              "inputs": {"type": "object", "description": "Values for the prompt's own fields, if it has any."}},
+              "inputs": {"type": "object", "description": "Values for the prompt's form fields, keyed by field name "
+                         "(list_pending_inputs lists them under fields, e.g. {\"comment\": \"...\"}). Unknown names "
+                         "are refused; a required field must be given."}},
              ["input_id", "option"]),
         _h_answer_input,
         mutating=True,

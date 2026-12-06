@@ -50,3 +50,24 @@ def test_unfinished_step_is_not_flagged():
 
 def test_unparseable_yaml_yields_nothing():
     assert zero_row_time_window_steps("playbooks: [", _steps('{"data": []}')) == []
+
+
+@pytest.mark.parametrize("result", [
+    '{"data": {"id": 1, "result": {"data": []}, "jsonrpc": "2.0"}, "status": "Success"}',
+    {"data": {"result": {"data": []}}},
+    {"data": {"result": {"data": None}}},
+])
+def test_zero_rows_inside_a_jsonrpc_envelope_is_flagged(result):
+    # FortiAnalyzer's JSON-RPC envelope: the rows sit at data.result.data, not at the top level.
+    out = zero_row_time_window_steps(YAML, _steps(result))
+    assert len(out) == 1 and "'Pull'" in out[0]
+
+
+def test_populated_envelope_is_not_flagged():
+    result = '{"data": {"id": 1, "result": {"data": [{"incid": 7}]}, "jsonrpc": "2.0"}}'
+    assert zero_row_time_window_steps(YAML, _steps(result)) == []
+
+
+def test_a_result_with_no_row_list_is_not_called_zero_rows():
+    # A single record (no list anywhere) is not an empty window: it is not flagged.
+    assert zero_row_time_window_steps(YAML, _steps('{"data": {"id": 7, "name": "x"}}')) == []

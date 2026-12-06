@@ -108,6 +108,8 @@ def test_destructive_tools_are_exactly_the_documented_set():
         "install_connector",
         # answers a waiting approval: it resumes a playbook as the caller, so it needs a human yes
         "answer_input",
+        # cancels a run that is parked on a person: terminates it and deletes the input it holds
+        "terminate_playbook_run",
         # the one tier-3 workflow: writes schema, publishes, grants a role
         "provision_module",
     }
@@ -497,6 +499,6 @@ def test_api_only_no_appliance_shell_tools():
 
 
 def test_a_wrong_argument_name_lists_the_accepted_ones():
-    out = tools.dispatch(object(), "get_record", {"module": "alerts", "uuid": "x"})
+    out = tools.dispatch(object(), "get_record", {"module": "alerts", "record_key": "x"})
     err = out["error"]
     assert err["type"] == "UnknownArgument" and "ref" in err["accepted"] and "'ref'" in err["message"]

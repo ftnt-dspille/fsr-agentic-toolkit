@@ -57,4 +57,4 @@ def test_narrow_hint_names_only_arguments_the_tool_takes():
     hint = T._narrow_hint("list_playbook_runs", 4000)
     assert "limit=N" in hint and "summary=True" not in hint
     hint = T._narrow_hint("get_playbook_run", 4000)
-    assert "summary=True" not in hint and "fields=[" not in hint and "takes no narrowing argument" in hint
+    assert "summary=True" not in hint and "fields=[" in hint and "takes no narrowing argument" not in hint

@@ -182,10 +182,15 @@ Facts from the live runs:
 - An option-only gate's result does not record which option was picked (its `input` is empty). If the
   decision must survive the run, give the gate a select field under `inputs:` and read
   `vars.steps.<Gate>.input.<field>` in a later step; prove it with a run before you rely on it.
-- `get_playbook_run` returns a large record. For a run list use `list_playbook_runs`; fetch a single run
-  only when you need its steps.
-- `run_playbook_yaml` without `answers` waits for its timeout before it reports an open gate, so for a
-  playbook already on the box prefer `run_playbook`, which returns the gate at once.
+- `get_playbook_run` returns a large record. Narrow it: `steps=["<step name>"]` returns that step's full
+  output, `fields=["status", "step_digest"]` returns only the named top-level keys. For a run list use
+  `list_playbook_runs`.
+- `run_playbook_yaml` without `answers` stops at the first open gate and returns it inline, as
+  `run_playbook` does (it does not wait out its timeout).
+- A gate's form fields are in `list_pending_inputs` under `fields` (with `field_info`: label, kind,
+  required). `answer_input` refuses a field name the gate does not declare, and a required field left empty.
+- A run parked on a gate that will never resume (its playbook was deleted) is cleared with
+  `terminate_playbook_run(run_pk=<run_pk>, confirm=true)`; it reads the run back and deletes the input it held.
 
 ## Scope every trigger
 
