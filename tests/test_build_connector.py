@@ -65,3 +65,15 @@ def test_registered_as_a_workflow_tool():
     assert WORKFLOW_TIERS["build_connector"] == 1
     spec = next(s for s in WORKFLOW_SPECS if s.name == "build_connector")
     assert not spec.destructive  # scaffold writes locally; deploy is a separate call
+
+
+def test_ops_scaffold_reports_its_server_field_and_base_url_helper():
+    # The ops skeleton's server URL field is base_url, and check_health goes through
+    # _request, which reads base_url. The result must say so (a request that names
+    # `server` renames it; check_health must read the same key).
+    d = Path(tempfile.mkdtemp()).resolve() / "acme-ops"
+    r = build_connector(str(d), scaffold={"ops": [{"operation": "get_device", "method": "GET"}]})
+    assert r.data["config_fields"] == ["base_url", "api_key", "verify"]
+    texts = " ".join(f.claim for f in r.findings)
+    assert "base_url" in texts and "check_health" in texts
+    assert "base_url" in (d / "operations.py").read_text()

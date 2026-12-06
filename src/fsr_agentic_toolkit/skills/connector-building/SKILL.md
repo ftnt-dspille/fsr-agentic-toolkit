@@ -53,6 +53,14 @@ pyfsr connector package <dir>          # writes <dir>/dist/<name>-<version>.tgz
 Then `install_connector(path=<the .tgz>)`, `setup_connector`, and run one real operation:
 a health check only proves the module loads.
 
+**Field names.** The `scaffold={ops:[...]}` skeleton names its server configuration field
+`base_url`, not `server`, and its `check_health` calls `_request`, which reads `base_url`.
+The pyfsr CLI scaffold (`pyfsr connector scaffold`) instead names the field `server` and its
+`check_health` reads `server` directly. When the request names a `server` field, use the CLI
+scaffold, or rename `base_url` to that name in `info.json` and in `_request` and keep
+`check_health` reading the same key. A health check that ignores the configured server URL is a
+broken connector.
+
 Do not hand-write the request helper: the scaffold's is safe by
 construction (TLS verify from config, status checked before `.json()`, path
 segments quoted). Design each operation from the real API shape before coding it.
