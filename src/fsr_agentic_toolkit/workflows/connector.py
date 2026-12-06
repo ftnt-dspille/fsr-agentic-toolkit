@@ -47,6 +47,19 @@ def build_connector(directory: str, *, name: str = "",
                           f"scaffolded {cname}: {', '.join(p.name for p in written)}")
         run.finding("Scaffolded a gate-clean connector skeleton to build on; fill in "
                     "each handler's endpoint, query and body.", [ev], "high")
+        # The ops template names its server field base_url and its check_health goes
+        # through _request, which reads base_url. Say so, so a request that names a
+        # different field (e.g. server) renames it in info.json AND _request, and
+        # check_health reads the same key.
+        import json as _json
+        fields = [f.get("name") for f in
+                  _json.loads((path / "info.json").read_text()).get("configuration", {}).get("fields", [])]
+        run.data["config_fields"] = fields
+        run.finding(f"The scaffold's configuration fields are {', '.join(fields)}; the server URL "
+                    "field is base_url and check_health calls _request, which reads base_url. If "
+                    "the request names another server field, rename it in info.json and in "
+                    "_request, and keep check_health reading that same key.",
+                    [ev], "high")
 
     if not (path / "info.json").exists():
         run.unknown(f"no connector at {path} (info.json missing) and no scaffold spec given")
