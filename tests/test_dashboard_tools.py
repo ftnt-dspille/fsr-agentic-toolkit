@@ -173,3 +173,41 @@ def test_update_dashboard_reads_each_set_widget_config_back():
     with pytest.raises(ValueError, match="no tile with wid"):
         _h_update_dashboard(c, dashboard="Ops", actions=[
             {"action": "set_widget_config", "wid": "no-such-wid", "config": {"sources": OPEN_SOURCES}}])
+
+
+def test_create_dashboard_copies_each_tile_from_its_source_side_by_side():
+    # The agent names the dashboards its tiles sit on; the settings are read on the box, not typed by the agent.
+    src_open = {"uuid": "d1", "displayName": "Open", "config": {"rows": [{"columns": [{"style": "col-lg-12", "widgets": [
+        {"type": "openWorkCount-1.0.0", "config": {"wid": "w-old", "title": "Open work", "sources": OPEN_SOURCES}}]}]}]}}
+    src_sev = {"uuid": "d2", "displayName": "Severity", "config": {"rows": [{"columns": [{"style": "col-lg-12", "widgets": [
+        {"type": "alertsSeverityBars-1.0.0", "config": {"wid": "w-old2", "title": "Bars"}}]}]}]}}
+    c = make_client(dash=[src_open, src_sev])
+    made = _h_create_dashboard(c, name="Overview", tiles=[
+        {"copy_from": "Open", "style": "col-lg-6", "row": 1}, {"copy_from": "Severity", "style": "col-lg-6", "row": 1}])
+    assert made["created"]
+    stored = _h_get_dashboard(c, dashboard="Overview", full=True)["config"]["rows"]
+    assert len(stored) == 1, "two tiles with one row number share a row"
+    cols = stored[0]["columns"]
+    assert [col["widgets"][0]["type"] for col in cols] == ["openWorkCount-1.0.0", "alertsSeverityBars-1.0.0"]
+    assert cols[0]["widgets"][0]["config"]["sources"] == OPEN_SOURCES and cols[0]["widgets"][0]["config"]["title"] == "Open work"
+    wids = [col["widgets"][0]["config"]["wid"] for col in cols]
+    assert len(set(wids)) == 2 and "w-old" not in wids and "w-old2" not in wids, "copied tiles get their own wids"
+
+
+def test_create_dashboard_tiles_without_a_row_number_get_a_row_each_and_bad_input_is_named():
+    src = {"uuid": "d1", "displayName": "Open", "config": {"rows": [{"columns": [{"style": "col-lg-12", "widgets": [
+        {"type": "cardCount", "config": {"title": "Open"}}]}]}]}}
+    c = make_client(dash=[src])
+    _h_create_dashboard(c, name="Stack", tiles=[{"copy_from": "Open"}, {"copy_from": "Open"}])
+    assert len(_h_get_dashboard(c, dashboard="Stack", full=True)["config"]["rows"]) == 2
+    with pytest.raises(ValueError, match="copy_from"):
+        _h_create_dashboard(c, name="Bad", tiles=[{"style": "col-lg-6"}])
+    with pytest.raises(ValueError, match="has no tile"):
+        _tiles_check(c)
+    with pytest.raises(ValueError, match="tiles .* or rows"):
+        _h_create_dashboard(c, name="Nothing")
+
+
+def _tiles_check(c):
+    c.boxes[0].store["e"] = {"uuid": "e", "displayName": "Blank", "config": {"rows": []}}
+    return _h_create_dashboard(c, name="Empty", tiles=[{"copy_from": "Blank"}])
