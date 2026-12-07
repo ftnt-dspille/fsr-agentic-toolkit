@@ -202,8 +202,14 @@ def _h_verify_widget(client, *, name: str, expect_version: str | None = None, re
         out["render"] = shown
         if not shown.get("rendered") or not shown.get("ok"):
             out["ok"] = False
-            out["problems"].append(shown.get("problem") or "the widget made a failing request or logged an error "
-                                   "on the dashboard: see render.widget_problems")
+            if not shown.get("rendered"):
+                out["problems"].append(shown.get("problem") or "the page did not render")
+            elif shown.get("widget_problems") or (not shown.get("ok") and not shown.get("legibility_failing")):
+                out["problems"].append("the widget made a failing request or logged an error on the dashboard: "
+                                       "see render.widget_problems")
+            if shown.get("rendered") and shown.get("legibility_failing"):
+                out["problems"].append(f"{shown['legibility_failing']} text element(s) below 3:1 contrast on the page: "
+                                       "see render.illegible_text (a light section in the dark theme)")
     return out
 
 
