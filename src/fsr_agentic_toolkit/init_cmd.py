@@ -90,15 +90,18 @@ def _opencode_snippet(args: argparse.Namespace) -> str:
 def _copilot_snippet(args: argparse.Namespace) -> str:
     command, cmd_args = _server_command()
     cfg = {
-        "servers": {
+        "mcpServers": {
             "fortisoar": {
+                "type": "local",
                 "command": command,
                 **({"args": cmd_args} if cmd_args else {}),
                 "env": _env_block(args),
+                "tools": ["*"],
             }
         }
     }
-    return "# .vscode/mcp.json (VS Code / GitHub Copilot agent mode)\n" + json.dumps(cfg, indent=2)
+    # GitHub Copilot CLI's user config. (VS Code agent mode reads .vscode/mcp.json with a top-level "servers" key.)
+    return "# ~/.copilot/mcp-config.json (GitHub Copilot CLI) -- or run: fsr-agentic-toolkit install --client copilot\n" + json.dumps(cfg, indent=2)
 
 
 def _toml_str(value: str) -> str:
@@ -277,7 +280,7 @@ def build_subparser(sub: argparse._SubParsersAction) -> None:
     p_init.add_argument("--skip-verify", action="store_true", help="print snippets even if whoami fails")
     p_init.add_argument("--claude-code", action="store_true", help="print the Claude Code .mcp.json snippet (default)")
     p_init.add_argument("--opencode", action="store_true", help="print the OpenCode opencode.json snippet")
-    p_init.add_argument("--copilot", action="store_true", help="print the VS Code / Copilot .vscode/mcp.json snippet")
+    p_init.add_argument("--copilot", action="store_true", help="print the GitHub Copilot CLI ~/.copilot/mcp-config.json snippet")
     p_init.add_argument("--codex", action="store_true", help="print the Codex ~/.codex/config.toml snippet")
     p_init.set_defaults(func=cmd_init)
 

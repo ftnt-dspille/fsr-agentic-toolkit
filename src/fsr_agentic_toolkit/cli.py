@@ -152,12 +152,13 @@ def _mcp(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    from . import init_cmd, skills_cmd
+    from . import init_cmd, install_cmd, skills_cmd
 
     parser = argparse.ArgumentParser(prog="fsr-agentic-toolkit", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     init_cmd.build_subparser(sub)
     skills_cmd.build_subparser(sub)
+    install_cmd.build_subparser(sub)
     p_mcp = sub.add_parser("mcp", help="run the MCP server (stdio; --http to serve it over HTTP)")
     p_mcp.add_argument("--http", action="store_true",
                        help="serve over streamable HTTP at /mcp instead of stdio")
