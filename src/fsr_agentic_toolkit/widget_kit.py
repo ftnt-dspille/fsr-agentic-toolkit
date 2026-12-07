@@ -307,10 +307,10 @@ def _lint_assets(root: Path, rep: _Report) -> None:
                     _first_line(src, _DEFINE_CALL))
 
 
-# FortiSOAR's default theme is dark: its text is pale, so a section that paints its own light background
-# (Bootstrap's panel, well, card, a white or light utility) shows pale text on white. Fixed colours break
-# the other theme the same way. The form classes (modal-body, form-group, form-control, control-label)
-# and inherited colours follow the theme; a section is a plain div with a translucent border.
+# FortiSOAR's default theme is dark. A section that paints its own light background (Bootstrap's panel, well,
+# card, a white or light utility) can show pale text on white in that theme; this is a warning, not proof: the
+# render's settings_legibility measures the real page. A fixed colour (below) breaks the other theme the same way
+# and is an error. Keep the form classes (modal-body, form-group, form-control) and inherited colours.
 _LIGHT_SURFACE_CLASSES = {"panel", "panel-default", "panel-body", "panel-heading", "well", "card", "thumbnail",
                           "jumbotron", "bg-white", "bg-light", "list-group-item", "popover", "tooltip"}
 _FIXED_COLOUR = re.compile(r"^(?:#[0-9a-fA-F]{3,8}|(?:rgba?|hsla?)\(\s*[\d.]|"
@@ -333,10 +333,11 @@ def _lint_theme_surfaces(root: Path, rep: _Report) -> None:
             for m in re.finditer(r"""class\s*=\s*["']([^"']+)["']""", line):
                 light = sorted(_LIGHT_SURFACE_CLASSES.intersection(m.group(1).split()))
                 if light:
-                    rep.add("error", "light-surface-class", rel,
-                            f"class {light[0]} paints a light background, so the dark theme's pale text is "
-                            "unreadable on it. Use a plain div with the form classes (modal-body, form-group) and "
-                            "a translucent border such as 1px solid rgba(128, 128, 128, 0.35).", i)
+                    rep.add("warning", "light-surface-class", rel,
+                            f"class {light[0]} may paint a light background, and the dark theme's pale text is "
+                            "unreadable on one. Check the render's settings_legibility; if the text is pale on white, "
+                            "use a plain div with the form classes and a translucent border such as "
+                            "1px solid rgba(128, 128, 128, 0.35).", i)
             for m in _COLOUR_DECL.finditer(line):
                 value = m.group(2).strip().removesuffix("!important").strip()
                 if value and _FIXED_COLOUR.match(value):

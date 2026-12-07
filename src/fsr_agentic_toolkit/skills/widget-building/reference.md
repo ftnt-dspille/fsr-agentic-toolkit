@@ -144,10 +144,9 @@ dashboard count widget; a record-context widget is the scaffold plus these.
 ## 5. Lint, after every change
 
 `lint_widget` on the folder. It is offline and fast, and it is the check for bugs that pass
-tests and fail on a box. Fix every error; read every warning. The theme rules are errors:
-`light-surface-class` (a `panel`, `well`, `card`, `bg-white`... section, pale text on white in the dark
-theme) and `fixed-colour` (a literal `color:` or `background:` in the view or edit markup or its CSS; use
-the inherited colour or `var(--...)`). Each finding has a rule, a file,
+tests and fail on a box. Fix every error; read every warning. The theme rule that is an error is `fixed-colour` (a literal `color:` or `background:` in the view or edit markup or
+its CSS; use the inherited colour or `var(--...)`). `light-surface-class` (a `panel`, `well`, `card`, `bg-white`
+section) is a warning: check the render's `settings_legibility` before changing it. Each finding has a rule, a file,
 a line and the fix. `deploy_widget` runs it and will not upload a widget that has an error.
 Logic tests: `npm install` once, then `npx jest` in the widget folder (the scaffold includes
 them). Run jest from the widget folder (cwd), not with `--rootDir` from elsewhere. A test for a fix
@@ -229,9 +228,9 @@ form classes the scaffold uses and no fixed colors, then render again.
 The render also measures it. Every visible text element in the tile and in the settings form gets a WCAG
 contrast ratio against the background behind it (layers composited, the nearest opaque one wins). Any element
 below 3:1 makes `ok` false and is listed in `illegible_text` with its text, class, text colour and background,
-and `tile_legibility` / `settings_legibility` give the counts. A real case: an edit form whose module blocks were
-`class="panel"` rendered pale grey labels on near-white inside the dark modal; lint passed, the API count passed,
-and only the picture showed it. Do not "fix" it by hard-coding a dark colour: the other theme breaks the same way.
+and `tile_legibility` / `settings_legibility` give the counts. Measure, do not guess: a light-looking section
+class is only a lint warning until the render says the text is pale on white. Do not "fix" it by hard-coding a
+dark colour: the other theme breaks the same way.
 Keep the form's own classes (`modal-body`, `form-group`, `form-control`, `control-label`) and set a section's
 border with a translucent colour such as `1px solid rgba(128, 128, 128, 0.35)`.
 To test saved settings, write them to the placement first (if `tools` does not list `update_dashboard`, read the dashboard with pyfsr `client.get('/api/3/dashboard/<uuid>')`, change the tile's config in place keeping its `wid`, and `client.put` the whole record back to the same path; the collection is singular, `/api/3/dashboard`) (`update_dashboard` with

@@ -129,7 +129,6 @@ def test_each_error_rule_fires_on_a_mutated_scaffold(widget, tmp_path):
         "enablefor-page-label": ("info.json", lambda s: s.replace('"standalone": false', '"standalone": false, "view": {"enableFor": ["Dashboard"]}')),
         "trigger-endpoint-misuse": ("view.controller.js", lambda s: s.replace("var pass = 0;", "var u = API.ACTION_TRIGGER + playbookUuid; var pass = 0;")),
         "info-version": ("info.json", lambda s: s.replace('"1.0.0"', '"one"')),
-        "light-surface-class": ("edit.html", lambda s: s.replace('<div data-ng-if="config.module">', '<div class="panel panel-default" data-ng-if="config.module">', 1)),
         "fixed-colour": ("view.html", lambda s: s.replace("font-size: 48px;", "font-size: 48px; color: #666;", 1)),
     }
     for rule, (rel, fn) in cases.items():
@@ -449,9 +448,6 @@ def test_scaffold_returns_absolute_directory(tmp_path, monkeypatch):
 # ----------------------------------------------------------------------------- theme-safe markup
 
 @pytest.mark.parametrize("markup, rule", [
-    ('<div class="panel panel-default">x</div>', "light-surface-class"),
-    ('<div class="well">x</div>', "light-surface-class"),
-    ('<div class="bg-white">x</div>', "light-surface-class"),
     ('<div style="color: #666;">x</div>', "fixed-colour"),
     ('<div style="background: rgba(255, 255, 255, 0.9)">x</div>', "fixed-colour"),
     ('<style>.x { background-color: white !important; }</style>', "fixed-colour"),
@@ -462,6 +458,8 @@ def test_light_sections_and_fixed_colours_are_errors(widget, markup, rule):
 
 
 @pytest.mark.parametrize("markup", [
+    '<div class="panel panel-default">x</div>',
+    '<div class="well">x</div>',
     '<div style="border: 1px solid rgba(128, 128, 128, 0.35); color: var(--text-faint)">x</div>',
     '<div style="color: inherit; background: transparent">x</div>',
     '<div style="background-color: {{ b.color }}">x</div>',
@@ -470,4 +468,10 @@ def test_light_sections_and_fixed_colours_are_errors(widget, markup, rule):
 ])
 def test_theme_following_markup_is_clean(widget, markup):
     edit(widget, "edit.html", lambda s: s.replace('<div class="modal-body">', '<div class="modal-body">' + markup, 1))
-    assert not rules(widget) & {"light-surface-class", "fixed-colour"}
+    assert not rules(widget) & {"fixed-colour"}
+
+
+def test_a_light_surface_class_is_a_warning_because_the_render_measures_the_real_page(widget):
+    edit(widget, "edit.html", lambda s: s.replace('<div data-ng-if="config.module">', '<div class="panel" data-ng-if="config.module">', 1))
+    assert "light-surface-class" not in rules(widget)
+    assert "light-surface-class" in rules(widget, "warnings")
