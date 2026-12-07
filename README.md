@@ -110,6 +110,30 @@ fsr-agentic-toolkit call search_records '{"module": "alerts", "limit": 5}'
 fsr-agentic-toolkit mcp        # MCP server on stdio
 ```
 
+### Add it to your coding agent
+
+`install` writes the `fortisoar` server into each coding agent it finds on this machine, in that agent's own
+config file, and installs the skills for it. Nothing to copy and paste:
+
+```
+pyfsr instances add lab --url fortisoar.example.com   # once: the box the server signs in to
+fsr-agentic-toolkit install                            # every agent on PATH
+fsr-agentic-toolkit install --client copilot           # just one (repeatable)
+fsr-agentic-toolkit install --dry-run                  # show what would change
+```
+
+| Agent | MCP server written to | Skills |
+|---|---|---|
+| Claude Code | `./.mcp.json` | `./.claude/skills` |
+| Codex | `~/.codex/config.toml` | `./.agents/skills` + `AGENTS.md` |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` | `./.agents/skills` + `AGENTS.md` |
+| OpenCode | `./opencode.json` | `./.agents/skills` + `AGENTS.md` |
+| FortiAgent | `fortiagent mcp add` (the running app) | into the running FortiAgent |
+
+No credentials go into an agent config: the server reads the box from the pyfsr instance registry. Other servers
+and settings in each file are kept; an existing `fortisoar` entry is replaced only when it differs, after a copy
+to `<file>.bak`. `--readonly` adds `FSR_MCP_READONLY=1`; `--no-skills` writes the server only.
+
 ### Serve it to another machine (HTTP)
 
 `mcp --http` serves the same server over streamable HTTP at `/mcp`, for a client on another machine (for example
