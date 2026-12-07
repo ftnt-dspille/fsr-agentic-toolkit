@@ -67,3 +67,10 @@ def test_skills_for_codex_form_clients_write_agents_md(tmp_path):
     assert (tmp_path / ".agents" / "skills").is_dir()
     assert "AGENTS.md" in lines[-1]
     assert ".agents/skills/" in (tmp_path / "AGENTS.md").read_text()
+
+
+def test_report_shows_paths_as_typed(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("CODEX_HOME")
+    assert install_cmd.install_mcp("claude") == "added      ./.mcp.json"
+    assert install_cmd.install_mcp("codex") == "added      ~/.codex/config.toml"

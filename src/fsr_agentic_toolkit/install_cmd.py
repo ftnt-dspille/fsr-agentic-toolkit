@@ -68,17 +68,29 @@ def _write(path: Path, text: str, dry_run: bool) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _show(path: Path) -> str:
+    """A path as the user would type it: ./name under the current folder, ~/... under home."""
+    # The closer base wins: a project file under home reads ./x, a home file reads ~/x.
+    bases = sorted(((Path.cwd().resolve(), "."), (Path.home().resolve(), "~")), key=lambda b: -len(b[0].parts))
+    for base, mark in bases:
+        try:
+            return f"{mark}/{path.resolve().relative_to(base)}"
+        except ValueError:
+            continue
+    return str(path)
+
+
 def _merge_json(path: Path, key: str, entry: dict, dry_run: bool) -> str:
     data = _read_json(path)
     servers = data.setdefault(key, {})
     if not isinstance(servers, dict):
         raise SystemExit(f"{path}: '{key}' is not an object; fix it, then run this again")
     if servers.get(SERVER) == entry:
-        return f"unchanged  {path}"
+        return f"unchanged  {_show(path)}"
     verb = "updated" if SERVER in servers else "added"
     servers[SERVER] = entry
     _write(path, json.dumps(data, indent=2) + "\n", dry_run)
-    return f"{verb:10} {path}"
+    return f"{verb:10} {_show(path)}"
 
 
 def _codex_block(command: str, args: list[str], env: dict[str, str]) -> str:
@@ -102,11 +114,11 @@ def _merge_codex(path: Path, block: str, dry_run: bool) -> str:
             had = had or skipping
         (kept if skipping else out).append(line)
     if had and "".join(kept).strip() == block.strip():
-        return f"unchanged  {path}"
+        return f"unchanged  {_show(path)}"
     body = "".join(out).rstrip()
     new = (body + "\n\n" if body else "") + block
     _write(path, new, dry_run)
-    return f"{'updated' if had else 'added':10} {path}"
+    return f"{'updated' if had else 'added':10} {_show(path)}"
 
 
 def _fortiagent(command: str, args: list[str], dry_run: bool) -> str:
