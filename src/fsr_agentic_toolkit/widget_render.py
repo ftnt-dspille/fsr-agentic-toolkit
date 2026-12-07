@@ -53,6 +53,101 @@ _HTTP_TRACE = r"""(() => {
 })();"""
 
 
+# WCAG 2 contrast for the text a person reads. A dark theme with a light-background section (a panel,
+# a card, a fixed colour) shows pale text on white: the widget passes every test and is unreadable. The
+# page reads each visible text element's computed colour and the background layers behind it (nearest
+# first, the transparent ones dropped); the Python side composites them and judges the ratio.
+_TEXT_CONTRAST_JS = r"""(sel) => {
+  const root = Array.from(document.querySelectorAll(sel)).find((el) => el.getClientRects().length > 0);
+  if (!root) return null;
+  const rgba = (s) => {
+    const m = /rgba?\(([^)]+)\)/.exec(s || '');
+    if (!m) return null;
+    const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+  };
+  const layers = (el) => {
+    const out = [];
+    for (let e = el; e; e = e.parentElement) {
+      const c = rgba(getComputedStyle(e).backgroundColor);
+      if (c && c[3] > 0) out.push(c);
+      if (c && c[3] >= 1) break;
+    }
+    return out;
+  };
+  const shown = (el) => {
+    const cs = getComputedStyle(el);
+    return el.getClientRects().length > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && !el.disabled;
+  };
+  const rows = [];
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+    const isField = el.matches && el.matches('input:not([type=hidden]), select, textarea');
+    const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3)
+      .map((n) => n.textContent.trim()).filter(Boolean).join(' ');
+    if (!own && !isField) continue;
+    if (!shown(el)) continue;
+    const fg = rgba(getComputedStyle(el).color);
+    if (!fg) continue;
+    rows.push({ text: (own || el.value || el.tagName).slice(0, 60), tag: el.tagName.toLowerCase(),
+                cls: (el.getAttribute('class') || '').slice(0, 80), fg, layers: layers(el) });
+  }
+  return { rows };
+}"""
+
+
+def _blend(top: list[float], below: tuple[float, float, float]) -> tuple[float, float, float]:
+    a = top[3] if len(top) > 3 else 1.0
+    return tuple(top[i] * a + below[i] * (1 - a) for i in range(3))  # type: ignore[return-value]
+
+
+def _luminance(rgb: tuple[float, float, float]) -> float:
+    def lin(c: float) -> float:
+        c /= 255.0
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(c) for c in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(fg: tuple[float, float, float], bg: tuple[float, float, float]) -> float:
+    """The WCAG 2 contrast ratio of two opaque colours, 1 (none) to 21 (black on white)."""
+    hi, lo = sorted((_luminance(fg), _luminance(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _rgb_text(c: tuple[float, float, float]) -> str:
+    r, g, b = (round(x) for x in c)
+    return f"rgb({r}, {g}, {b})"
+
+
+def judge_contrast(rows: list[dict[str, Any]], *, threshold: float = 3.0, keep: int = 8) -> dict[str, Any]:
+    """Judge the rows _TEXT_CONTRAST_JS read: the text's colour over the composited background behind it.
+
+    The canvas behind everything is white (the browser default) when no element paints one. A text
+    element below ``threshold`` (3:1, the WCAG floor for large text) is a failing element; the worst
+    ``keep`` are reported with their colours so the author can find the section that paints them.
+    """
+    failing: list[dict[str, Any]] = []
+    for r in rows or []:
+        bg: tuple[float, float, float] = (255.0, 255.0, 255.0)
+        for layer in reversed(r.get("layers") or []):
+            bg = _blend(layer, bg)
+        fg = _blend(r["fg"], bg)
+        ratio = contrast_ratio(fg, bg)
+        if ratio < threshold:
+            failing.append({"text": str(r.get("text") or "")[:60], "tag": r.get("tag"), "class": str(r.get("cls") or "")[:80],
+                            "ratio": round(ratio, 2), "text_color": _rgb_text(fg), "background": _rgb_text(bg)})
+    failing.sort(key=lambda f: f["ratio"])
+    return {"checked": len(rows or []), "failing": len(failing), "low": failing[:keep]}
+
+
+def _text_contrast(page, selector: str) -> dict[str, Any]:
+    """The contrast judge over one element of the page (the tile, or the settings modal)."""
+    got = page.evaluate(_TEXT_CONTRAST_JS, selector)
+    if not got:
+        return {"checked": 0, "failing": 0, "low": [], "note": f"{selector} is not visible"}
+    return judge_contrast(got.get("rows") or [])
+
+
 def find_placement(client, name: str, dashboard: str | None = None) -> dict[str, Any] | None:
     """The first dashboard tile whose type is ``<name>-<version>``: {dashboard, uuid, wid, version}."""
     body = client.get("/api/3/dashboard", params={"$limit": 500})
@@ -192,6 +287,7 @@ def _shoot_settings(page, wid: str, path: Path) -> dict[str, Any]:
     modal = page.locator(".modal-content").first
     modal.wait_for(state="visible", timeout=20_000)
     time.sleep(2.5)  # field lists load from metadata after the modal opens
+    legibility = _text_contrast(page, ".modal-content")
     modal.screenshot(path=str(path))
     title = (modal.locator(".modal-title, .modal-header").first.inner_text() if modal.locator(".modal-title, .modal-header").count() else "")
     fields = modal.evaluate(_FORM_VALUES)
@@ -204,7 +300,8 @@ def _shoot_settings(page, wid: str, path: Path) -> dict[str, Any]:
     revert = page.locator("#revert-view-template")
     if revert.count() and revert.first.is_visible():
         revert.first.click()
-    return {"settings_screenshot": str(path), "settings_title": title.strip()[:80], "settings_fields": fields}
+    return {"settings_screenshot": str(path), "settings_title": title.strip()[:80], "settings_fields": fields,
+            "settings_legibility": legibility}
 
 
 def render_widget(client, name: str, *, dashboard: str | None = None, width: int = 1440,
@@ -266,6 +363,7 @@ def render_widget(client, name: str, *, dashboard: str | None = None, width: int
                 ".filter(n => n.includes(p)).map(n => n.split(p)[1].split('/')[0])))", f"/widgets/installed/{name}-")
             page.screenshot(path=str(shot), full_page=True)
             if place["wid"] and page.evaluate(_MARK_TILE, place["wid"]):
+                extra["tile_legibility"] = _text_contrast(page, f'[data-render-tile="{place["wid"]}"]')
                 page.locator(f'[data-render-tile="{place["wid"]}"]').first.screenshot(path=str(tile_shot))
                 extra["view_screenshot"] = str(tile_shot)
             else:
@@ -285,6 +383,13 @@ def render_widget(client, name: str, *, dashboard: str | None = None, width: int
     tagged = classify(events, f"/widgets/installed/{name}-")
     mine = [e for e in tagged if e["from_widget"]]
     body = text.split("Remove Dashboard")[-1].strip()
+    # Text a person cannot read is a failure too: the offending elements, from the tile and the settings form.
+    illegible = []
+    for where, judged in (("tile", extra.get("tile_legibility")),
+                          ("settings", extra.get("settings_legibility"))):
+        for low in (judged or {}).get("low") or []:
+            illegible.append({"where": where, **low})
+    legibility_failing = sum((extra.get(k) or {}).get("failing", 0) for k in ("tile_legibility", "settings_legibility"))
     return {
         "rendered": True,
         "dashboard": place["dashboard"], "version": place["version"], "wid": place["wid"],
@@ -298,9 +403,15 @@ def render_widget(client, name: str, *, dashboard: str | None = None, width: int
                          for e in tagged if not e["from_widget"]][:4],
         "http_calls_traced": len(trace),
         "versions_loaded": sorted(loaded),
-        "ok": not any(e["kind"] in ("pageerror", "requestfailed", "http", "console.error") for e in mine),
+        "legibility_failing": legibility_failing,
+        "illegible_text": illegible[:8],
+        "ok": not any(e["kind"] in ("pageerror", "requestfailed", "http", "console.error") for e in mine)
+              and not legibility_failing,
         "note": "page_text is the whole dashboard. Look at view_screenshot (the tile) and, with edit, "
                 "settings_screenshot (its settings form, opened and closed without saving)"
+                + ("" if not legibility_failing else
+                   f". {legibility_failing} text element(s) are below 3:1 contrast in the tile or settings form "
+                   "(illegible_text names them): a light section in the dark theme. Use the form classes and no fixed colours")
                 + ("" if not loaded or loaded == [place["version"]] else
                    f". The tile pins {place['version']} but the page loaded the code of {sorted(loaded)}: "
                    "the platform runs the newest installed version's scripts, so test that one"),

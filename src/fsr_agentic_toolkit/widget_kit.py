@@ -307,6 +307,45 @@ def _lint_assets(root: Path, rep: _Report) -> None:
                     _first_line(src, _DEFINE_CALL))
 
 
+# FortiSOAR's default theme is dark: its text is pale, so a section that paints its own light background
+# (Bootstrap's panel, well, card, a white or light utility) shows pale text on white. Fixed colours break
+# the other theme the same way. The form classes (modal-body, form-group, form-control, control-label)
+# and inherited colours follow the theme; a section is a plain div with a translucent border.
+_LIGHT_SURFACE_CLASSES = {"panel", "panel-default", "panel-body", "panel-heading", "well", "card", "thumbnail",
+                          "jumbotron", "bg-white", "bg-light", "list-group-item", "popover", "tooltip"}
+_FIXED_COLOUR = re.compile(r"^(?:#[0-9a-fA-F]{3,8}|(?:rgba?|hsla?)\(\s*[\d.]|"
+                           r"(?:white|black|gr[ae]y|red|green|blue|yellow|orange|navy|silver|maroon|purple|teal)\b)", re.IGNORECASE)
+_COLOUR_DECL = re.compile(r"(?<![-\w])(background(?:-color)?|color)\s*:\s*([^;}\"']+)", re.IGNORECASE)
+
+
+def _lint_theme_surfaces(root: Path, rep: _Report) -> None:
+    targets = [root / "view.html", root / "edit.html"]
+    assets = root / "widgetAssets"
+    if assets.is_dir():
+        targets += sorted(assets.rglob("*.css"))
+    for path in targets:
+        src = _read(path)
+        if src is None:
+            continue
+        rel = str(path.relative_to(root))
+        src = re.sub(r"<!--[\s\S]*?-->", "", src)
+        for i, line in enumerate(src.splitlines(), 1):
+            for m in re.finditer(r"""class\s*=\s*["']([^"']+)["']""", line):
+                light = sorted(_LIGHT_SURFACE_CLASSES.intersection(m.group(1).split()))
+                if light:
+                    rep.add("error", "light-surface-class", rel,
+                            f"class {light[0]} paints a light background, so the dark theme's pale text is "
+                            "unreadable on it. Use a plain div with the form classes (modal-body, form-group) and "
+                            "a translucent border such as 1px solid rgba(128, 128, 128, 0.35).", i)
+            for m in _COLOUR_DECL.finditer(line):
+                value = m.group(2).strip().removesuffix("!important").strip()
+                if value and _FIXED_COLOUR.match(value):
+                    rep.add("error", "fixed-colour", rel,
+                            f"{m.group(1)}: {value} is a fixed colour: it does not follow the theme. Drop it and "
+                            "inherit the theme's colour (or use var(--...) of the theme).", i)
+                    break
+
+
 def _lint_text(root: Path, rep: _Report) -> None:
     for fname in ("view.html", "edit.html", "view.controller.js", "edit.controller.js", "info.json"):
         src = _read(root / fname)
@@ -679,6 +718,7 @@ def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     _lint_groupby_limit(root, rep)
     _lint_picklist_shape(root, rep)
     _lint_css_and_hygiene(root, rep)
+    _lint_theme_surfaces(root, rep)
     _lint_text(root, rep)
     return {"ok": not rep.errors, "errors": rep.errors, "warnings": rep.warnings, "root": str(root)}
 

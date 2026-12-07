@@ -41,7 +41,8 @@ through the REST API, mainly `POST /api/query/<module>`. The toolkit does the wh
 7. **See it on the page.** `verify_widget` with `render: true` returns the page text, a tile
    screenshot, `widget_problems` (console errors and failed requests from your scripts), and
    with `edit: true` a settings screenshot. Any failing request from your widget makes `ok`
-   false. Read the screenshots (reference: "See it on the page"). Needs
+   false, and any visible text below 3:1 contrast on the tile or in the settings form makes it false too
+   (`illegible_text` names the elements). Read the screenshots (reference: "See it on the page"). Needs
    `pip install 'fsr-agentic-toolkit[render]'` and `playwright install chromium`.
 8. **Prove the numbers.** Count the same thing independently through the API in Python and
    compare each module and the total with what the widget shows. Change a setting and check the

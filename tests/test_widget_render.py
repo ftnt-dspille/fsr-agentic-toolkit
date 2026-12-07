@@ -81,3 +81,71 @@ def test_verify_widget_with_render_fails_when_the_page_shows_a_widget_error(monk
     out = _h_verify_widget(SimpleNamespace(widgets=SimpleNamespace(list=lambda name=None: [rec])), name="w", render=True)
     assert out["ok"] is False and "render.widget_problems" in out["problems"][-1]
     assert _h_verify_widget(SimpleNamespace(widgets=SimpleNamespace(list=lambda name=None: [rec])), name="w")["ok"] is True
+
+
+# ----------------------------------------------------------------------------- legibility (WCAG contrast)
+
+def test_contrast_ratio_is_the_wcag_ratio_of_two_colours():
+    from fsr_agentic_toolkit.widget_render import contrast_ratio
+    assert round(contrast_ratio((0, 0, 0), (255, 255, 255)), 2) == 21.0
+    assert contrast_ratio((119, 119, 119), (119, 119, 119)) == pytest.approx(1.0)
+
+
+def test_the_judge_composites_the_layers_behind_text_and_flags_pale_text_on_a_light_panel():
+    from fsr_agentic_toolkit.widget_render import judge_contrast
+    pale = (200, 200, 200, 1)
+    light_panel = (250, 250, 250, 1)
+    dark_modal = (10, 14, 30, 1)
+    rows = [
+        {"text": "Module", "fg": pale, "layers": [light_panel, dark_modal]},      # the panel paints over the modal
+        {"text": "Title", "fg": (240, 240, 240, 1), "layers": [dark_modal]},      # pale text on the dark modal
+        {"text": "Faint", "fg": (0, 0, 0, 0.1), "layers": [dark_modal]},          # 10% black on dark, blends to dark
+    ]
+    out = judge_contrast(rows)
+    assert out["checked"] == 3 and out["failing"] == 2
+    assert {f["text"] for f in out["low"]} == {"Module", "Faint"}
+    module = next(f for f in out["low"] if f["text"] == "Module")
+    assert module["ratio"] < 3.0 and module["background"] == "rgb(250, 250, 250)"  # the panel, not the modal behind it
+
+
+def test_no_offenders_when_text_contrasts_with_its_background():
+    from fsr_agentic_toolkit.widget_render import judge_contrast
+    rows = [{"text": "9", "fg": (255, 255, 255, 1), "layers": [(10, 14, 30, 1)]}, {"text": "n", "fg": (0, 0, 0, 1), "layers": []}]
+    assert judge_contrast(rows) == {"checked": 2, "failing": 0, "low": []}
+
+
+def test_the_browser_judge_reads_a_light_panel_in_a_dark_modal_and_passes_clean_markup():
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fsr_agentic_toolkit.widget_render import _TEXT_CONTRAST_JS, judge_contrast
+
+    bad = ('<div class="modal-content" style="background:#0a0e1e;color:#e6e9f2">'
+           '<div class="panel" style="background:#fafafa"><label style="color:#d0d4e0">Module</label></div></div>')
+    good = ('<div class="modal-content" style="background:#0a0e1e;color:#e6e9f2">'
+            '<div style="border:1px solid rgba(128,128,128,.35)"><label>Module</label></div></div>')
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            results = {}
+            for name, html in (("bad", bad), ("good", good)):
+                page.set_content(f"<body style='background:#0a0e1e'>{html}</body>")
+                results[name] = judge_contrast(page.evaluate(_TEXT_CONTRAST_JS, ".modal-content")["rows"])
+            browser.close()
+    except Exception as exc:  # noqa: BLE001 - no chromium on this machine: the pure judge tests above still stand
+        pytest.skip(f"chromium is not available: {exc}")
+    assert results["bad"]["failing"] >= 1 and any(f["text"] == "Module" for f in results["bad"]["low"])
+    assert results["good"]["failing"] == 0 and results["good"]["checked"] >= 1
+
+
+def test_verify_widget_reports_illegible_text_as_a_failure(monkeypatch):
+    import fsr_agentic_toolkit.widget_render as wr
+    from fsr_agentic_toolkit.widget_tools import _h_verify_widget
+
+    shown = {"rendered": True, "ok": False, "legibility_failing": 2, "illegible_text": [{"where": "settings", "text": "Module"}]}
+    monkeypatch.setattr(wr, "render_widget", lambda c, n, **kw: shown)
+    rec = SimpleNamespace(name="w", version="1.0.0", title="W", installed=True, draft=False, metadata={})
+    out = _h_verify_widget(SimpleNamespace(widgets=SimpleNamespace(list=lambda name=None: [rec])), name="w", render=True)
+    assert out["ok"] is False and "below 3:1 contrast" in out["problems"][-1]
+    assert not any("failing request" in p for p in out["problems"])
