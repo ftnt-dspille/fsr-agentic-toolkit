@@ -20,7 +20,7 @@ what you inferred, and say what you could not check. A gap is a finding.
 | Module created | Caller can create a record in it, and one is read back | `provision_module` (answered), then `create_record` + `verify_write` |
 | Playbook built or changed | A new run created after the publish finished, with the effect read back | `publish_playbook`, then `get_playbook_run(wait=true)` and `verify_write` |
 | Connector configured | Healthcheck passes and one real operation returns data | `setup_connector`, `healthcheck_connector`, `lookup_connector_operation` |
-| Connector action on an agent (8.0.1+) | A playbook run of one read operation finishes with the device's data | `run_playbook_yaml(cleanup=true)`, never a raw `/api/integration/execute` call: those send an empty `secret_key`, and the agent rejects them with "missing integrations verification key" even when the agent is healthy |
+| Connector action on an agent (8.0.1+) | A playbook run of one read operation finishes with the device's data | `run_playbook_yaml(cleanup=true)`, not `connectors.execute()` or a raw `/api/integration/execute` call. Those send an empty `secret_key`, and an 8.0.1 agent rejects them with "missing integrations verification key" even when it is healthy |
 | Scheduled playbook | Its next fire (or an allowed manual run) finished, with the effect | `debug_playbook_run(schedule=..., wait_for_fire=true)` |
 | Question about the box | The answer cites the tool result it came from | the read tool named in the answer |
 | Investigation verdict | Evidence per indicator plus the comment written back | `investigate_alert`, `add_comment` |
@@ -32,9 +32,10 @@ what you inferred, and say what you could not check. A gap is a finding.
   (`wait=true`, `wait_for_fire=true`), never with a shell sleep.
 - **Follow `next_action`.** Retry only when it says `retry_after_seconds`. Do not retry a
   401, 403 or 404 unchanged; change the input or ask.
-- **Use the workflow tool, not raw REST, to prove a result.** A hand-made API call can fail for
-  reasons the product path never hits, and then you end up debugging the probe instead of the
-  box. If a workflow tool covers the check, use it first.
+- **Use a workflow tool, then a pyfsr method; never raw HTTP.** Prove a result with the
+  workflow tool that covers it. Without one, use pyfsr's own method for it, not `client.get`,
+  `client.post` or `requests` on a hand-built path. A hand-made call can fail for reasons the
+  product path never hits, and then you end up debugging the probe instead of the box.
 - **Two failures on the same error: stop and change approach.** Before digging into internals
   (databases, compiled modules, config files), re-run the check through the workflow tool. If that
   also fails, report the error with the evidence and ask.
