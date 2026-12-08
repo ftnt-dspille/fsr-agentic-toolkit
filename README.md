@@ -156,6 +156,8 @@ fortiagent mcp add "FortiSOAR" --url https://<vm>:8765/mcp --header "Authorizati
 
 ### One server for a team (each person signs in)
 
+Full setup, FortiAuthenticator and each agent step by step: [docs/hosted-mode.md](docs/hosted-mode.md).
+
 `mcp --hosted-config hosted.toml` serves one server for many people with different rights. A person adds the server
 URL to their agent (Copilot, Claude Code, Codex and others), and the agent opens their browser once to sign in with
 the company identity provider (OAuth 2.1, found through the server's RFC 9728 metadata). The server never sees a
