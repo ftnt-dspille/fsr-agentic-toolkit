@@ -293,6 +293,9 @@ only when no workflow fits.
 Principles:
 - This server is already signed in to its box: never read config or credential files
   (~/.pyfsr, an agent's own config, .env files) to find a box, a login or an instance name.
+- Working on a connector or widget folder: read and edit its files with your own file tools
+  (read, edit, write), not shell loops, cat chains, sed or heredocs; keep the shell for the
+  folder's own commands (npm install, npm test, npx jest). A locked-down session refuses the rest.
 - Prefer ONE workflow call over reconstructing the same steps from primitives. The
   workflows handle publish-settle, retries, grants and read-back; never add your own
   sleep/poll around a publish.
