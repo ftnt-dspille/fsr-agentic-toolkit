@@ -3,6 +3,7 @@
     fsr-agentic-toolkit init --url fortisoar.example.com --api-key <key>
     fsr-agentic-toolkit mcp                         # the MCP server (stdio)
     fsr-agentic-toolkit mcp --http --port 8765      # the same server over HTTP (bearer token)
+    fsr-agentic-toolkit mcp --hosted-config FILE    # shared server: each person signs in (OAuth), own FortiSOAR login
     fsr-agentic-toolkit tools                       # what the gate lets through
     fsr-agentic-toolkit debug-playbook-run --playbook-or-id "Close Alert"
     fsr-agentic-toolkit survey-box --modules alerts,heists --json
@@ -140,6 +141,12 @@ def _tools(args: argparse.Namespace) -> int:
 
 
 def _mcp(args: argparse.Namespace) -> int:
+    if args.hosted_config:
+        from .verbs.hosted import serve_hosted
+
+        serve_hosted(args.hosted_config, args.host, args.port, certfile=args.certfile, keyfile=args.keyfile,
+                     audit_log=args.audit_log)
+        return 0
     if args.http:
         from .verbs.mcp_http import serve_http
 
@@ -168,6 +175,10 @@ def build_parser() -> argparse.ArgumentParser:
                                             "else one is generated into ~/.config/fsr-agentic-toolkit/mcp-token")
     p_mcp.add_argument("--certfile", help="--http: TLS certificate (PEM); prints its SHA-256 fingerprint")
     p_mcp.add_argument("--keyfile", help="--http: TLS private key (PEM)")
+    p_mcp.add_argument("--hosted-config", help="serve one server for many people: each signs in with the company "
+                                               "identity provider (OAuth) and runs as their own FortiSOAR login; "
+                                               "see fsr_agentic_toolkit/verbs/hosted.py for the file")
+    p_mcp.add_argument("--audit-log", help="--hosted-config: append one JSON line per call here (default: stderr)")
     p_mcp.set_defaults(func=_mcp)
     sub.add_parser("tools", help="list the tools the gate allows, with their tier and arguments (* = required)").set_defaults(func=_tools)
     p_call = sub.add_parser("call", help="call any tool by name with JSON arguments")

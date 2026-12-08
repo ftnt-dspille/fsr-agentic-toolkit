@@ -154,6 +154,70 @@ fortiagent mcp add "FortiSOAR" --url https://<vm>:8765/mcp --header "Authorizati
   --trust-fingerprint <sha256 printed at start>
 ```
 
+### One server for a team (each person signs in)
+
+Full setup, FortiAuthenticator and each agent step by step: [docs/hosted-mode.md](docs/hosted-mode.md).
+
+`mcp --hosted-config hosted.toml` serves one server for many people with different rights. A person adds the server
+URL to their agent (Copilot, Claude Code, Codex and others), and the agent opens their browser once to sign in with
+the company identity provider (OAuth 2.1, found through the server's RFC 9728 metadata). The server never sees a
+password. On every call it:
+
+- checks the token: signature from the provider's keys, issuer, audience = this server, expiry;
+- runs the call as **that person's own FortiSOAR login** (a pyfsr instance alias per user), so FortiSOAR's roles
+  decide what they may do and its audit log names them. FortiSOAR has no OAuth, so the token itself never goes to it;
+- narrows the tools by the person's groups (a profile uses the same switches as the env policy: `FSR_MCP_READONLY`,
+  `FSR_MCP_ALLOW_TOOLS`, `FSR_MCP_DENY_TOOLS`, `FSR_MCP_TOOL_GROUPS`). Someone with no mapping sees no tools;
+- writes one audit line per call (who, tool, FortiSOAR login, outcome; never argument values) to `--audit-log`.
+
+The appliance (SSH) tools are never offered in this mode. The file's format is in
+`src/fsr_agentic_toolkit/verbs/hosted.py`; a short one:
+
+```toml
+[oidc]
+issuer = "https://idp.example.com/realms/soc"
+resource_url = "https://mcp.example.com/mcp"
+user_claim = "preferred_username"
+groups_claim = "groups"
+
+[users]
+"jdoe" = "fsr-jdoe"          # pyfsr instance alias holding jdoe's own FortiSOAR API key
+
+[groups]                     # first listed match wins
+"soc-l2" = "l2"
+"soc-l1" = "l1"
+
+[profiles.l1]
+FSR_MCP_READONLY = "1"
+[profiles.l2]
+FSR_MCP_DENY_TOOLS = "delete_*,provision_module"
+```
+
+Register the server in the identity provider as an OAuth client whose redirect URIs fit your agents, and serve it
+over HTTPS (`--certfile`/`--keyfile`, or behind a reverse proxy).
+
+**FortiAuthenticator** works as the identity provider (tested on 6.6). Its access tokens are opaque, so set
+`token_check = "userinfo"`: the server confirms each token was issued to its own client with FortiAuthenticator's
+`verify_token` endpoint, then reads the user and groups from `userinfo`. On FortiAuthenticator: turn on **OAuth
+Service** on the interface, create a portal and a policy (limit it to the groups that may sign in), and a public
+relying party with **Authorization code with PKCE**, the agents' redirect URIs, and two claims on `openid`:
+`preferred_username` (Username) and `groups` (Group). FortiAuthenticator has no dynamic client registration, so
+agents use the relying party's client ID, e.g. `claude mcp add --transport http --client-id <id> --callback-port
+33418 fortisoar https://mcp.example.com/mcp` with `http://localhost:33418/callback` as a redirect URI.
+
+```toml
+[oidc]
+issuer = "https://fac.example.com/api/v1/oauth"
+resource_url = "https://mcp.example.com/mcp"
+token_check = "userinfo"
+client_id = "<relying party client ID>"
+client_check_url = "https://fac.example.com/api/v1/oauth/verify_token/?client_id={client_id}"
+```
+
+If the provider's discovery document names addresses agents cannot reach (a port forward that drops the port),
+`metadata_proxy = true` with `idp_public_base = "https://host:port"` publishes its endpoints from this server at
+the reachable address; sign-in still happens at the provider.
+
 ## Agent skills
 
 The toolkit ships skills that teach a coding agent how to use it well: playbook
