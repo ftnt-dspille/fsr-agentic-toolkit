@@ -100,8 +100,6 @@ _ENTITY_UUID = {
 }
 
 
-
-
 # --------------------------------------------------------------------------- handlers
 
 
@@ -144,22 +142,24 @@ def _require_module(client, module: str) -> None:
     types = {m.get("type"): (m.get("label") or m.get("plural") or "") for m in mods if m.get("type")}
     if module in types:
         return
-    norm = lambda v: re.sub(r"[^a-z0-9]", "", str(v).lower())  # noqa: E731
+    norm = lambda v: re.sub(r"[^a-z0-9]", "", str(v).lower())
     want = norm(module)
     exact = [t for t, lbl in types.items() if want and want in (norm(t), norm(lbl))]
     keys = {norm(t): t for t in types} | {norm(lbl): t for t, lbl in types.items() if lbl}
     near = exact or [keys[k] for k in difflib.get_close_matches(want, list(keys), n=3, cutoff=0.6)]
     near = list(dict.fromkeys(near))
     hint = ", ".join(f"{t!r} ({types[t]})" if types[t] and types[t] != t else repr(t) for t in near)
-    raise ValueError(f"no module named {module!r} on this box"
-                     + (f"; did you mean {hint}?" if hint else "; list_modules shows every module name"))
+    raise ValueError(
+        f"no module named {module!r} on this box"
+        + (f"; did you mean {hint}?" if hint else "; list_modules shows every module name")
+    )
 
 
 def _h_search_records(client, *, module, **kw) -> Any:
     try:
         return _h_search_records_raw(client, module=module, **kw)
     except Exception as exc:
-        if re.search(r"\b403\b|access denied", str(exc), re.I):
+        if re.search(r"\b403\b|access denied", str(exc), re.IGNORECASE):
             _require_module(client, module)
         raise
 
@@ -168,7 +168,7 @@ def _h_find_records(client, *, module, **kw) -> Any:
     try:
         return _h_find_records_raw(client, module=module, **kw)
     except Exception as exc:
-        if re.search(r"\b403\b|access denied", str(exc), re.I):
+        if re.search(r"\b403\b|access denied", str(exc), re.IGNORECASE):
             _require_module(client, module)
         raise
 
@@ -189,22 +189,37 @@ def _taggable(client, module: str) -> bool:
 
 def _h_describe_module(client, *, module: str, match=None, required_only=False, compact=False) -> Any:
     if module in _PICKLIST_STORES:
-        return {"module": None, "fields": [], "error": None, "not_a_module": True,
-                "note": f"{module!r} is the picklist store, not a module. Use picklists (no name lists them), "
-                        f"picklists(name=...) or describe_module on the module whose field is "
-                        "a picklist (its fields show picklist_name and picklist_values)."}
+        return {
+            "module": None,
+            "fields": [],
+            "error": None,
+            "not_a_module": True,
+            "note": f"{module!r} is the picklist store, not a module. Use picklists (no name lists them), "
+            f"picklists(name=...) or describe_module on the module whose field is "
+            "a picklist (its fields show picklist_name and picklist_values).",
+        }
     # with_values: each picklist field carries its allowed values, so a picklist field is readable here.
     _drop_live_read_caches(client)
     modules_api = getattr(client, "modules", None)
-    out = to_jsonable(modules_api.describe(module, refresh=True, with_values=True) if modules_api is not None
-                      else client.describe_module(module))
+    out = to_jsonable(
+        modules_api.describe(module, refresh=True, with_values=True)
+        if modules_api is not None
+        else client.describe_module(module)
+    )
     if not isinstance(out, dict):
         return out
     if not out.get("error") and _taggable(client, module):
         fields = list(out.get("fields") or [])
         if not any(isinstance(f, dict) and f.get("name") == "recordTags" for f in fields):
-            fields.append({"name": "recordTags", "title": "Tags", "type": "tags", "required": False,
-                           "note": "the record's tags (a list); read it on the record, set it with update_record"})
+            fields.append(
+                {
+                    "name": "recordTags",
+                    "title": "Tags",
+                    "type": "tags",
+                    "required": False,
+                    "note": "the record's tags (a list); read it on the record, set it with update_record",
+                }
+            )
         out = {**out, "fields": fields, "tags": "recordTags"}
     if not (match or required_only or compact) or not isinstance(out, dict):
         return out
@@ -218,10 +233,20 @@ def _h_describe_module(client, *, module: str, match=None, required_only=False, 
 
     fields = [f for f in out.get("fields") or [] if isinstance(f, dict) and keep(f)]
     if compact:
-        fields = [{k: f.get(k) for k in ("name", "title", "type", "required", "picklist_name", "picklist_values")
-                   if k in f and f.get(k) not in (None, [])} for f in fields]
-    return {**out, "fields": fields, "matched": len(fields),
-            "filter": {"match": terms or None, "required_only": bool(required_only), "compact": bool(compact)}}
+        fields = [
+            {
+                k: f.get(k)
+                for k in ("name", "title", "type", "required", "picklist_name", "picklist_values")
+                if k in f and f.get(k) not in (None, [])
+            }
+            for f in fields
+        ]
+    return {
+        **out,
+        "fields": fields,
+        "matched": len(fields),
+        "filter": {"match": terms or None, "required_only": bool(required_only), "compact": bool(compact)},
+    }
 
 
 _IRI_RE = re.compile(r"^/api/3/([A-Za-z0-9_]+)/([^/?#]+)$")
@@ -242,8 +267,20 @@ def _h_get_record(client, *, ref, module=None, fields=None, summary=False) -> An
     return project(rec, fields=fields, summary=summary)
 
 
-_TEXT_TYPES = {"string", "text", "textarea", "richtext", "html", "email", "url", "domain",
-               "ipv4", "ipv6", "filehash", "phone"}
+_TEXT_TYPES = {
+    "string",
+    "text",
+    "textarea",
+    "richtext",
+    "html",
+    "email",
+    "url",
+    "domain",
+    "ipv4",
+    "ipv6",
+    "filehash",
+    "phone",
+}
 
 
 def _text_fields(client, module) -> list[str]:
@@ -251,9 +288,11 @@ def _text_fields(client, module) -> list[str]:
         desc = client.describe_module(module)
     except Exception:  # noqa: BLE001 - no schema means no fallback, not a failed search
         return []
-    return [f["name"] for f in (desc.get("fields") or [])
-            if str(f.get("type") or "").lower() in _TEXT_TYPES
-            or str(f.get("form_type") or "").lower() in _TEXT_TYPES]
+    return [
+        f["name"]
+        for f in (desc.get("fields") or [])
+        if str(f.get("type") or "").lower() in _TEXT_TYPES or str(f.get("form_type") or "").lower() in _TEXT_TYPES
+    ]
 
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
@@ -270,8 +309,11 @@ def _h_search_records_raw(client, *, module, term="", limit=30, fields=None, sum
     ran: dict[str, Any] = {"index_search": {"$search": term, "total": 0}}
     names = _text_fields(client, module)
     if names:
-        body = {"logic": "OR", "limit": limit,
-                "filters": [{"field": n, "operator": "like", "value": f"%{term}%"} for n in names]}
+        body = {
+            "logic": "OR",
+            "limit": limit,
+            "filters": [{"field": n, "operator": "like", "value": f"%{term}%"} for n in names],
+        }
         out = project(client.records(module).query(body), fields=fields, summary=summary)
         ran["field_match"] = {"query": body, "total": out.total or 0}
     else:
@@ -323,11 +365,16 @@ def _check_filter_fields(client, module, filters) -> None:
     if bad:
         import difflib
 
-        near = {b: difflib.get_close_matches(b, sorted(names), n=4, cutoff=0.5)
-                or [n for n in sorted(names) if b.lower()[:4] in n.lower()][:4] for b in bad}
-        raise ValueError(f"{module} has no field {', '.join(repr(b) for b in bad)}; closest: "
-                         + "; ".join(f"{b} -> {', '.join(v) or 'none'}" for b, v in near.items())
-                         + f". describe_module(module='{module}', match='<word>', compact=true) lists matching fields.")
+        near = {
+            b: difflib.get_close_matches(b, sorted(names), n=4, cutoff=0.5)
+            or [n for n in sorted(names) if b.lower()[:4] in n.lower()][:4]
+            for b in bad
+        }
+        raise ValueError(
+            f"{module} has no field {', '.join(repr(b) for b in bad)}; closest: "
+            + "; ".join(f"{b} -> {', '.join(v) or 'none'}" for b, v in near.items())
+            + f". describe_module(module='{module}', match='<word>', compact=true) lists matching fields."
+        )
 
 
 def _friendly_picklist_filters(client, module, filters):
@@ -361,8 +408,7 @@ def _h_query_records(
 ) -> Any:
     # pyfsr's records().query refuses filters the box would widen or 500 on.
     _check_filter_fields(client, module, filters)
-    body: dict[str, Any] = {"logic": logic,
-                            "filters": _friendly_picklist_filters(client, module, filters or [])}
+    body: dict[str, Any] = {"logic": logic, "filters": _friendly_picklist_filters(client, module, filters or [])}
     if sort:
         body["sort"] = sort
     if limit:
@@ -371,9 +417,24 @@ def _h_query_records(
     return project(page, fields=fields, summary=summary)
 
 
-def _h_find_records_raw(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0,
-                    filters=None, logic="AND", count_only=False, group_by=None, top=0,
-                    duplicates_only=False, min_count=2) -> Any:
+def _h_find_records_raw(
+    client,
+    *,
+    module,
+    where="",
+    sort=None,
+    limit=30,
+    fields=None,
+    summary=True,
+    offset=0,
+    filters=None,
+    logic="AND",
+    count_only=False,
+    group_by=None,
+    top=0,
+    duplicates_only=False,
+    min_count=2,
+) -> Any:
     """Records of a module: the terse-predicate query, plus the modes that used to be separate tools.
 
     count_only -> the count alone; group_by=<field> -> counts per value (count_by); group_by=<key> with
@@ -385,8 +446,9 @@ def _h_find_records_raw(client, *, module, where="", sort=None, limit=30, fields
     if count_only:
         if filters is not None:
             # Counting used to drop `filters` and report the whole module's total.
-            res = to_jsonable(_h_query_records(client, module=module, filters=filters, logic=logic, limit=1,
-                                               summary=True))
+            res = to_jsonable(
+                _h_query_records(client, module=module, filters=filters, logic=logic, limit=1, summary=True)
+            )
             total = None
             if isinstance(res, dict):
                 total = res.get("total", res.get("hydra:totalItems"))
@@ -395,13 +457,16 @@ def _h_find_records_raw(client, *, module, where="", sort=None, limit=30, fields
             return {"module": module, "filters": filters, "count": total}
         return _h_count_records(client, module=module, where=where)
     if filters is not None and (group_by or duplicates_only):
-        raise ValueError("group_by / duplicates_only take where=<terse predicate>, not filters; "
-                         "write the condition as where (e.g. \"name~Agent Lab\")")
+        raise ValueError(
+            "group_by / duplicates_only take where=<terse predicate>, not filters; "
+            'write the condition as where (e.g. "name~Agent Lab")'
+        )
     if group_by and duplicates_only:
         from .diagnosis_tools import _h_find_duplicates
 
-        return _h_find_duplicates(client, module=module, key=group_by, where=where or None, limit=limit,
-                                  min_count=min_count)
+        return _h_find_duplicates(
+            client, module=module, key=group_by, where=where or None, limit=limit, min_count=min_count
+        )
     if group_by:
         from ..query_tools import _h_count_by
 
@@ -411,10 +476,12 @@ def _h_find_records_raw(client, *, module, where="", sort=None, limit=30, fields
     if filters is not None:
         if where:
             raise ValueError("give either where (the terse predicate) or filters (the JSON form), not both")
-        return _h_query_records(client, module=module, filters=filters, logic=logic, sort=sort, limit=limit,
-                                fields=fields, summary=summary)
-    return _terse_find(client, module=module, where=where, sort=sort, limit=limit, fields=fields,
-                       summary=summary, offset=offset)
+        return _h_query_records(
+            client, module=module, filters=filters, logic=logic, sort=sort, limit=limit, fields=fields, summary=summary
+        )
+    return _terse_find(
+        client, module=module, where=where, sort=sort, limit=limit, fields=fields, summary=summary, offset=offset
+    )
 
 
 def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0) -> Any:
@@ -457,17 +524,32 @@ def _zero_with_note(out: Any, body: dict[str, Any], module: str) -> Any:
     paths = [p for p in _dotted_fields(body.get("filters")) if not p.endswith(".itemValue")]
     if not paths or not isinstance(out, dict):
         return out
-    return {**out, "note": (f"0 rows. {', '.join(paths)} is a relationship path on {module}: it matched "
-                            "no record whose related field has that value. Check the value's spelling "
-                            "(the related record's own name or field), or list the related module first.")}
+    return {
+        **out,
+        "note": (
+            f"0 rows. {', '.join(paths)} is a relationship path on {module}: it matched "
+            "no record whose related field has that value. Check the value's spelling "
+            "(the related record's own name or field), or list the related module first."
+        ),
+    }
 
 
 BULK_CONFIRM_OVER = 25
 
 
 def _h_bulk_update_records(
-    client, *, module, set=None, where="", records=None, match="uuid",
-    limit=500, resolve_picklists=True, strict_picklists=True, dry_run=False, confirm=False,
+    client,
+    *,
+    module,
+    set=None,
+    where="",
+    records=None,
+    match="uuid",
+    limit=500,
+    resolve_picklists=True,
+    strict_picklists=True,
+    dry_run=False,
+    confirm=False,
 ) -> Any:
     """Update many records in ONE call (one approval), not N single writes.
 
@@ -495,7 +577,7 @@ def _h_bulk_update_records(
                 f"pass limit={total} (or narrow the predicate) -- a bulk update never changes a silent subset"
             )
         rows = []
-        for rec in (members or []):
+        for rec in members or []:
             d = rec if isinstance(rec, dict) else to_jsonable(rec)
             key = d.get(match) if isinstance(d, dict) else None
             if key:
@@ -522,18 +604,22 @@ def _h_bulk_update_records(
             "to the given module by uuid, so an IRI or module:uuid ref is refused"
         )
     if not rows:
-        return {"ok": True, "matched": 0, "updated": 0, "failed": 0,
-                "note": "no records matched; nothing to update"}
+        return {"ok": True, "matched": 0, "updated": 0, "failed": 0, "note": "no records matched; nothing to update"}
     # A preview first: the count and a sample, no writes. Past BULK_CONFIRM_OVER records the write itself needs
     # confirm=true, like a delete: one approval must not change hundreds of records the user never saw counted.
     if dry_run or (len(rows) > BULK_CONFIRM_OVER and not confirm):
         out_preview: dict[str, Any] = {
-            "ok": True, "dry_run": True, "would_update": len(rows), "set": set if records is None else "per-row",
+            "ok": True,
+            "dry_run": True,
+            "would_update": len(rows),
+            "set": set if records is None else "per-row",
             "sample": [r[match] for r in rows[:5]],
         }
         if not dry_run:
-            out_preview["note"] = (f"{len(rows)} records would change (over {BULK_CONFIRM_OVER}); tell the user the count, "
-                                   "then call again with confirm=true")
+            out_preview["note"] = (
+                f"{len(rows)} records would change (over {BULK_CONFIRM_OVER}); tell the user the count, "
+                "then call again with confirm=true"
+            )
         return out_preview
 
     # A true PARTIAL update per matched record (PUT /api/3/<module>/<uuid>), not a
@@ -556,6 +642,7 @@ def _h_bulk_update_records(
 
     # Independent per-record PUTs: a few at a time (sequential was ~0.5 s a record, live).
     from concurrent.futures import ThreadPoolExecutor
+
     with ThreadPoolExecutor(max_workers=6) as pool:
         for fail in pool.map(_one, rows):
             if fail is None:
@@ -604,16 +691,22 @@ def _write_result(rec, data, client=None, module=None, converted=None) -> Any:
             out["written"] = {k: rec_json.get(k, "<not echoed>") for k in data}
             if client is not None and module:
                 ref = rec_json.get("@id") or rec_json.get("uuid")
-                out["readback"] = (client.records(module).verify_write(ref, data, rec_json) if ref else
-                                   {"verified": None, "note": "the write returned no id to read back"})
+                out["readback"] = (
+                    client.records(module).verify_write(ref, data, rec_json)
+                    if ref
+                    else {"verified": None, "note": "the write returned no id to read back"}
+                )
                 dropped = _not_stored(data, rec_json)
                 if dropped:
                     rb = out["readback"]
                     rb["verified"] = False
                     rb.setdefault("mismatches", {}).update(dropped)
-                    rb["note"] = ("the box saved a different value than was sent for "
-                                  + ", ".join(sorted(dropped)) + "; it did not report an error. Tell the user; "
-                                  "do not retry the same write")
+                    rb["note"] = (
+                        "the box saved a different value than was sent for "
+                        + ", ".join(sorted(dropped))
+                        + "; it did not report an error. Tell the user; "
+                        "do not retry the same write"
+                    )
         if converted:
             out["converted"] = converted
     return out
@@ -720,7 +813,9 @@ def _h_list_related_records(client, *, module, ref, field, limit=50, fields=None
     path = resolve_record_path(module, ref).rstrip("/") + f"/{field}"
     members = extract_members(client.get(path, params={"$limit": limit}))
     return {
-        "module": module, "ref": ref, "field": field,
+        "module": module,
+        "ref": ref,
+        "field": field,
         "related": project(members, fields=fields, summary=summary),
         "count": len(members),
     }
@@ -849,27 +944,39 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
         meta = operation_meta(op)
         if not meta.get("operation"):
             continue
-        read_only, _why = is_read_only_operation(meta["operation"], annotation=meta.get("annotation"),
-                                                 category=meta.get("category"))
+        read_only, _why = is_read_only_operation(
+            meta["operation"], annotation=meta.get("annotation"), category=meta.get("category")
+        )
         # Helper operations (output-schema builders) are not lookups: one failing says nothing about the server.
-        if read_only and "schema" not in meta["operation"].lower() and (op.get("visible", True) if isinstance(op, dict) else True):
+        if (
+            read_only
+            and "schema" not in meta["operation"].lower()
+            and (op.get("visible", True) if isinstance(op, dict) else True)
+        ):
             candidates.append((meta["operation"], required_param_names(op)))
     if not candidates:
-        return {"performed": False,
-                "reason": f"{connector} has no read-only operation: only the configuration was checked"}
+        return {
+            "performed": False,
+            "reason": f"{connector} has no read-only operation: only the configuration was checked",
+        }
     ready = [name for name, required in candidates if not required]
     if not ready:
         names = ", ".join(sorted(name for name, _ in candidates))
-        return {"performed": False,
-                "reason": f"its read-only operations ({names}) all need inputs: only the configuration was checked"}
+        return {
+            "performed": False,
+            "reason": f"its read-only operations ({names}) all need inputs: only the configuration was checked",
+        }
     operation = min(ready)
     try:
         res = client.connectors.execute(connector, operation, params={}, config=config_id)
     except Exception as e:  # noqa: BLE001 -- the failure IS the answer: an unreachable server
         return {"performed": True, "operation": operation, "reachable": False, "error": str(e)[:500]}
     body = to_jsonable(res)
-    src = body if isinstance(body, dict) else {"status": getattr(res, "status", None),
-                                                 "message": getattr(res, "message", None)}
+    src = (
+        body
+        if isinstance(body, dict)
+        else {"status": getattr(res, "status", None), "message": getattr(res, "message", None)}
+    )
     status = src.get("status")
     ok = str(status or "").strip().lower() == "success"
     probe = {"performed": True, "operation": operation, "reachable": ok, "status": status}
@@ -879,12 +986,17 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
 
 
 # A connector's own answer that its input was absent or malformed (a server that rejects the probe's empty call).
-_INPUT_REJECTED = re.compile(r"not provided|is required|are required|required (parameter|field|input)|missing|"
-                             r"invalid (value|input|parameter)|does not match|not a valid", re.IGNORECASE)
+_INPUT_REJECTED = re.compile(
+    r"not provided|is required|are required|required (parameter|field|input)|missing|"
+    r"invalid (value|input|parameter)|does not match|not a valid",
+    re.IGNORECASE,
+)
 
 _NETWORK_FAILURE = re.compile(
     r"resolv|name or service|getaddrinfo|connection (refused|reset|error|aborted)|connecterror|timed? ?out|"
-    r"unreachable|no route|ssl|certificate|max retries|\b50[234]\b|proxy", re.IGNORECASE)
+    r"unreachable|no route|ssl|certificate|max retries|\b50[234]\b|proxy",
+    re.IGNORECASE,
+)
 
 
 def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
@@ -909,7 +1021,7 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
         detail = probe.get("error") or probe.get("message") or "no answer from the server"
         out["config_status"] = out.get("status")
         out["status"] = "unreachable" if _NETWORK_FAILURE.search(str(detail)) else "read_check_failed"
-        out["message"] = (f"the configuration exists, but read-only operation {probe['operation']!r} failed: {detail}")
+        out["message"] = f"the configuration exists, but read-only operation {probe['operation']!r} failed: {detail}"
     if probe.get("performed") and not probe.get("reachable") and out.get("status") == "read_check_failed":
         # The connector answered, and said the probe's own input was missing or malformed (the probe sends
         # no parameters, but an operation may still need one the schema does not mark required). That is
@@ -919,9 +1031,11 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
             out["status"] = "Available"
             out["reachable"] = True
             out["read_check"]["reachable"] = None
-            out["read_check"]["note"] = ("the server answered; the read probe was refused for a missing or invalid "
-                                         "input, not for connectivity, so the connector counts as reachable. "
-                                         "Run a read operation that takes the input to confirm the data path.")
+            out["read_check"]["note"] = (
+                "the server answered; the read probe was refused for a missing or invalid "
+                "input, not for connectivity, so the connector counts as reachable. "
+                "Run a read operation that takes the input to confirm the data path."
+            )
             out.pop("message", None)
             return out
     out["reachable"] = probe.get("reachable") if probe.get("performed") else None
@@ -945,8 +1059,9 @@ def _connector_ops(client, connector) -> list[dict[str, Any]]:
         return []
 
 
-def _h_run_connector_operation(client, *, connector, operation, params=None, config=None, fields=None,
-                               confirm=False) -> Any:
+def _h_run_connector_operation(
+    client, *, connector, operation, params=None, config=None, fields=None, confirm=False
+) -> Any:
     from .lookups import is_read_only_operation
 
     # A guessed operation name reaches the box as an opaque failure; refuse it here with the real names.
@@ -954,25 +1069,30 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     known = [o["operation"] for o in ops if o.get("operation")]
     if known and operation not in known:
         close = difflib.get_close_matches(str(operation), known, n=3, cutoff=0.4)
-        raise ValueError(f"{connector} has no operation {operation!r}; "
-                         + (f"closest: {', '.join(close)}; " if close else "")
-                         + f"its operations: {', '.join(sorted(known)[:40])}")
+        raise ValueError(
+            f"{connector} has no operation {operation!r}; "
+            + (f"closest: {', '.join(close)}; " if close else "")
+            + f"its operations: {', '.join(sorted(known)[:40])}"
+        )
     meta = next((o for o in ops if o.get("operation") == operation), None) or {"operation": operation}
     # A required input left out reaches the box as "Invalid params" with no name; name it here instead.
     _refuse_missing_required(meta, connector, operation, params)
     # A read-only lookup (get_/search_/lookup_/list_ with no write verb) runs without confirm; anything
     # else (block, isolate, create, an unknown op) needs confirm=true after the user has seen the plan.
-    read_only, why = is_read_only_operation(operation, annotation=meta.get("annotation"),
-                                            category=meta.get("category"))
+    read_only, why = is_read_only_operation(operation, annotation=meta.get("annotation"), category=meta.get("category"))
     if not read_only and confirm is not True:
-        return {"error": {
-            "type": "confirmation_required",
-            "message": f"{connector}.{operation} is not a read-only lookup ({why}), so it did not run. "
-                       "Confirm the change with the user, then retry the same call with confirm=true.",
-            "tool": "run_connector_operation", "connector": connector, "operation": operation,
-            "plan": {"summary": f"run {connector}.{operation} with {sorted((params or {}).keys())}"},
-            "hint": "retry with confirm=true",
-        }}
+        return {
+            "error": {
+                "type": "confirmation_required",
+                "message": f"{connector}.{operation} is not a read-only lookup ({why}), so it did not run. "
+                "Confirm the change with the user, then retry the same call with confirm=true.",
+                "tool": "run_connector_operation",
+                "connector": connector,
+                "operation": operation,
+                "plan": {"summary": f"run {connector}.{operation} with {sorted((params or {}).keys())}"},
+                "hint": "retry with confirm=true",
+            }
+        }
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out
@@ -985,9 +1105,11 @@ def _refuse_missing_required(meta: dict, connector: str, operation: str, params)
     hint at the name the agent should use; this raises the names instead."""
     missing = [p for p in (meta or {}).get("required_params") or [] if (params or {}).get(p) in (None, "")]
     if missing:
-        raise ValueError(f"{connector}.{operation} needs {missing} in params (required inputs). Pass them in "
-                         "params={...}; list_connector_operations(connector=..., operation=...) lists each "
-                         "input with its type and options.")
+        raise ValueError(
+            f"{connector}.{operation} needs {missing} in params (required inputs). Pass them in "
+            "params={...}; list_connector_operations(connector=..., operation=...) lists each "
+            "input with its type and options."
+        )
 
 
 def _h_lookup_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
@@ -1001,18 +1123,20 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
     if meta is None:
         known = [o["operation"] for o in ops if o.get("operation")]
         if known:
-            raise ValueError(f"{connector} has no operation {operation!r}; its operations: "
-                             f"{', '.join(sorted(known)[:40])}")
+            raise ValueError(
+                f"{connector} has no operation {operation!r}; its operations: {', '.join(sorted(known)[:40])}"
+            )
         meta = {"operation": operation}
-    read_only, why = is_read_only_operation(operation, annotation=meta.get("annotation"),
-                                            category=meta.get("category"))
+    read_only, why = is_read_only_operation(operation, annotation=meta.get("annotation"), category=meta.get("category"))
     if not read_only:
-        return {"error": {
-            "type": "not_a_lookup",
-            "message": f"{connector}.{operation} is not a read-only lookup ({why}). Use "
-                       "run_connector_operation with confirm=true after the user agrees.",
-            "tool": "lookup_connector_operation",
-        }}
+        return {
+            "error": {
+                "type": "not_a_lookup",
+                "message": f"{connector}.{operation} is not a read-only lookup ({why}). Use "
+                "run_connector_operation with confirm=true after the user agrees.",
+                "tool": "lookup_connector_operation",
+            }
+        }
     _refuse_missing_required(meta, connector, operation, params)
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out
@@ -1048,21 +1172,41 @@ def _latest_run(result: Any) -> Any:
 def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False) -> Any:
     scope = {"playbook_uuid": playbook_uuid} if playbook_uuid else {}
     runs = to_jsonable(client.playbooks.execution_history(playbook=playbook, limit=limit, **scope))
-    rows = runs if isinstance(runs, list) else (runs.get("members") or runs.get("hydra:member") or []) if isinstance(runs, dict) else []
+    rows = (
+        runs
+        if isinstance(runs, list)
+        else (runs.get("members") or runs.get("hydra:member") or [])
+        if isinstance(runs, dict)
+        else []
+    )
     if status:
         want = {str(x).lower() for x in ([status] if isinstance(status, str) else status)}
         rows = [r for r in rows if isinstance(r, dict) and str(r.get("status", "")).lower() in want]
     if compact:
         # 50 full runs are ~20k chars; a status list is what "did it run / did it fail" needs.
-        rows = [{k: r[k] for k in _RUN_KEYS if isinstance(r, dict) and k in r and r[k] not in (None, "", [], {})} for r in rows]
+        rows = [
+            {k: r[k] for k in _RUN_KEYS if isinstance(r, dict) and k in r and r[k] not in (None, "", [], {})}
+            for r in rows
+        ]
     return {"runs": rows, "count": len(rows), **({"status": status} if status else {})}
 
 
 _RUN_TERMINAL = frozenset({"finished", "failed", "error", "cancelled", "aborted"})
 
 
-def _h_get_playbook_run(client, *, run_pk=None, playbook=None, playbook_uuid=None, since=None, wait=False,
-                        timeout=120, poll_interval=3, fields=None, steps=None) -> Any:
+def _h_get_playbook_run(
+    client,
+    *,
+    run_pk=None,
+    playbook=None,
+    playbook_uuid=None,
+    since=None,
+    wait=False,
+    timeout=120,
+    poll_interval=3,
+    fields=None,
+    steps=None,
+) -> Any:
     """One run by pk. With wait=true: block until that run is terminal (run_pk), or until the playbook's
     newest run (optionally one newer than ``since``) is (playbook / playbook_uuid).
 
@@ -1074,9 +1218,17 @@ def _h_get_playbook_run(client, *, run_pk=None, playbook=None, playbook_uuid=Non
     if wait and not run_pk:
         if not (playbook or playbook_uuid):
             raise ValueError("give run_pk, or playbook / playbook_uuid to wait on its newest run")
-        out = scrub(to_jsonable(client.playbooks.wait_for_run(playbook=playbook, playbook_uuid=playbook_uuid,
-                                                              since=since, timeout=timeout,
-                                                              poll_interval=poll_interval)))
+        out = scrub(
+            to_jsonable(
+                client.playbooks.wait_for_run(
+                    playbook=playbook,
+                    playbook_uuid=playbook_uuid,
+                    since=since,
+                    timeout=timeout,
+                    poll_interval=poll_interval,
+                )
+            )
+        )
         return narrow(out, fields) if isinstance(out, dict) else out
     if not run_pk:
         raise ValueError("give run_pk (the run's pk), or playbook with wait=true")
@@ -1109,9 +1261,12 @@ def _run_detail(client, run_pk, *, steps=None) -> Any:
     # The full step records run to ~100 KB and the output cap would cut the digest off the end, so the digest
     # comes first and the raw steps (each with its whole output) are not repeated in the envelope.
     rest = {k: v for k, v in clean.items() if k != "steps"}
-    result: dict[str, Any] = {"step_digest": digest, **rest,
-                              "steps_note": "each step's output is cut to 300 chars in step_digest; read one step "
-                                            "in full with steps=[<name>] or run_env"}
+    result: dict[str, Any] = {
+        "step_digest": digest,
+        **rest,
+        "steps_note": "each step's output is cut to 300 chars in step_digest; read one step "
+        "in full with steps=[<name>] or run_env",
+    }
     if wanted is not None:
         by_name = {str(s.get("name")): s for s in clean.get("steps") or [] if isinstance(s, dict)}
         result["steps_detail"] = [by_name[n] for n in wanted if n in by_name]
@@ -1129,8 +1284,10 @@ def _investigation_out(task_id, status, result=None, *, waited=None, timeout=Non
         out["result"] = to_jsonable(result)
     else:
         out["finished"] = False
-        out["next"] = (f"get_investigation_result(task_id='{task_id}', wait=true): the "
-                       "investigation is still running; do not compare or conclude on a partial run")
+        out["next"] = (
+            f"get_investigation_result(task_id='{task_id}', wait=true): the "
+            "investigation is still running; do not compare or conclude on a partial run"
+        )
         if timeout is not None:
             out["timed_out"] = True
     if waited is not None:
@@ -1196,14 +1353,18 @@ def _registered_tool_read_only(client, server, tool, token) -> bool | None:
 def _h_call_registered_mcp_tool(client, *, server, tool, arguments=None, token=None, confirm=False) -> Any:
     # A tool the server marks readOnlyHint runs as is; anything else (or an unlisted tool) needs confirm=true.
     if _registered_tool_read_only(client, server, tool, token) is not True and confirm is not True:
-        return {"error": {
-            "type": "confirmation_required",
-            "message": f"{server}.{tool} is not marked read-only by its server, so it did not run. Tell the "
-                       "user the server and tool, then retry the same call with confirm=true.",
-            "tool": "call_registered_mcp_tool", "server": server, "mcp_tool": tool,
-            "plan": {"summary": f"run {tool} on the registered MCP server {server}"},
-            "hint": "retry with confirm=true",
-        }}
+        return {
+            "error": {
+                "type": "confirmation_required",
+                "message": f"{server}.{tool} is not marked read-only by its server, so it did not run. Tell the "
+                "user the server and tool, then retry the same call with confirm=true.",
+                "tool": "call_registered_mcp_tool",
+                "server": server,
+                "mcp_tool": tool,
+                "plan": {"summary": f"run {tool} on the registered MCP server {server}"},
+                "hint": "retry with confirm=true",
+            }
+        }
     result = client.ai.call_registered_tool(server, tool, arguments or {}, token=token)
     # result.ok reads FortiSOAR's own {"status": ...} envelope; a third-party server has no
     # status, so a call that came back without an error is the success signal there.
@@ -1247,8 +1408,9 @@ def _h_whoami(client) -> Any:
     return out
 
 
-def _h_create_user(client, *, loginid, firstname, lastname, email, roles, password=None, options=None,
-                   teams=None) -> Any:
+def _h_create_user(
+    client, *, loginid, firstname, lastname, email, roles, password=None, options=None, teams=None
+) -> Any:
     generated = not password
     if generated:
         from pyfsr.api.users import generate_password
@@ -1294,8 +1456,12 @@ def _flatten_operation_params(params: list, when: str | None = None) -> list[dic
     for p in params:
         if not isinstance(p, dict):
             continue
-        entry = {"name": p.get("name"), "title": p.get("title"), "type": p.get("type"),
-                 "required": p.get("required", False)}
+        entry = {
+            "name": p.get("name"),
+            "title": p.get("title"),
+            "type": p.get("type"),
+            "required": p.get("required", False),
+        }
         options = _parse_options(p.get("options"))
         if options:
             # The allowed values: a select's value must match one of these exactly (case and
@@ -1324,8 +1490,8 @@ _NAMED_OPS_BUDGET = 7000
 # Operation-level notes a FortiGate caller trips over (the connector's own schema does not say them).
 _FORTIGATE_OP_NOTES = {
     "create_address_group": "members is required at creation: name at least one existing address as a "
-                            "starter member (for example an address you just created); an empty group "
-                            "is not accepted. Add more later with update_address_group.",
+    "starter member (for example an address you just created); an empty group "
+    "is not accepted. Add more later with update_address_group.",
 }
 
 
@@ -1376,8 +1542,9 @@ def _operation_by_choice(params: list) -> dict[str, Any]:
     return out
 
 
-def _h_list_connector_operations(client, *, connector, version=None, match=None, names_only=False,
-                                 operation=None) -> Any:
+def _h_list_connector_operations(
+    client, *, connector, version=None, match=None, names_only=False, operation=None
+) -> Any:
     ops = client.connectors.operations(connector, version=version)
     terms = [str(t).lower() for t in ([match] if isinstance(match, str) else (match or [])) if str(t).strip()]
     exact = {str(n) for n in ([operation] if isinstance(operation, str) else (operation or [])) if str(n).strip()}
@@ -1392,17 +1559,25 @@ def _h_list_connector_operations(client, *, connector, version=None, match=None,
         }
         if exact and entry["operation"] not in exact:
             continue
-        if terms and not any(t in " ".join(str(entry.get(k) or "") for k in ("operation", "title", "description")).lower()
-                             for t in terms):
+        if terms and not any(
+            t in " ".join(str(entry.get(k) or "") for k in ("operation", "title", "description")).lower() for t in terms
+        ):
             continue
         if exact:
             # Named operations: the parameters grouped by the choice that opens them (per category),
             # slim enough that several operations fit in one answer, plus a connector note where the
             # schema alone misleads (FortiGate address group needs a starter member).
-            entry = {"operation": entry["operation"], "title": entry.get("title"),
-                     "description": entry.get("description"),
-                     "parameters": _operation_by_choice(d.get("parameters") or [])}
-            note = _FORTIGATE_OP_NOTES.get(str(entry["operation"])) if str(connector).lower().startswith("fortigate") else None
+            entry = {
+                "operation": entry["operation"],
+                "title": entry.get("title"),
+                "description": entry.get("description"),
+                "parameters": _operation_by_choice(d.get("parameters") or []),
+            }
+            note = (
+                _FORTIGATE_OP_NOTES.get(str(entry["operation"]))
+                if str(connector).lower().startswith("fortigate")
+                else None
+            )
             if note:
                 entry["note"] = note
             slim.append({k: v for k, v in entry.items() if v not in (None, "", [], {})})
@@ -1416,10 +1591,16 @@ def _h_list_connector_operations(client, *, connector, version=None, match=None,
         full = {"connector": connector, "operations": slim, "count": len(slim)}
         if _serialized_len(full) and _serialized_len(full) > _NAMED_OPS_BUDGET:
             names = [{"operation": e["operation"], "title": e.get("title")} for e in slim]
-            return {"connector": connector, "operations": names, "count": len(names),
-                    "hint": (f"{len(names)} operations match {terms!r}; their parameters did not fit in one answer. "
-                             f"Ask for the ones you need: list_connector_operations(connector={connector!r}, "
-                             f"operation=[...])")}
+            return {
+                "connector": connector,
+                "operations": names,
+                "count": len(names),
+                "hint": (
+                    f"{len(names)} operations match {terms!r}; their parameters did not fit in one answer. "
+                    f"Ask for the ones you need: list_connector_operations(connector={connector!r}, "
+                    f"operation=[...])"
+                ),
+            }
     if exact:
         # Several named operations must come back whole. The output cap would otherwise cut the
         # list from the end and silently drop the last ones asked for, so answer in request order
@@ -1444,17 +1625,29 @@ def _h_list_connector_operations(client, *, connector, version=None, match=None,
         out: dict[str, Any] = {"connector": connector, "operations": shown, "count": len(shown)}
         if owed:
             out["not_shown"] = owed
-            out["hint"] = (f"{len(owed)} named operation(s) did not fit in one answer; call "
-                           f"list_connector_operations(connector={connector!r}, operation={owed!r}) for them")
+            out["hint"] = (
+                f"{len(owed)} named operation(s) did not fit in one answer; call "
+                f"list_connector_operations(connector={connector!r}, operation={owed!r}) for them"
+            )
         return out
     return {"connector": connector, "operations": slim, "count": len(slim)}
 
 
-def _h_install_connector(client, *, name=None, path=None, version=None, replace=False, wait=True,
-                         timeout=300.0, on_existing_version="bump_patch") -> Any:
+def _h_install_connector(
+    client,
+    *,
+    name=None,
+    path=None,
+    version=None,
+    replace=False,
+    wait=True,
+    timeout=300.0,
+    on_existing_version="bump_patch",
+) -> Any:
     if path:
         result = client.connectors.install_from_file(
-            path, replace=replace, wait=wait, timeout=timeout, on_existing_version=on_existing_version)
+            path, replace=replace, wait=wait, timeout=timeout, on_existing_version=on_existing_version
+        )
     elif name:
         result = client.connectors.install(name, version=version, wait=wait, timeout=timeout)
     else:
@@ -1463,8 +1656,10 @@ def _h_install_connector(client, *, name=None, path=None, version=None, replace=
     probe = name or (result.get("name") if isinstance(result, dict) else None)
     if isinstance(result, dict) and result.get("bumped"):
         out["installed_version"] = result["bumped"]
-        out["note"] = (f"that version was already installed, so it went up as {result['bumped']}; "
-                       f"run operations with version={result['bumped']!r} or the default config")
+        out["note"] = (
+            f"that version was already installed, so it went up as {result['bumped']}; "
+            f"run operations with version={result['bumped']!r} or the default config"
+        )
     if probe and path:
         # A local .tgz install is a dev action: the connector's files changed under a
         # same-named module, so recycle the workers -- the long-lived uwsgi workers keep
@@ -1495,8 +1690,7 @@ def _h_validate_connector(client, *, directory: str) -> Any:
     issues = validate_connector(Path(directory))
     out: dict[str, Any] = {"errors": [], "warnings": []}
     for i in issues:
-        row = {"code": i.code, "message": i.message,
-               "file": Path(i.file).name if i.file else None}
+        row = {"code": i.code, "message": i.message, "file": Path(i.file).name if i.file else None}
         out["errors" if i.severity == Severity.ERROR else "warnings"].append(row)
     out["clean"] = not out["errors"]
     return out
@@ -1509,8 +1703,7 @@ def _h_scan_connector_code(client, *, directory: str) -> Any:
 
     findings = scan(Path(directory))
     return {
-        "issues": [{"code": f.code, "line": f.line, "message": f.message}
-                   for f in findings],
+        "issues": [{"code": f.code, "line": f.line, "message": f.message} for f in findings],
         "clean": not findings,
     }
 
@@ -1536,8 +1729,7 @@ def _safe_connector_dir(directory: str):
     return path
 
 
-def _h_scaffold_connector(client, *, directory: str, name: str = "",
-                          label: str = "", ops: list | None = None) -> Any:
+def _h_scaffold_connector(client, *, directory: str, name: str = "", label: str = "", ops: list | None = None) -> Any:
     from pyfsr.connector_dev import scaffold_connector
 
     path = _safe_connector_dir(directory)
@@ -1548,8 +1740,7 @@ def _h_scaffold_connector(client, *, directory: str, name: str = "",
     if ops is not None:
         kwargs["ops"] = ops
     written = scaffold_connector(cname, path, **kwargs)
-    return {"scaffolded": cname, "directory": str(path),
-            "files": [p.name for p in written]}
+    return {"scaffolded": cname, "directory": str(path), "files": [p.name for p in written]}
 
 
 # -- playbook authoring (YAML -> box) -----------------------------------------
@@ -1602,8 +1793,11 @@ def _compile_playbook_yaml(yaml_text: str, client: Any = None):
         # A picklist value replaced in the UI keeps the list's item count, so the catalog still looks
         # fresh and the compile names values the box no longer has (live: "Triaged" deleted, "Triage
         # Complete" added; the compile kept offering Triaged). Re-read the box once and recompile.
-        if client is not None and not os.environ.get("FSRPB_DB") and any(
-                _picklist_error(e) for e in getattr(result, "errors", []) or []):
+        if (
+            client is not None
+            and not os.environ.get("FSRPB_DB")
+            and any(_picklist_error(e) for e in getattr(result, "errors", []) or [])
+        ):
             _mark_catalog_stale(client)
             fresh = _catalog_for(yaml_text, client)
             if fresh:
@@ -1619,6 +1813,7 @@ _NO_SECRETS_NOTE = (
     " DO NOT pass passwords or API keys through this tool (they would enter the model's context): "
     "use setup_connector, which takes a reference to a secret instead of its value."
 )
+
 
 def _compile_errors(result) -> list[dict[str, Any]]:
     out = []
@@ -1638,9 +1833,11 @@ def _compile_errors(result) -> list[dict[str, Any]]:
             # fsr_playbooks suggests "a bare expression/assignment or a function you then
             # call". Measured on 8.0, neither returns anything: a code_snippet's output is
             # what it PRINTS (code_output is null otherwise).
-            row["suggestion"] = ("a code_snippet runs at module scope, so drop `return` and "
-                                 "`print(<value>)` instead; the printed value arrives at "
-                                 "vars.steps.<step>.data.code_output")
+            row["suggestion"] = (
+                "a code_snippet runs at module scope, so drop `return` and "
+                "`print(<value>)` instead; the printed value arrives at "
+                "vars.steps.<step>.data.code_output"
+            )
         out.append(row)
     return out
 
@@ -1698,11 +1895,17 @@ def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None
         named = [c.uuid for c in client.workflow_collections.list() if getattr(c, "name", None) == collection]
         colls = [c for c in colls if c in named] or named[:1]
     if not colls:
-        return {"ok": False, "error": f"no published playbook named {playbook!r}"
-                + (f" in collection {collection!r}" if collection else ""),
-                "next": "list the collection's playbooks with find_records on module workflows, then retry with the exact name"}
+        return {
+            "ok": False,
+            "error": f"no published playbook named {playbook!r}"
+            + (f" in collection {collection!r}" if collection else ""),
+            "next": "list the collection's playbooks with find_records on module workflows, then retry with the exact name",
+        }
     if len(set(colls)) > 1:
-        return {"ok": False, "error": f"{playbook!r} exists in {len(set(colls))} collections; pass collection= to pick one"}
+        return {
+            "ok": False,
+            "error": f"{playbook!r} exists in {len(set(colls))} collections; pass collection= to pick one",
+        }
     source = client.workflow_collections.export_to_yaml(colls[0])
     doc = _yaml.safe_load(source) or {}
     pbs = [pb for pb in (doc.get("playbooks") or []) if isinstance(pb, dict) and pb.get("name") == playbook]
@@ -1727,6 +1930,7 @@ def _noop_payload_warnings(yaml_text: str) -> list[dict[str, Any]]:
     """
     try:
         import yaml
+
         doc = yaml.safe_load(yaml_text) or {}
     except Exception:  # noqa: BLE001 -- the compile gate reports the YAML error itself
         return []
@@ -1735,18 +1939,29 @@ def _noop_payload_warnings(yaml_text: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for pb in doc.get("playbooks") or []:
         for step in (pb.get("steps") or []) if isinstance(pb, dict) else []:
-            if not isinstance(step, dict) or step.get("connector") != "cyops_utilities" \
-                    or step.get("operation") != "no_op":
+            if (
+                not isinstance(step, dict)
+                or step.get("connector") != "cyops_utilities"
+                or step.get("operation") != "no_op"
+            ):
                 continue
-            carried = sorted(k for k in step if k not in ("name", "type", "connector", "operation", "next",
-                                                          "description", "comment", "when"))
+            carried = sorted(
+                k
+                for k in step
+                if k not in ("name", "type", "connector", "operation", "next", "description", "comment", "when")
+            )
             if carried:
-                out.append({"code": "NOOP_CARRIES_PARAMS", "severity": "warning",
-                            "message": f"step {step.get('name')!r} is a cyops_utilities no_op with {carried}: "
-                                       "no_op does nothing, so that text is never posted or written. To write a "
-                                       "record comment, use the post_comment: key on a step (see "
-                                       "playbook_yaml_reference, Universal step keys).",
-                            "path": f"playbooks[{pb.get('name')!r}].steps[{step.get('name')!r}]"})
+                out.append(
+                    {
+                        "code": "NOOP_CARRIES_PARAMS",
+                        "severity": "warning",
+                        "message": f"step {step.get('name')!r} is a cyops_utilities no_op with {carried}: "
+                        "no_op does nothing, so that text is never posted or written. To write a "
+                        "record comment, use the post_comment: key on a step (see "
+                        "playbook_yaml_reference, Universal step keys).",
+                        "path": f"playbooks[{pb.get('name')!r}].steps[{step.get('name')!r}]",
+                    }
+                )
     return out
 
 
@@ -1765,19 +1980,24 @@ def _h_compile_playbook_yaml(client, *, yaml_text) -> Any:
     out["errors"] = out["errors"] + _noop_payload_warnings(yaml_text)
     warnings = [e for e in out["errors"] if e.get("severity") == "warning"]
     # A warning is not clean: say how many there are, so the note never contradicts errors[].
-    warn_note = (f" It has {len(warnings)} warning(s) in errors[]; read them before publish_playbook."
-                 if warnings else "")
+    warn_note = (
+        f" It has {len(warnings)} warning(s) in errors[]; read them before publish_playbook." if warnings else ""
+    )
     fixes = _grounded_required_fixes(yaml_text, client)
     if fixes is None:
-        out["note"] = ("Compiled. The grounded reference check is unavailable in this "
-                       "install, so this verified STRUCTURE only; run it where fsr_playbooks "
-                       "is current before trusting a playbook for publish." + warn_note)
+        out["note"] = (
+            "Compiled. The grounded reference check is unavailable in this "
+            "install, so this verified STRUCTURE only; run it where fsr_playbooks "
+            "is current before trusting a playbook for publish." + warn_note
+        )
     elif fixes:
         out["ok"] = False
         out["required_fixes"] = fixes
-        out["note"] = (f"Compiles, but {len(fixes)} grounded check(s) failed: these reference "
-                       "a step output by a path the op does not produce, so they compile clean "
-                       "and render empty at run time. Fix them before publish_playbook." + warn_note)
+        out["note"] = (
+            f"Compiles, but {len(fixes)} grounded check(s) failed: these reference "
+            "a step output by a path the op does not produce, so they compile clean "
+            "and render empty at run time. Fix them before publish_playbook." + warn_note
+        )
     elif warnings:
         out["note"] = "Compiled; grounded checks passed." + warn_note + " Publish only once they are understood."
     else:
@@ -1819,12 +2039,16 @@ def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
         blocking = [e for e in errors if e.get("severity") != "warning"]
         if blocking:
             first = blocking[0]
-            reason = (f"the playbook does not compile ({len(blocking)} error(s)); first: "
-                      f"{first.get('message')}")
+            reason = f"the playbook does not compile ({len(blocking)} error(s)); first: {first.get('message')}"
         else:
             reason = "the playbook did not compile to an importable collection; no error was reported"
-        return {"ok": False, "published": False, "error": reason, "errors": errors,
-                "note": "Fix the error(s) and publish again. Nothing was changed on the box."}
+        return {
+            "ok": False,
+            "published": False,
+            "error": reason,
+            "errors": errors,
+            "note": "Fix the error(s) and publish again. Nothing was changed on the box.",
+        }
     # deploy() (not a bare upsert_playbooks) so the playbooks land in a VISIBLE
     # named collection: upserting the workflow rows alone creates playbooks
     # that run but appear in no collection (live-verified on 8.0.0). deploy
@@ -1919,8 +2143,9 @@ def _delete_readback(client, module, report) -> Any:
         client.app_config.remove_navigation_item(module=module, missing_ok=True)
     out["nav_entry_found"] = nav_found
     out["nav_removed"] = client.app_config.find_navigation_item(module=module) is None
-    out["module_gone"] = (not client.modules_admin.is_published(module)
-                          and client.modules_admin.get_staging(module) is None)
+    out["module_gone"] = (
+        not client.modules_admin.is_published(module) and client.modules_admin.get_staging(module) is None
+    )
     return out
 
 
@@ -1956,13 +2181,17 @@ def _h_delete_module(
     try:
         return _delete_readback(client, module, fut.result(timeout=DELETE_MODULE_CEILING_S))
     except _cf.TimeoutError:
-        return {"error": {
-            "type": "TimeoutError",
-            "message": f"delete_module({module!r}) did not finish within {DELETE_MODULE_CEILING_S:.0f}s. The "
-                       "server may still finish the delete in the background, so the state is UNKNOWN. Do not "
-                       "retry the delete yet: check describe_module(module=...) and the module list, then "
-                       "retry only if the module still exists.",
-            "module": module, "state": "unknown"}}
+        return {
+            "error": {
+                "type": "TimeoutError",
+                "message": f"delete_module({module!r}) did not finish within {DELETE_MODULE_CEILING_S:.0f}s. The "
+                "server may still finish the delete in the background, so the state is UNKNOWN. Do not "
+                "retry the delete yet: check describe_module(module=...) and the module list, then "
+                "retry only if the module still exists.",
+                "module": module,
+                "state": "unknown",
+            }
+        }
     finally:
         pool.shutdown(wait=False)
 
@@ -2000,13 +2229,20 @@ def _h_diagnose_run(client, *, playbook=None, playbook_uuid=None, run=None) -> A
 
 
 # -- record upsert ----------------------------------------------------------
-def _h_upsert_record(client, *, module, data, key=None, resolve_picklists=True, strict_picklists=True,
-                     on_conflict="update") -> Any:
+def _h_upsert_record(
+    client, *, module, data, key=None, resolve_picklists=True, strict_picklists=True, on_conflict="update"
+) -> Any:
     """on_conflict="update" (default): insert, or update the record that matches key. "keep": get-or-create --
     return the matching record if one exists, else create it ({record, created}); key defaults to uuid there."""
     if on_conflict == "keep":
-        return _h_get_or_create_record(client, module=module, data=data, key=key or "uuid",
-                                       resolve_picklists=resolve_picklists, strict_picklists=strict_picklists)
+        return _h_get_or_create_record(
+            client,
+            module=module,
+            data=data,
+            key=key or "uuid",
+            resolve_picklists=resolve_picklists,
+            strict_picklists=strict_picklists,
+        )
     if on_conflict != "update":
         raise ValueError(f"on_conflict must be 'update' or 'keep', not {on_conflict!r}")
     data, converted = _prepare_write(client, module, data)
@@ -2069,8 +2305,10 @@ def _h_schedule_audit(client, *, name, run_limit=10, wait_for_fire=False, timeou
         time.sleep(15)
         report = to_jsonable(client.schedules.audit(name, run_limit=run_limit))
     if report.get("pending"):
-        report["note"] = (f"its first fire is not due until {report.get('first_fire_due')}; call again "
-                          "with wait_for_fire=true instead of concluding it never fired")
+        report["note"] = (
+            f"its first fire is not due until {report.get('first_fire_due')}; call again "
+            "with wait_for_fire=true instead of concluding it never fired"
+        )
     # total_run_count is beat's CRON-fire counter. A run started by trigger_schedule_now is not a cron fire, so
     # the counter stays 0 after finished manual runs. The real run count is the run rows found for the playbook.
     runs = [r for r in (report.get("runs") or []) if isinstance(r, dict)]
@@ -2080,7 +2318,8 @@ def _h_schedule_audit(client, *, name, run_limit=10, wait_for_fire=False, timeou
     if not report.get("total_run_count") and runs:
         report["note"] = (report.get("note", "") + " " if report.get("note") else "") + (
             f"{len(runs)} run(s) of this playbook exist since the schedule was last changed, but beat's cron counter "
-            "is 0: they came from a manual run (trigger_schedule_now) or a run before any cron fire")
+            "is 0: they came from a manual run (trigger_schedule_now) or a run before any cron fire"
+        )
     return report
 
 
@@ -2206,7 +2445,7 @@ def _authoring_sections() -> list[tuple[int, str, str]]:
 def _section_with_children(sections, i) -> str:
     level = sections[i][0]
     parts = [sections[i][2]]
-    for lv, _h, body in sections[i + 1:]:
+    for lv, _h, body in sections[i + 1 :]:
         if lv <= level:
             break
         parts.append(body)
@@ -2254,14 +2493,35 @@ def _paged(out: dict[str, Any], text: str, part: int) -> dict[str, Any]:
 # Words agents use for a section whose heading says it differently (live: FortiAgent asked for "loop", "start_manual",
 # "on_create trigger", "record trigger" -- the last three had no section and came back as an error).
 _TOPIC_ALIASES = {
-    "decision": "Routing", "decisions": "Routing", "branch": "Routing", "if": "Routing",
-    "trigger": "Triggers", "triggers": "Triggers", "start": "Triggers", "start_manual": "Triggers",
-    "start_scheduled": "Triggers", "manual trigger": "Triggers", "schedule": "Triggers", "on_create": "Triggers",
-    "loop": "for_each", "loops": "for_each", "foreach": "for_each", "python": "code_snippet", "code": "code_snippet",
-    "upsert": "on_conflict", "comment": "message", "picklist": "Picklist values", "picklists": "Picklist values",
-    "errors": "Common errors", "examples": "Worked examples",
-    "add_comment": "message", "add comment": "message", "post_comment": "message", "post comment": "message",
-    "comments": "message", "note": "Comments and annotations",
+    "decision": "Routing",
+    "decisions": "Routing",
+    "branch": "Routing",
+    "if": "Routing",
+    "trigger": "Triggers",
+    "triggers": "Triggers",
+    "start": "Triggers",
+    "start_manual": "Triggers",
+    "start_scheduled": "Triggers",
+    "manual trigger": "Triggers",
+    "schedule": "Triggers",
+    "on_create": "Triggers",
+    "loop": "for_each",
+    "loops": "for_each",
+    "foreach": "for_each",
+    "python": "code_snippet",
+    "code": "code_snippet",
+    "upsert": "on_conflict",
+    "comment": "message",
+    "picklist": "Picklist values",
+    "picklists": "Picklist values",
+    "errors": "Common errors",
+    "examples": "Worked examples",
+    "add_comment": "message",
+    "add comment": "message",
+    "post_comment": "message",
+    "post comment": "message",
+    "comments": "message",
+    "note": "Comments and annotations",
 }
 
 
@@ -2280,14 +2540,20 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
     topics = [h for _lv, h, _b in sections]
     if not topic:
         body = "\n\n".join(b for _lv, h, b in sections if h in _OVERVIEW_SECTIONS)
-        out = {"topic": "overview", "topics": [h for lv, h, _b in sections if lv == 2],
-               "hint": "Pass topic= a heading or a step type (create_record, decision, for_each, ...)."}
+        out = {
+            "topic": "overview",
+            "topics": [h for lv, h, _b in sections if lv == 2],
+            "hint": "Pass topic= a heading or a step type (create_record, decision, for_each, ...).",
+        }
         return _paged(out, body, part)
     want = topic.strip().strip("`").lower()
-    alias = _TOPIC_ALIASES.get(want) or _TOPIC_ALIASES.get(want.replace("-", " ").replace("_", " ")) \
+    alias = (
+        _TOPIC_ALIASES.get(want)
+        or _TOPIC_ALIASES.get(want.replace("-", " ").replace("_", " "))
         or next((v for k, v in _TOPIC_ALIASES.items() if " " not in k and k in want.split()), None)
+    )
     if not alias and (want.startswith("start") or "trigger" in want) and "tenant" not in want:
-        alias = "Triggers"   # start_on_create / start_on_update / start_on_delete: the registry has no friendly form for them
+        alias = "Triggers"  # start_on_create / start_on_update / start_on_delete: the registry has no friendly form for them
     if alias and not any(want in norm(h) for _lv, h, _b in sections):
         want = alias.lower()
     hit = next((i for i, (_lv, h, _b) in enumerate(sections) if want in norm(h)), None)
@@ -2315,12 +2581,13 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
         near = [h for h in near if words & set(norm(h))][:5] or [h for lv, h, _b in sections if lv == 2][:8]
         # "Did you mean": a close alias or heading first, so the agent gets one answer, not a list to guess from.
         guess = difflib.get_close_matches(want, list(_TOPIC_ALIASES) + [h.lower() for h in topics], n=1, cutoff=0.6)
-        did = (f" Did you mean {_TOPIC_ALIASES.get(guess[0], guess[0]).strip('`')!r}?" if guess else "")
+        did = f" Did you mean {_TOPIC_ALIASES.get(guess[0], guess[0]).strip('`')!r}?" if guess else ""
         raise ValueError(f"no reference for {topic!r}.{did} closest topics: {', '.join(near)}")
     return out
 
 
 # --------------------------------------------------------------------------- registry
+
 
 # -- merged verbs -------------------------------------------------------------
 # One tool per job. A former tool's name is kept as an alias on the merged one, and its arguments are
@@ -2341,8 +2608,18 @@ def _record_uuid(ref: str) -> str:
     return text.rstrip("/").rsplit("/", 1)[-1] if text.startswith("/api/3/") else text
 
 
-def _h_record_timeline(client, *, ref, module=None, source="history", include_executions=True, start_date=None,
-                       end_date=None, operation=None, limit=None) -> Any:
+def _h_record_timeline(
+    client,
+    *,
+    ref,
+    module=None,
+    source="history",
+    include_executions=True,
+    start_date=None,
+    end_date=None,
+    operation=None,
+    limit=None,
+) -> Any:
     """A record's trail. source=history: audit events and playbook runs, oldest first (get_record_history).
     source=activity: the raw audit log, optionally one operation (list_record_activity). source=comments:
     the analyst comments (list_comments; needs module)."""
@@ -2350,12 +2627,25 @@ def _h_record_timeline(client, *, ref, module=None, source="history", include_ex
         return _h_list_comments(client, module=_module_from_ref(module, ref), ref=ref, limit=limit or 30)
     uuid = _record_uuid(ref)
     if source == "activity":
-        return _h_audit_activities(client, entity_uuid=uuid, operation=operation, entity_type=module,
-                                   start_date=start_date, end_date=end_date, limit=limit or 50)
+        return _h_audit_activities(
+            client,
+            entity_uuid=uuid,
+            operation=operation,
+            entity_type=module,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit or 50,
+        )
     if source != "history":
         raise ValueError(f"source must be history, activity or comments, not {source!r}")
-    return _h_record_lifecycle(client, entity_uuid=uuid, entity_type=module,
-                               include_executions=include_executions, start_date=start_date, end_date=end_date)
+    return _h_record_lifecycle(
+        client,
+        entity_uuid=uuid,
+        entity_type=module,
+        include_executions=include_executions,
+        start_date=start_date,
+        end_date=end_date,
+    )
 
 
 _TOOLS: tuple[ToolSpec, ...] = (
@@ -2371,16 +2661,22 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "describe_module",
         "Describe one module's fields: name, title, type, required-ness, and the picklist a "
         "field binds to. Use before creating/updating records to know the field shape. A big module "
-        "(alerts has 120+ fields) is cheaper filtered than paged: match=\"ip\" (or a list) keeps fields whose "
+        '(alerts has 120+ fields) is cheaper filtered than paged: match="ip" (or a list) keeps fields whose '
         "name, title, type or picklist contains it; required_only=true keeps required fields; compact=true "
         "returns only name/title/type/required.",
-        _obj({"module": _MODULE,
-              "match": {"description": "Keep fields whose name, title, type or picklist contains this text "
-                        "(case-insensitive). A string or a list of strings (any matches).",
-                        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
-              "required_only": {"type": "boolean", "description": "Keep only required fields."},
-              "compact": {"type": "boolean", "description": "Return only name, title, type and required per field."}},
-             ["module"]),
+        _obj(
+            {
+                "module": _MODULE,
+                "match": {
+                    "description": "Keep fields whose name, title, type or picklist contains this text "
+                    "(case-insensitive). A string or a list of strings (any matches).",
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                },
+                "required_only": {"type": "boolean", "description": "Keep only required fields."},
+                "compact": {"type": "boolean", "description": "Return only name, title, type and required per field."},
+            },
+            ["module"],
+        ),
         _h_describe_module,
     ),
     ToolSpec(
@@ -2413,13 +2709,13 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "find_records",
         "Query a module with a terse predicate instead of filter JSON: "
-        "where=\"status=Open and severity=High\". Operators: = != > >= < <= , "
+        'where="status=Open and severity=High". Operators: = != > >= < <= , '
         "~ for contains (name~\"Agent Lab\"), and 'in' for a set (status in Open,Investigating). "
         "Combine clauses with 'and' OR 'or' (not both). Quote values with spaces. The tool owns "
         "the FortiSOAR quirks for you -- contains adds SQL wildcards, and a picklist field (like "
         "status/severity) is matched by its display value -- so you never write operator JSON or "
         ".itemValue. Empty where lists the module. Returns a compact summary per record "
-        "(summary=true default; fields=[...] for exact keys). Sort with sort=\"createDate desc\". "
+        '(summary=true default; fields=[...] for exact keys). Sort with sort="createDate desc". '
         "The same call answers the counting questions: count_only=true returns just the count; "
         "group_by=<field> returns the counts per value (a picklist by its value; top=N keeps the largest N); "
         "group_by=<key field> with duplicates_only=true lists the key values held by more than one record "
@@ -2430,28 +2726,45 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "module": _MODULE,
                 "where": {
                     "type": "string",
-                    "description": "Terse predicate, e.g. 'status=Open and severity=High'. "
-                    "Empty lists the module.",
+                    "description": "Terse predicate, e.g. 'status=Open and severity=High'. Empty lists the module.",
                 },
                 "filters": {
                     "type": "array",
                     "description": "JSON form instead of where: each {field, operator, value}.",
                     "items": {"type": "object"},
                 },
-                "logic": {"type": "string", "enum": ["AND", "OR"], "description": "How to combine filters (default AND)."},
+                "logic": {
+                    "type": "string",
+                    "enum": ["AND", "OR"],
+                    "description": "How to combine filters (default AND).",
+                },
                 "sort": {
                     "description": "Sort: a terse 'createDate desc' / 'severity asc, name', or a list of {field, direction}.",
                     "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "object"}}],
                 },
                 "limit": _LIMIT,
-                "offset": {"type": "integer", "minimum": 0, "description": "Skip this many matches (paging: 'total' is the box's count)."},
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Skip this many matches (paging: 'total' is the box's count).",
+                },
                 "fields": _FIELDS,
                 "summary": _SUMMARY,
                 "count_only": {"type": "boolean", "description": "Return only the count (no rows)."},
-                "group_by": {"type": "string", "description": "Count per value of this field (or, with duplicates_only, the key the duplicates share)."},
+                "group_by": {
+                    "type": "string",
+                    "description": "Count per value of this field (or, with duplicates_only, the key the duplicates share).",
+                },
                 "top": {"type": "integer", "description": "With group_by: keep only the largest N groups."},
-                "duplicates_only": {"type": "boolean", "description": "With group_by: only the key values held by more than one record."},
-                "min_count": {"type": "integer", "minimum": 2, "description": "With duplicates_only: the fewest records a key value needs (default 2)."},
+                "duplicates_only": {
+                    "type": "boolean",
+                    "description": "With group_by: only the key values held by more than one record.",
+                },
+                "min_count": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "description": "With duplicates_only: the fewest records a key value needs (default 2).",
+                },
             },
             ["module"],
         ),
@@ -2502,8 +2815,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "minimum": 1,
                 },
                 "dry_run": {"type": "boolean", "description": "Preview only: the count and a sample, no writes."},
-                "confirm": {"type": "boolean", "description": "Required to update more than 25 records, after "
-                            "telling the user the count."},
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Required to update more than 25 records, after telling the user the count.",
+                },
                 "resolve_picklists": {
                     "type": "boolean",
                     "description": "Map friendly picklist values to IRIs before sending (default true).",
@@ -2630,13 +2945,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "related": {
                     "type": ["string", "array"],
                     "items": {"type": "string"},
-                    "description": "Related record(s): uuid (needs related_module), 'module:uuid', "
-                    "IRI, or a list.",
+                    "description": "Related record(s): uuid (needs related_module), 'module:uuid', IRI, or a list.",
                 },
                 "related_module": {
                     "type": "string",
-                    "description": "Module of the related records, to qualify bare uuids "
-                    "(e.g. 'indicators').",
+                    "description": "Module of the related records, to qualify bare uuids (e.g. 'indicators').",
                 },
             },
             ["module", "ref", "field", "related"],
@@ -2688,11 +3001,17 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "list_connectors",
-        "List installed + configured connectors with their versions and configurations. match=\"virus\" keeps "
+        'List installed + configured connectors with their versions and configurations. match="virus" keeps '
         "connectors whose name or label contains it; limit=N caps the list.",
-        _obj({"match": {"description": "Keep connectors whose name or label contains this text, or any of a list.",
-                        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
-              "limit": _LIMIT}),
+        _obj(
+            {
+                "match": {
+                    "description": "Keep connectors whose name or label contains this text, or any of a list.",
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                },
+                "limit": _LIMIT,
+            }
+        ),
         _h_list_connectors,
     ),
     ToolSpec(
@@ -2792,7 +3111,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "operation": {"type": "string", "description": "A read-only operation name, e.g. 'get_reputation_ip'."},
                 "params": {
                     "type": "object",
-                    "description": "The operation's own parameters as a flat object, e.g. {\"ip\": \"8.8.8.8\"}.",
+                    "description": 'The operation\'s own parameters as a flat object, e.g. {"ip": "8.8.8.8"}.',
                 },
                 "config": {
                     "type": "string",
@@ -2848,14 +3167,16 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "list_playbook_runs",
         "List recent playbook runs (live + historical, newest first). Scope to one playbook by name or uuid; "
-        "status=[\"failed\"] keeps only those runs; compact=true returns id/name/status/times only (50 full "
+        'status=["failed"] keeps only those runs; compact=true returns id/name/status/times only (50 full '
         "runs are ~20k chars). The latest run is limit=1 (the first row).",
         _obj(
             {
                 "playbook": {"type": "string", "description": "Playbook name to scope to (optional)."},
                 "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
-                "status": {"description": "Keep runs with this status (e.g. failed, finished, active), or a list.",
-                           "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "status": {
+                    "description": "Keep runs with this status (e.g. failed, finished, active), or a list.",
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                },
                 "compact": {"type": "boolean", "description": "Only id, name, status and times per run."},
                 "limit": _LIMIT,
             }
@@ -2877,15 +3198,24 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "playbook": _PLAYBOOK,
                 "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
                 "wait": {"type": "boolean", "description": "Block until the run finishes (default false)."},
-                "since": {"type": "string", "description": "With playbook and wait: only runs newer than this (ISO timestamp)."},
+                "since": {
+                    "type": "string",
+                    "description": "With playbook and wait: only runs newer than this (ISO timestamp).",
+                },
                 "timeout": {"type": "number", "description": "Max seconds to wait (default 120)."},
                 "poll_interval": {"type": "number", "description": "Poll cadence in seconds (default 3)."},
-                "fields": {"type": "array", "items": {"type": "string"},
-                           "description": "Only these top-level keys of the run (e.g. [\"status\", \"step_digest\"]). "
-                                          "Narrow with this when the run is large."},
-                "steps": {"type": "array", "items": {"type": "string"},
-                          "description": "Only these steps (by name): their digest rows, plus their full records "
-                                         "(steps_detail) with each step's whole output."},
+                "fields": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": 'Only these top-level keys of the run (e.g. ["status", "step_digest"]). '
+                    "Narrow with this when the run is large.",
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Only these steps (by name): their digest rows, plus their full records "
+                    "(steps_detail) with each step's whole output.",
+                },
             }
         ),
         _h_get_playbook_run,
@@ -2922,7 +3252,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "finishes; a result with finished=false is partial and must not be concluded on.",
         _obj(
             {
-                "task_id": {"type": "string", "description": "The investigation_task_id run_fortiai_investigation returned."},
+                "task_id": {
+                    "type": "string",
+                    "description": "The investigation_task_id run_fortiai_investigation returned.",
+                },
                 "wait": {"type": "boolean", "description": "Block until the investigation finishes (or timeout)."},
                 "timeout": {"type": "integer", "description": "Max seconds to wait when wait=true (default 600)."},
             },
@@ -2942,7 +3275,19 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "List the tools an MCP server registered in FortiSOAR advertises, by opening a real MCP "
         "tools/list against it with the url and authentication stored in its registration. Use "
         "list_ai_config to find the registered server names first.",
-        _obj({"server": {"type": "string", "description": "The registered MCP server name (as list_ai_config shows it) or uuid."}, "token": {"type": "string", "description": "Credential to use when the stored one is masked or rotated. Optional."}}, ["server"]),
+        _obj(
+            {
+                "server": {
+                    "type": "string",
+                    "description": "The registered MCP server name (as list_ai_config shows it) or uuid.",
+                },
+                "token": {
+                    "type": "string",
+                    "description": "Credential to use when the stored one is masked or rotated. Optional.",
+                },
+            },
+            ["server"],
+        ),
         _h_list_registered_mcp_tools,
     ),
     ToolSpec(
@@ -2955,10 +3300,16 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "list_registered_mcp_tools first for names and schemas.",
         _obj(
             {
-                "server": {"type": "string", "description": "The registered MCP server name (as list_ai_config shows it) or uuid."},
+                "server": {
+                    "type": "string",
+                    "description": "The registered MCP server name (as list_ai_config shows it) or uuid.",
+                },
                 "tool": {"type": "string", "description": "The tool name, from list_registered_mcp_tools."},
                 "arguments": {"type": "object", "description": "The tool's arguments, shaped by its input schema."},
-                "token": {"type": "string", "description": "Credential to use when the stored one is masked or rotated. Optional."},
+                "token": {
+                    "type": "string",
+                    "description": "Credential to use when the stored one is masked or rotated. Optional.",
+                },
                 "confirm": {
                     "type": "boolean",
                     "description": "Required (true) unless the server marks the tool readOnlyHint, after the user "
@@ -3036,8 +3387,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                     "description": "Field name(s) to match an existing record on (default: natural key).",
                 },
-                "on_conflict": {"type": "string", "enum": ["update", "keep"],
-                                "description": "update (default): update the match. keep: return the match, or create it."},
+                "on_conflict": {
+                    "type": "string",
+                    "enum": ["update", "keep"],
+                    "description": "update (default): update the match. keep: return the match, or create it.",
+                },
                 "resolve_picklists": {
                     "type": "boolean",
                     "description": "Map friendly picklist values to IRIs before sending (default true).",
@@ -3195,20 +3549,24 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "List a connector's operations LIVE from the appliance: operation name, title, "
         "description, and each parameter's name/type/required. Use after list_connectors to "
         "discover what a connector can do and what run_connector_operation expects in params. A big connector "
-        "(FortiGate: ~47k chars) is cheaper filtered: match=\"block\" keeps operations whose name, title or "
-        "description contains it; names_only=true lists just operation and title; operation=\"create_address\" returns "
+        '(FortiGate: ~47k chars) is cheaper filtered: match="block" keeps operations whose name, title or '
+        'description contains it; names_only=true lists just operation and title; operation="create_address" returns '
         "one operation with every parameter, including the ones that only apply to a category (`when`).",
         _obj(
             {
                 "connector": _CONNECTOR,
                 "version": {"type": "string", "description": "Connector version (resolved if omitted)."},
-                "match": {"description": "Keep operations whose name, title or description contains this text, or any of a list.",
-                          "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "match": {
+                    "description": "Keep operations whose name, title or description contains this text, or any of a list.",
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                },
                 "names_only": {"type": "boolean", "description": "Only operation and title (no parameters)."},
-                "operation": {"description": "Exact operation name(s) to return in full, with every parameter. "
-                                             "Parameters marked `when` appear only for that choice of their parent "
-                                             "(e.g. FortiGate create_address: address_category decides which fields apply).",
-                              "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "operation": {
+                    "description": "Exact operation name(s) to return in full, with every parameter. "
+                    "Parameters marked `when` appear only for that choice of their parent "
+                    "(e.g. FortiGate create_address: address_category decides which fields apply).",
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                },
             },
             ["connector"],
         ),
@@ -3302,10 +3660,17 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "Without topic: the overview and the list of topics. With topic (a heading or a step "
         "type such as Triggers, create_record, decision, manual_input): that section, plus the step's "
         "accepted YAML keys. Pass topics=[...] to read several sections in one call. Long sections come in parts: follow next. Read this before writing a playbook.",
-        _obj({"topic": {"type": "string", "description": "A heading or step type; omit for the overview."},
-              "topics": {"type": "array", "items": {"type": "string"},
-                         "description": "Several topics in one call (up to 8), e.g. [\"Triggers\", \"update_record\", \"for_each\"]."},
-              "part": {"type": "integer", "description": "Page of a long section (see parts/next)."}}),
+        _obj(
+            {
+                "topic": {"type": "string", "description": "A heading or step type; omit for the overview."},
+                "topics": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": 'Several topics in one call (up to 8), e.g. ["Triggers", "update_record", "for_each"].',
+                },
+                "part": {"type": "integer", "description": "Page of a long section (see parts/next)."},
+            }
+        ),
         _h_playbook_yaml_reference,
     ),
     ToolSpec(
@@ -3314,8 +3679,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "(no box): info.json shape, dispatch coverage, imports, class structure. Returns "
         "{errors[], warnings[], clean}. Prefer build_connector, which runs this plus the "
         "code-safety scan and names the next call; use this alone to re-check one edit.",
-        _obj({"directory": {"type": "string", "description": "Connector directory on disk."}},
-             ["directory"]),
+        _obj({"directory": {"type": "string", "description": "Connector directory on disk."}}, ["directory"]),
         _h_validate_connector,
         advanced=True,
     ),
@@ -3326,8 +3690,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "like), reading the code only -- no box and nothing is executed. Returns "
         "{issues[], clean}. Prefer build_connector, which runs this alongside "
         "validate_connector.",
-        _obj({"directory": {"type": "string", "description": "Connector directory on disk."}},
-             ["directory"]),
+        _obj({"directory": {"type": "string", "description": "Connector directory on disk."}}, ["directory"]),
         _h_scan_connector_code,
         advanced=True,
     ),
@@ -3337,12 +3700,19 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "directory (safe request helper, dispatch, health check) via pyfsr. With ops=[...] "
         "it stubs those operations. Prefer build_connector(scaffold={...}), which scaffolds "
         "then immediately validates; use this alone to lay down files without validating.",
-        _obj({"directory": {"type": "string", "description": "Target directory (must be empty of connector files)."},
-              "name": {"type": "string", "description": "Machine name (defaults to the dir name)."},
-              "label": {"type": "string", "description": "Human label."},
-              "ops": {"type": "array", "items": {"type": "object"},
-                      "description": "Operations to stub: [{operation, method?, parameters?}]."}},
-             ["directory"]),
+        _obj(
+            {
+                "directory": {"type": "string", "description": "Target directory (must be empty of connector files)."},
+                "name": {"type": "string", "description": "Machine name (defaults to the dir name)."},
+                "label": {"type": "string", "description": "Human label."},
+                "ops": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Operations to stub: [{operation, method?, parameters?}].",
+                },
+            },
+            ["directory"],
+        ),
         _h_scaffold_connector,
         advanced=True,
         mutating=True,  # writes files to disk, so FSR_MCP_READONLY must block it
@@ -3365,12 +3735,14 @@ _MERGED_SPECS: tuple[ToolSpec, ...] = (
         "Picklists on the box. No name: every picklist name. name: that picklist's items (itemValue, uuid, iri, "
         "ordinal). name + value (or module + field, to find the picklist from a field): the IRI the friendly "
         "value (e.g. 'High') resolves to.",
-        _obj({
-            "name": {"type": "string", "description": "Picklist name, e.g. 'Severity'."},
-            "value": {"type": "string", "description": "Friendly value to resolve, e.g. 'High'."},
-            "module": _MODULE,
-            "field": {"type": "string", "description": "Field to discover the picklist from (with module)."},
-        }),
+        _obj(
+            {
+                "name": {"type": "string", "description": "Picklist name, e.g. 'Severity'."},
+                "value": {"type": "string", "description": "Friendly value to resolve, e.g. 'High'."},
+                "module": _MODULE,
+                "field": {"type": "string", "description": "Field to discover the picklist from (with module)."},
+            }
+        ),
         _h_picklists,
         aliases=("list_picklists", "get_picklist_values", "resolve_picklist"),
         legacy_args={"resolve_picklist": _legacy({"picklist": "name"})},
@@ -3382,18 +3754,33 @@ _MERGED_SPECS: tuple[ToolSpec, ...] = (
         "source=activity: the raw audit log, optionally one operation (Create, Update, Link, Unlink, Comment, "
         "Trigger, ...). source=comments: the analyst comments, each {text, by, at}. ref is the record uuid or its "
         "IRI; module is its module (required for comments, an optional scope otherwise).",
-        _obj({
-            "ref": {"type": "string", "description": "Record uuid, or its IRI /api/3/<module>/<uuid>."},
-            "module": {"type": "string", "description": "The record's module, e.g. alerts."},
-            "source": {"type": "string", "enum": ["history", "activity", "comments"],
-                       "description": "What to read (default history)."},
-            "include_executions": {"type": "boolean", "description": "history: also merge playbook executions (default true)."},
-            "operation": {"type": "string", "description": "activity: only this operation type (Create, Update, ...)."},
-            "start_date": {"type": "string", "description": "Window start (ISO-8601 or epoch). Optional."},
-            "end_date": {"type": "string", "description": "Window end (ISO-8601 or epoch). Optional."},
-            "limit": {"type": "integer", "minimum": 1,
-                      "description": "activity: most entries (default 50); comments: most comments (default 30)."},
-        }, ["ref"]),
+        _obj(
+            {
+                "ref": {"type": "string", "description": "Record uuid, or its IRI /api/3/<module>/<uuid>."},
+                "module": {"type": "string", "description": "The record's module, e.g. alerts."},
+                "source": {
+                    "type": "string",
+                    "enum": ["history", "activity", "comments"],
+                    "description": "What to read (default history).",
+                },
+                "include_executions": {
+                    "type": "boolean",
+                    "description": "history: also merge playbook executions (default true).",
+                },
+                "operation": {
+                    "type": "string",
+                    "description": "activity: only this operation type (Create, Update, ...).",
+                },
+                "start_date": {"type": "string", "description": "Window start (ISO-8601 or epoch). Optional."},
+                "end_date": {"type": "string", "description": "Window end (ISO-8601 or epoch). Optional."},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "activity: most entries (default 50); comments: most comments (default 30).",
+                },
+            },
+            ["ref"],
+        ),
         _h_record_timeline,
         aliases=("get_record_history", "record_lifecycle", "list_record_activity", "audit_activities", "list_comments"),
         legacy_args={
@@ -3493,8 +3880,10 @@ def _policy_refusal(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]
         if readonly_mode() and spec.mutating:
             reason = "read-only mode (FSR_MCP_READONLY) blocks mutating tools"
         elif spec.group and not group_enabled(spec.group):
-            reason = (f"the {spec.group} tools are off by default: set FSR_MCP_TOOL_GROUPS={spec.group} "
-                      "(or all) to enable them")
+            reason = (
+                f"the {spec.group} tools are off by default: set FSR_MCP_TOOL_GROUPS={spec.group} "
+                "(or all) to enable them"
+            )
         else:
             reason = "this tool is disabled by FSR_MCP_ALLOW_TOOLS/FSR_MCP_DENY_TOOLS"
         return {
@@ -3523,8 +3912,23 @@ def _policy_refusal(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]
 
 
 # Arguments that name what a high-impact call acts on, in the order they are read.
-_TARGET_KEYS = ("module", "ref", "connector", "config_id", "config_name", "playbook", "playbook_name",
-                "name", "loginid", "email", "user", "person_uuid", "picklist", "role", "label")
+_TARGET_KEYS = (
+    "module",
+    "ref",
+    "connector",
+    "config_id",
+    "config_name",
+    "playbook",
+    "playbook_name",
+    "name",
+    "loginid",
+    "email",
+    "user",
+    "person_uuid",
+    "picklist",
+    "role",
+    "label",
+)
 _PLAN_SKIP = frozenset({"confirm", "timeout", "instance", "offset"})
 
 
@@ -3600,9 +4004,11 @@ DEFAULT_TOOL_TIMEOUT = 120.0
 #: box -- and with the generic 120s it times out before producing the grounded
 #: analysis repair_playbook needs, which stalls the whole debug->repair->publish
 #: workflow (2026-12-01: two 120s timeouts, then repair_playbook "no change made").
-TOOL_DEFAULT_TIMEOUTS: dict[str, float] = {"debug_playbook_run": 420.0,
-                                           # create + publish (up to 600 s) + grant + verify, in one call
-                                           "provision_module": 660.0}
+TOOL_DEFAULT_TIMEOUTS: dict[str, float] = {
+    "debug_playbook_run": 420.0,
+    # create + publish (up to 600 s) + grant + verify, in one call
+    "provision_module": 660.0,
+}
 #: Headroom added to a tool's own ``timeout`` argument, so the tool's polite
 #: "still running" answer wins over the hard ceiling.
 _TIMEOUT_MARGIN = 30.0
@@ -3727,12 +4133,27 @@ def _agent_error(exc: Exception, *, tool: str) -> dict[str, Any]:
 
 
 _NEXT_BY_STATUS = {
-    401: (("The credentials were refused. Do not retry; the FSR_* login in the MCP server's env "
-          "needs fixing by the user."), None),
-    403: (("The user lacks permission for this. survey_box(modules=[...]) shows which access is "
-          "missing; provision_module grants it for a custom module."), None),
-    404: (("Not found. Look the exact name or uuid up (search_records, list_connectors, "
-          "list_playbook_runs) instead of guessing it again."), None),
+    401: (
+        (
+            "The credentials were refused. Do not retry; the FSR_* login in the MCP server's env "
+            "needs fixing by the user."
+        ),
+        None,
+    ),
+    403: (
+        (
+            "The user lacks permission for this. survey_box(modules=[...]) shows which access is "
+            "missing; provision_module grants it for a custom module."
+        ),
+        None,
+    ),
+    404: (
+        (
+            "Not found. Look the exact name or uuid up (search_records, list_connectors, "
+            "list_playbook_runs) instead of guessing it again."
+        ),
+        None,
+    ),
     409: ("It already exists or changed under you. Read it back, then update instead of create.", None),
     429: ("Rate limited. Wait, then retry once.", 30),
     502: ("The appliance service is restarting or busy. Wait, then retry once.", 30),
@@ -3747,8 +4168,9 @@ def _add_next_action(exc: Exception, err: dict[str, Any]) -> None:
     status = err.get("status_code")
     if status == 400 and "/api/auth" in str(err.get("url", "")):
         # Rapid logins exhaust the auth service's DB pool; retries make it worse.
-        err["next_action"] = ("The auth service is overloaded. Wait a minute before any other call; "
-                              "do not retry in a loop.")
+        err["next_action"] = (
+            "The auth service is overloaded. Wait a minute before any other call; do not retry in a loop."
+        )
         err["retry_after_seconds"] = 60
     elif status in _NEXT_BY_STATUS:
         err["next_action"], after = _NEXT_BY_STATUS[status]
@@ -3757,10 +4179,12 @@ def _add_next_action(exc: Exception, err: dict[str, Any]) -> None:
     elif isinstance(exc, TypeError):
         err["next_action"] = "The arguments do not match the tool's schema. Re-read it and fix the call."
     elif isinstance(exc, TimeoutError) and "has no runs" in text:
-        err["next_action"] = ("No run of this playbook started in that time; the box answered. "
-                              "Check the trigger matches the record you made (list_playbook_runs, "
-                              "debug_playbook_run). Right after a publish the first trigger can "
-                              "take a minute or two, so one retry with a longer timeout is reasonable.")
+        err["next_action"] = (
+            "No run of this playbook started in that time; the box answered. "
+            "Check the trigger matches the record you made (list_playbook_runs, "
+            "debug_playbook_run). Right after a publish the first trigger can "
+            "take a minute or two, so one retry with a longer timeout is reasonable."
+        )
     elif isinstance(exc, (TimeoutError, ConnectionError)) or "timed out" in text:
         err["next_action"] = "The appliance did not answer in time. Wait, then retry once."
         err["retry_after_seconds"] = 30
@@ -3827,7 +4251,7 @@ def _time_span_note(items: list[Any], m: int) -> str:
             return float(v)
         except (TypeError, ValueError):
             pass
-        try:   # "2026-11-23 12:35:04" (FortiAnalyzer itime) or ISO
+        try:  # "2026-11-23 12:35:04" (FortiAnalyzer itime) or ISO
             return datetime.fromisoformat(str(v)).timestamp()
         except ValueError:
             return None
@@ -3841,13 +4265,16 @@ def _time_span_note(items: list[Any], m: int) -> str:
         return ""
 
     def label(sub: range) -> str:
-        lo = min(sub, key=lambda i: vals[i]); hi = max(sub, key=lambda i: vals[i])
+        lo = min(sub, key=lambda i: vals[i])
+        hi = max(sub, key=lambda i: vals[i])
         as_text = lambda i: show(vals[i]) if isinstance(raw[i], (int, float)) or str(raw[i]).isdigit() else str(raw[i])
         return f"{as_text(lo)} to {as_text(hi)}"
 
     order = "newest first" if vals[0] >= vals[-1] else "oldest first"
-    return (f" Records are {order} by {key}: the {m} shown span {label(range(m))}; "
-            f"all {len(vals)} span {label(range(len(vals)))}.")
+    return (
+        f" Records are {order} by {key}: the {m} shown span {label(range(m))}; "
+        f"all {len(vals)} span {label(range(len(vals)))}."
+    )
 
 
 def _dominant_list_path(result: Any, max_depth: int = 5) -> list[str] | None:
@@ -3907,7 +4334,6 @@ def _project_fields(result: Any, fields: list[str]) -> Any:
     return _with_list_at(result, path, rows)
 
 
-
 def _narrow_hint(tool: str | None, cap: int) -> str:
     """Tell the agent how to shrink THIS tool's output: only the narrowing arguments its schema accepts.
 
@@ -3918,11 +4344,16 @@ def _narrow_hint(tool: str | None, cap: int) -> str:
     props = set((schema.get("properties") or {}).keys()) if isinstance(schema, dict) else set()
     offered = [p for p in ("summary", "fields", "limit") if p in props]
     if offered:
-        return (f"Result exceeded {cap} chars. Narrow it with " + ", ".join(
-            {"summary": "summary=True", "fields": "fields=[...]", "limit": "limit=N"}[p] for p in offered)
-            + " (or fetch one record by its id).")
-    return (f"Result exceeded {cap} chars and {tool or 'this tool'} takes no narrowing argument: fetch one item "
-            "by its id, or use the list tool's limit (see list_playbook_runs for run summaries).")
+        return (
+            f"Result exceeded {cap} chars. Narrow it with "
+            + ", ".join({"summary": "summary=True", "fields": "fields=[...]", "limit": "limit=N"}[p] for p in offered)
+            + " (or fetch one record by its id)."
+        )
+    return (
+        f"Result exceeded {cap} chars and {tool or 'this tool'} takes no narrowing argument: fetch one item "
+        "by its id, or use the list tool's limit (see list_playbook_runs for run summaries)."
+    )
+
 
 def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
     """Bound a tool result's serialized size for the agent transport.
@@ -3978,10 +4409,12 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
                 box_total = result.get("total") if isinstance(result.get("total"), int) else None
                 fetched = start + n
                 trial["_truncated"] = {
-                    "tool": tool, "shown": m, "total": box_total if box_total is not None else fetched,
+                    "tool": tool,
+                    "shown": m,
+                    "total": box_total if box_total is not None else fetched,
                     "next_offset": start + m,
                     "hint": f"showing items {start}-{start + m - 1} of {box_total if box_total is not None else fetched}"
-                            f"; call {tool} again with the same arguments and offset={start + m} for the next ones",
+                    f"; call {tool} again with the same arguments and offset={start + m} for the next ones",
                 }
                 s = _serialized_len(trial)
                 return (s is not None and s <= cap), trial
@@ -4006,12 +4439,22 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
 
         def _try_nested(m: int) -> tuple[bool, Any]:
             trial = _with_list_at(result, nested, items[:m])
-            trial = {**trial, "_truncated": {
-                "tool": tool, "path": where, "shown": m, "total": n,
-                "hint": f"showing {m} of {n} records at {where}. The operation returned all {n}; only this size cap "
+            trial = (
+                {
+                    **trial,
+                    "_truncated": {
+                        "tool": tool,
+                        "path": where,
+                        "shown": m,
+                        "total": n,
+                        "hint": f"showing {m} of {n} records at {where}. The operation returned all {n}; only this size cap "
                         "dropped the rest, so paging the operation (offset) will not bring them back. Call again with "
                         "fields=[...] naming only the columns you need to see all of them." + _time_span_note(items, m),
-            }} if isinstance(trial, dict) else trial
+                    },
+                }
+                if isinstance(trial, dict)
+                else trial
+            )
             size = _serialized_len(trial)
             return (size is not None and size <= cap), trial
 
@@ -4158,6 +4601,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     # confirm is a gate argument, not a handler argument -- unless the handler gates on it itself
     # (bulk_update_records previews past a count until confirmed).
     import inspect
+
     if "confirm" not in inspect.signature(spec.handler).parameters:
         args.pop("confirm", None)
     # A wrong argument name is the commonest agent slip: name the accepted ones, and the near miss, before calling.
@@ -4166,14 +4610,18 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     unknown = [k for k in args if k not in props and k not in ("offset", "timeout", "instance")]
     if unknown and props:
         import difflib
+
         near = {k: difflib.get_close_matches(k, list(props), n=1) for k in unknown}
-        return {"error": {
-            "type": "UnknownArgument",
-            "message": f"{name} has no argument(s) {unknown}. It takes: {sorted(props)}"
-                       + "".join(f"; did you mean {m[0]!r} for {k!r}?" for k, m in near.items() if m),
-            "tool": name, "accepted": sorted(props),
-            "required": spec.input_schema.get("required") or [],
-        }}
+        return {
+            "error": {
+                "type": "UnknownArgument",
+                "message": f"{name} has no argument(s) {unknown}. It takes: {sorted(props)}"
+                + "".join(f"; did you mean {m[0]!r} for {k!r}?" for k, m in near.items() if m),
+                "tool": name,
+                "accepted": sorted(props),
+                "required": spec.input_schema.get("required") or [],
+            }
+        }
     offset = None
     if not spec.mutating and "offset" not in (spec.input_schema.get("properties") or {}):
         offset = args.pop("offset", None)
@@ -4189,9 +4637,13 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
         out = _agent_error(exc, tool=name)
         permission_error(client, out["error"])  # a module's 403 names the module, action and roles
         return out
-    if spec.name in _SCHEMA_CHANGING_TOOLS or spec.name in _CONNECTOR_STATE_TOOLS or (
-        # A picklist value or list written as a record changes what the compiler checks values against.
-        spec.mutating and str(args.get("module") or "").strip("/").split("/")[-1] in _PICKLIST_MODULES
+    if (
+        spec.name in _SCHEMA_CHANGING_TOOLS
+        or spec.name in _CONNECTOR_STATE_TOOLS
+        or (
+            # A picklist value or list written as a record changes what the compiler checks values against.
+            spec.mutating and str(args.get("module") or "").strip("/").split("/")[-1] in _PICKLIST_MODULES
+        )
     ):
         _mark_catalog_stale(client)
     # Typed pyfsr returns (ApiResult models, HydraPage) must become plain dicts
@@ -4223,4 +4675,3 @@ def quiet_insecure(client) -> None:
     except ImportError:  # pragma: no cover - requests always brings urllib3
         return
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-

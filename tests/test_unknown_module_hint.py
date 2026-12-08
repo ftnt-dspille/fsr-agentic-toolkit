@@ -1,4 +1,5 @@
 """A record read on a module that is not on the box says so, instead of FortiSOAR's 403 "Access Denied"."""
+
 import pytest
 
 from fsr_agentic_toolkit.verbs import tools
@@ -28,8 +29,20 @@ def test_a_real_module_keeps_the_real_error():
 
 
 def test_a_field_the_box_silently_kept_is_not_verified():
-    out = tools._not_stored({"ip_address": "203.0.113.5", "owner": "net-ops", "notes": "moved",
-                             "severity": "/api/3/picklists/x", "count": 2},
-                            {"ip_address": "203.0.113.1", "owner": "net-ops", "notes": "<p>moved</p>",
-                             "severity": "/api/3/picklists/y", "count": 2})
+    out = tools._not_stored(
+        {
+            "ip_address": "203.0.113.5",
+            "owner": "net-ops",
+            "notes": "moved",
+            "severity": "/api/3/picklists/x",
+            "count": 2,
+        },
+        {
+            "ip_address": "203.0.113.1",
+            "owner": "net-ops",
+            "notes": "<p>moved</p>",
+            "severity": "/api/3/picklists/y",
+            "count": 2,
+        },
+    )
     assert out == {"ip_address": {"sent": "203.0.113.5", "stored": "203.0.113.1"}}
