@@ -1206,6 +1206,7 @@ def _h_get_playbook_run(
     poll_interval=3,
     fields=None,
     steps=None,
+    record=None,
 ) -> Any:
     """One run by pk. With wait=true: block until that run is terminal (run_pk), or until the playbook's
     newest run (optionally one newer than ``since``) is (playbook / playbook_uuid).
@@ -1215,20 +1216,40 @@ def _h_get_playbook_run(
     the box's host, client addresses) are removed from every path."""
     from ..output_scrub import narrow, scrub
 
+    if record and not run_pk:
+        if not (playbook or playbook_uuid):
+            raise ValueError("record needs playbook (or playbook_uuid): the run of that playbook the record started")
+        out = _wait_run_for_record(
+            client,
+            playbook,
+            playbook_uuid,
+            str(record),
+            timeout=timeout,
+            poll_interval=poll_interval,
+            steps=steps,
+            wait=wait,
+        )
+        return narrow(out, fields) if isinstance(out, dict) else out
     if wait and not run_pk:
         if not (playbook or playbook_uuid):
             raise ValueError("give run_pk, or playbook / playbook_uuid to wait on its newest run")
-        out = scrub(
-            to_jsonable(
-                client.playbooks.wait_for_run(
-                    playbook=playbook,
-                    playbook_uuid=playbook_uuid,
-                    since=since,
-                    timeout=timeout,
-                    poll_interval=poll_interval,
-                )
+        summary = to_jsonable(
+            client.playbooks.wait_for_run(
+                playbook=playbook,
+                playbook_uuid=playbook_uuid,
+                since=since,
+                timeout=timeout,
+                poll_interval=poll_interval,
             )
         )
+        # The same shape as a run read by pk (step_digest included), so fields=["status", "step_digest"] works here too.
+        pk = summary.get("pk") if isinstance(summary, dict) else None
+        out = scrub(summary)
+        if pk:
+            try:
+                out = _run_detail(client, pk, steps=steps)
+            except Exception as exc:  # noqa: BLE001 -- the finished summary still answers the wait
+                out["detail_unavailable"] = f"{type(exc).__name__}: {exc}"[:300]
         return narrow(out, fields) if isinstance(out, dict) else out
     if not run_pk:
         raise ValueError("give run_pk (the run's pk), or playbook with wait=true")
@@ -1239,6 +1260,46 @@ def _h_get_playbook_run(
             return narrow(out, fields) if isinstance(out, dict) else out
         if time.monotonic() >= deadline:
             raise TimeoutError(f"run {run_pk} is still {out.get('status')!r} after {timeout}s")
+        time.sleep(float(poll_interval))
+
+
+def _run_records(full: Any) -> list[str]:
+    """The @id of every record a run was started with (env.input.records)."""
+    env = full.get("env") if isinstance(full, dict) else None
+    recs = ((env or {}).get("input") or {}).get("records") or []
+    return [str(r.get("@id")) for r in recs if isinstance(r, dict) and r.get("@id")]
+
+
+def _wait_run_for_record(client, playbook, playbook_uuid, record, *, timeout, poll_interval, steps, wait) -> Any:
+    """The run of this playbook that ``record`` started (matched on the run's input records), waited on until it
+    finishes when ``wait``. Runs of other records are never returned, however new they are."""
+    want = record.rstrip("/").rsplit("/", 1)[-1].lower()
+    deadline = time.monotonic() + float(timeout)
+    other: set[str] = set()  # finished runs already known to belong to another record
+    while True:
+        for r in client.playbooks.execution_history(playbook=playbook, playbook_uuid=playbook_uuid, limit=10):
+            pk = str(getattr(r, "pk", "") or "")
+            if not pk or pk in other:
+                continue
+            full = to_jsonable(client.playbooks.get_execution(pk, step_detail=True))
+            status = str((full or {}).get("status") or "").lower()
+            if any(ref.rstrip("/").rsplit("/", 1)[-1].lower() == want for ref in _run_records(full)):
+                if not wait or status in _RUN_TERMINAL:
+                    return _run_detail(client, pk, steps=steps)
+                break  # this record's run is still going: poll again
+            if status in _RUN_TERMINAL:
+                other.add(pk)
+        else:
+            if not wait:
+                raise LookupError(
+                    f"no run of {playbook or playbook_uuid} among its 10 newest was started by {record}; "
+                    "check the playbook's trigger matches this record, or pass wait=true if it was just created"
+                )
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"no finished run of {playbook or playbook_uuid} for {record} after {timeout}s: the trigger may not "
+                "match this record (debug_playbook_run with record=<uuid> checks the trigger)"
+            )
         time.sleep(float(poll_interval))
 
 
@@ -3190,7 +3251,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "get_playbook_run",
         "Fetch one playbook run by its pk (the trailing id of a run's @id). wait=true blocks until the run "
         "reaches a terminal state: give run_pk to wait on that run, or playbook (name or playbook_uuid) to wait "
-        "on that playbook's newest run, only one newer than since (ISO timestamp) when given. A run still "
+        "on that playbook's newest run, only one newer than since (ISO timestamp) when given; record=<ref> "
+        "picks the run that record started. A run still "
         "running at the timeout is an error.",
         _obj(
             {
@@ -3201,6 +3263,12 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "since": {
                     "type": "string",
                     "description": "With playbook and wait: only runs newer than this (ISO timestamp).",
+                },
+                "record": {
+                    "type": "string",
+                    "description": "With playbook: the run THAT record started (its @id or uuid), e.g. the test "
+                    "alert you just created. Use it to prove a trigger fired for your record; since can match "
+                    "another record's run.",
                 },
                 "timeout": {"type": "number", "description": "Max seconds to wait (default 120)."},
                 "poll_interval": {"type": "number", "description": "Poll cadence in seconds (default 3)."},
