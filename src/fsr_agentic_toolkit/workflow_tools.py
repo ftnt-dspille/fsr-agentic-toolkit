@@ -309,10 +309,10 @@ def _build_playbook(*, goal: str, yaml_text: str = "", modules: list | None = No
     return build_playbook(goal, yaml_text=yaml_text, modules=modules)
 
 
-def _build_connector(*, directory: str, name: str = "", scaffold: dict | None = None):
+def _build_connector(*, directory: str):
     from .workflows.connector import build_connector
 
-    return build_connector(directory, name=name, scaffold=scaffold)
+    return build_connector(directory)
 
 
 def _run_playbook_yaml(*, yaml_text: str, playbook: str = "", inputs: dict | None = None,
@@ -499,23 +499,16 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "build_connector",
-        "Scaffold and/or statically validate a FortiSOAR connector directory, and say what to "
-        "fix next. With scaffold={ops:[...]} and an empty directory it drops in a gate-clean "
-        "skeleton (safe request helper, dispatch, health check). It then runs the domain gates "
-        ""
-        "code safety/robustness) and "
-        "returns each blocking issue plus the next call; re-run it after each edit. To deploy, "
-        "call install_connector(path=<this directory>, confirm=true): it packs the folder and "
-        "installs it. Then setup_connector, because an installed connector without a "
-        "configuration cannot healthcheck or run. Needs no box until deploy.",
-        _obj({"directory": {**_STR, "description": "Connector directory (existing or to scaffold)."},
-              "name": {**_STR, "description": "Machine name when scaffolding (defaults to the dir name)."},
-              "scaffold": {"type": "object",
-                           "description": "Scaffold spec when the dir is empty: "
-                                          "{name?, label?, publisher?, ops?:[{operation, method?, parameters?}]}"}},
+        "Statically validate a FortiSOAR connector directory and say what to fix next. Reads the "
+        "folder only: it runs the domain gates (info.json shape, dispatch coverage, imports, class "
+        "structure, code safety/robustness) and returns each blocking issue plus the next call; "
+        "re-run it after each edit. For a new connector, call scaffold_connector first (it writes "
+        "the skeleton), then this. To deploy, call install_connector(path=<this directory>, "
+        "confirm=true): it packs the folder and installs it. Then setup_connector, because an "
+        "installed connector without a configuration cannot healthcheck or run. Needs no box until deploy.",
+        _obj({"directory": {**_STR, "description": "Connector directory to check."}},
              ["directory"]),
         _wf(_build_connector),
-        mutating=True,  # scaffold= writes the connector folder: a client that auto-allows reads must still ask
         workflow=True,
     ),
     ToolSpec(
