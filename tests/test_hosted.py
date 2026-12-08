@@ -229,3 +229,64 @@ def test_a_token_for_another_server_is_refused_over_http(served):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req, timeout=10)
     assert e.value.code == 401
+
+
+# -- opaque tokens checked at the IdP (FortiAuthenticator style) --------------------------------------------
+def _ui_cfg(**over):
+    o = {"issuer": ISSUER, "resource_url": "https://mcp.example.com/mcp", "token_check": "userinfo",
+         "client_id": "cid-1", "client_check_url": "https://idp/verify?client_id={client_id}",
+         "userinfo_url": "https://idp/userinfo"}
+    o.update(over)
+    return hosted.HostedConfig.from_dict({"oidc": o, "users": {"alice": "fsr-alice"}, "groups": {"soc-l2": "l2"},
+                                          "profiles": {"l2": {}}})
+
+
+class _Idp:
+    def __init__(self, good="tok-alice", client="cid-1"):
+        self.good, self.client, self.calls = good, client, []
+
+    def __call__(self, url, token):
+        self.calls.append(url)
+        if token != self.good:
+            return 401, {}
+        if url.startswith("https://idp/verify"):
+            return (200, {"expires_in": 3600, "username": "alice"}) if f"client_id={self.client}" in url else (401, {})
+        return 200, {"sub": "3", "preferred_username": "alice", "groups": ["soc-l2"]}
+
+
+def test_userinfo_mode_needs_a_client_check():
+    with pytest.raises(ValueError, match="client_check_url"):
+        _ui_cfg(client_check_url="")
+
+
+def test_userinfo_verifier_accepts_and_caches_a_token_for_this_client():
+    idp = _Idp()
+    v = hosted.UserinfoTokenVerifier(_ui_cfg(), fetch=idp)
+    tok = asyncio.run(v.verify_token("tok-alice"))
+    assert tok.claims["preferred_username"] == "alice" and tok.claims["groups"] == ["soc-l2"]
+    assert tok.resource == "https://mcp.example.com/mcp"
+    asyncio.run(v.verify_token("tok-alice"))
+    assert len(idp.calls) == 2                      # second call served from the cache
+
+
+def test_userinfo_verifier_refuses_a_token_issued_to_another_client():
+    v = hosted.UserinfoTokenVerifier(_ui_cfg(), fetch=_Idp(client="someone-else"))
+    assert asyncio.run(v.verify_token("tok-alice")) is None
+
+
+def test_userinfo_verifier_refuses_a_bad_token():
+    assert asyncio.run(hosted.UserinfoTokenVerifier(_ui_cfg(), fetch=_Idp()).verify_token("nope")) is None
+
+
+def test_metadata_proxy_rebases_the_idp_endpoints():
+    cfg = _ui_cfg(metadata_proxy=True, idp_public_base="https://idp.example.com:13011")
+    meta = hosted.authorization_server_metadata(cfg, {
+        "issuer": "https://idp.example.com/api/v1/oauth",
+        "authorization_endpoint": "https://idp.example.com/api/v1/oauth/authorize/",
+        "token_endpoint": "https://idp.example.com/api/v1/oauth/token/",
+        "token_endpoint_auth_methods_supported": ["client_secret_post"],
+    }, "https://mcp.example.com")
+    assert meta["authorization_endpoint"] == "https://idp.example.com:13011/api/v1/oauth/authorize/"
+    assert meta["token_endpoint"] == "https://idp.example.com:13011/api/v1/oauth/token/"
+    assert meta["issuer"] == "https://mcp.example.com" and "S256" in meta["code_challenge_methods_supported"]
+    assert "none" in meta["token_endpoint_auth_methods_supported"]

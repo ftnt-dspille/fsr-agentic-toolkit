@@ -50,6 +50,7 @@ import ssl
 import sys
 import time
 import tomllib
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,6 +74,14 @@ class HostedConfig:
     user_alias_pattern: str = ""
     groups: list[tuple[str, str]] = field(default_factory=list)
     profiles: dict[str, dict[str, str]] = field(default_factory=dict)
+    token_check: str = "jwt"            # jwt | userinfo (opaque access tokens, e.g. FortiAuthenticator)
+    client_id: str = ""                 # this server's client at the IdP (agents sign in with it)
+    userinfo_url: str = ""              # default: the discovery document's userinfo_endpoint
+    client_check_url: str = ""          # GET with the token; 200 only if it was issued to client_id
+    discovery_url: str = ""             # default: <issuer>/.well-known/openid-configuration
+    metadata_proxy: bool = False        # publish the IdP's endpoints from this server (rewritten to idp_public_base)
+    idp_public_base: str = ""           # scheme://host[:port] agents can reach the IdP at
+    tls_verify: bool = True             # False only for a lab IdP behind a forward with the wrong certificate
 
     @classmethod
     def load(cls, path: str | Path) -> HostedConfig:
@@ -96,13 +105,23 @@ class HostedConfig:
         for g, prof in groups:
             if prof not in profiles:
                 raise ValueError(f"hosted config: group {g!r} names profile {prof!r}, which is not defined")
-        return cls(
+        cfg = cls(
             issuer=o["issuer"].rstrip("/"), resource_url=o["resource_url"], audience=[aud] if isinstance(aud, str) else list(aud),
             user_claim=o.get("user_claim", "preferred_username"), groups_claim=o.get("groups_claim", "groups"),
             required_scopes=list(o.get("required_scopes") or []), ca_file=o.get("ca_file", ""),
             users=dict(data.get("users") or {}), user_alias_pattern=o.get("user_alias_pattern", ""),
             groups=groups, profiles=profiles,
+            token_check=o.get("token_check", "jwt"), client_id=o.get("client_id", ""),
+            userinfo_url=o.get("userinfo_url", ""), client_check_url=o.get("client_check_url", ""),
+            discovery_url=o.get("discovery_url", ""), metadata_proxy=bool(o.get("metadata_proxy", False)),
+            idp_public_base=o.get("idp_public_base", "").rstrip("/"), tls_verify=bool(o.get("tls_verify", True)),
         )
+        if cfg.token_check not in ("jwt", "userinfo"):
+            raise ValueError("hosted config: [oidc] token_check is jwt or userinfo")
+        if cfg.token_check == "userinfo" and not (cfg.client_id and cfg.client_check_url):
+            raise ValueError("hosted config: token_check = userinfo needs client_id and client_check_url, so a token "
+                             "issued to another application is refused")
+        return cfg
 
     # -- who is this person on FortiSOAR, and what may their agent see ------------------------------------
     def alias_for(self, user: str | None) -> str | None:
@@ -163,7 +182,7 @@ class OidcTokenVerifier:
         self.cfg = cfg
         self.leeway = leeway
         self._jwks = jwks_client
-        self._ctx = ssl.create_default_context(cafile=cfg.ca_file) if cfg.ca_file else None
+        self._ctx = ssl_context(cfg)
 
     def _discover(self) -> dict[str, Any]:
         url = f"{self.cfg.issuer}/.well-known/openid-configuration"
@@ -209,6 +228,117 @@ class OidcTokenVerifier:
         return AccessToken(token=token, client_id=str(claims.get("azp") or claims.get("client_id") or ""),
                            scopes=scopes, expires_at=int(claims["exp"]), resource=resource,
                            subject=claims.get("sub"), claims=claims)
+
+
+def ssl_context(cfg: HostedConfig) -> ssl.SSLContext | None:
+    if not cfg.tls_verify:
+        print("hosted: WARNING tls_verify = false: the IdP's certificate is not checked (lab use only)", file=sys.stderr)
+        return ssl._create_unverified_context()  # noqa: S323 - opted into in the config, warned above
+    return ssl.create_default_context(cafile=cfg.ca_file) if cfg.ca_file else None
+
+
+def discover(cfg: HostedConfig) -> dict[str, Any]:
+    """The IdP's discovery document (no issuer comparison: some IdPs build it from the request's Host)."""
+    url = cfg.discovery_url or f"{cfg.issuer}/.well-known/openid-configuration"
+    ctx = ssl_context(cfg)
+    with urllib.request.urlopen(url, timeout=15, context=ctx) as r:
+        return json.loads(r.read())
+
+
+def _rebase(url: str, base: str) -> str:
+    """``url`` with its scheme://host[:port] replaced by ``base`` (keeps path and query)."""
+    from urllib.parse import urlparse
+
+    if not base or not url:
+        return url
+    u = urlparse(url)
+    rest = u.path + (f"?{u.query}" if u.query else "")
+    return base + rest
+
+
+class UserinfoTokenVerifier:
+    """Checks an OPAQUE access token by asking the IdP (mcp ``TokenVerifier`` protocol).
+
+    Two calls, both with the token as bearer: ``client_check_url`` must answer 200, which proves the token was
+    issued to THIS server's client (an opaque token carries no audience to check), then ``userinfo`` gives the
+    claims. Answers are cached by the token's hash until the shorter of 60 s and the token's expiry.
+    """
+
+    def __init__(self, cfg: HostedConfig, *, fetch: Any = None, cache_s: int = 60) -> None:
+        self.cfg, self.cache_s = cfg, cache_s
+        self._fetch = fetch or self._http
+        self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._ctx = ssl_context(cfg)
+        self._userinfo = cfg.userinfo_url
+
+    def _http(self, url: str, token: str) -> tuple[int, dict[str, Any]]:
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=15, context=self._ctx) as r:
+                body = r.read()
+                return r.status, (json.loads(body) if body.strip() else {})
+        except urllib.error.HTTPError as e:
+            return e.code, {}
+
+    def check(self, token: str) -> dict[str, Any]:
+        import hashlib
+
+        key = hashlib.sha256(token.encode()).hexdigest()
+        hit = self._cache.get(key)
+        if hit and hit[0] > time.time():
+            return hit[1]
+        url = self.cfg.client_check_url.format(client_id=self.cfg.client_id)
+        status, check = self._fetch(url, token)
+        if status != 200:
+            raise PermissionError(f"the IdP did not confirm the token for client {self.cfg.client_id} ({status})")
+        if not self._userinfo:
+            self._userinfo = discover(self.cfg)["userinfo_endpoint"]
+            if self.cfg.idp_public_base:
+                self._userinfo = _rebase(self._userinfo, self.cfg.idp_public_base)
+        status, claims = self._fetch(self._userinfo, token)
+        if status != 200 or not claims.get("sub"):
+            raise PermissionError(f"userinfo refused the token ({status})")
+        expires_in = int(check.get("expires_in") or self.cache_s)
+        claims = {**claims, "exp": int(time.time()) + expires_in, "azp": self.cfg.client_id, "aud": self.cfg.resource_url}
+        self._cache[key] = (time.time() + min(self.cache_s, expires_in), claims)
+        return claims
+
+    async def verify_token(self, token: str) -> Any:
+        import asyncio
+
+        from mcp.server.auth.provider import AccessToken
+
+        try:
+            claims = await asyncio.to_thread(self.check, token)
+        except Exception as exc:  # noqa: BLE001 - any failure is an invalid token (401)
+            print(f"hosted: token refused: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return None
+        return AccessToken(token=token, client_id=self.cfg.client_id, scopes=[], expires_at=int(claims["exp"]),
+                           resource=self.cfg.resource_url, subject=str(claims.get("sub")), claims=claims)
+
+
+def make_verifier(cfg: HostedConfig) -> Any:
+    return UserinfoTokenVerifier(cfg) if cfg.token_check == "userinfo" else OidcTokenVerifier(cfg)
+
+
+def authorization_server_metadata(cfg: HostedConfig, discovered: dict[str, Any], own_issuer: str) -> dict[str, Any]:
+    """RFC 8414 metadata for agents, naming the IdP's endpoints at an address they can reach.
+
+    For an IdP whose discovery document names unreachable URLs (one behind a port forward that drops the
+    port). The endpoints stay the IdP's own: agents still sign in at the IdP, never at this server."""
+    keep = ("authorization_endpoint", "token_endpoint", "userinfo_endpoint", "end_session_endpoint", "jwks_uri",
+            "revocation_endpoint", "registration_endpoint")
+    meta = {k: v for k, v in discovered.items() if k not in keep}
+    for k in keep:
+        if discovered.get(k):
+            meta[k] = _rebase(discovered[k], cfg.idp_public_base)
+    meta["issuer"] = own_issuer
+    meta.setdefault("code_challenge_methods_supported", ["S256"])
+    meta.setdefault("grant_types_supported", ["authorization_code", "refresh_token"])
+    meta.setdefault("token_endpoint_auth_methods_supported", ["none"])
+    if "none" not in meta["token_endpoint_auth_methods_supported"]:
+        meta["token_endpoint_auth_methods_supported"] = [*meta["token_endpoint_auth_methods_supported"], "none"]
+    return meta
 
 
 # -- the call path ------------------------------------------------------------------------------------------
@@ -317,7 +447,7 @@ def build_hosted_app(cfg: HostedConfig, registry: Any, *, verifier: Any = None, 
     from starlette.middleware.authentication import AuthenticationMiddleware
     from starlette.routing import Route
 
-    verifier = verifier or OidcTokenVerifier(cfg)
+    verifier = verifier or make_verifier(cfg)
     audit = audit or AuditLog(None)
     resource = AnyHttpUrl(cfg.resource_url)
     public = urlparse(cfg.resource_url)
@@ -335,9 +465,30 @@ def build_hosted_app(cfg: HostedConfig, registry: Any, *, verifier: Any = None, 
         async with manager.run():
             yield
 
+    from starlette.responses import JSONResponse
+
+    # The issuer string must match exactly between the resource metadata and the server metadata (RFC 8414 3.3),
+    # so both come from the same AnyHttpUrl rendering.
+    own_issuer = str(AnyHttpUrl(f"{public.scheme}://{public.netloc}"))
+    auth_servers = [AnyHttpUrl(own_issuer if cfg.metadata_proxy else cfg.issuer)]
+    extra: list[Any] = []
+    if cfg.metadata_proxy:
+        cache: dict[str, Any] = {}
+
+        async def as_metadata(_request: Any) -> Any:
+            import asyncio
+
+            if "meta" not in cache:
+                cache["meta"] = authorization_server_metadata(cfg, await asyncio.to_thread(discover, cfg), own_issuer)
+            return JSONResponse(cache["meta"], headers={"Cache-Control": "public, max-age=300"})
+
+        extra = [Route("/.well-known/oauth-authorization-server", endpoint=as_metadata, methods=["GET"]),
+                 Route("/.well-known/openid-configuration", endpoint=as_metadata, methods=["GET"])]
+
     guarded = RequireAuthMiddleware(Handle(), cfg.required_scopes, build_resource_metadata_url(resource))
     routes = [
-        *create_protected_resource_routes(resource, [AnyHttpUrl(cfg.issuer)],
+        *extra,
+        *create_protected_resource_routes(resource, auth_servers,
                                           scopes_supported=cfg.required_scopes or None,
                                           resource_name="FortiSOAR (fsr-agentic-toolkit)"),
         Route(public.path or "/mcp", endpoint=guarded, methods=["GET", "POST", "DELETE"]),

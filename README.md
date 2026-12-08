@@ -194,6 +194,28 @@ FSR_MCP_DENY_TOOLS = "delete_*,provision_module"
 Register the server in the identity provider as an OAuth client whose redirect URIs fit your agents, and serve it
 over HTTPS (`--certfile`/`--keyfile`, or behind a reverse proxy).
 
+**FortiAuthenticator** works as the identity provider (tested on 6.6). Its access tokens are opaque, so set
+`token_check = "userinfo"`: the server confirms each token was issued to its own client with FortiAuthenticator's
+`verify_token` endpoint, then reads the user and groups from `userinfo`. On FortiAuthenticator: turn on **OAuth
+Service** on the interface, create a portal and a policy (limit it to the groups that may sign in), and a public
+relying party with **Authorization code with PKCE**, the agents' redirect URIs, and two claims on `openid`:
+`preferred_username` (Username) and `groups` (Group). FortiAuthenticator has no dynamic client registration, so
+agents use the relying party's client ID, e.g. `claude mcp add --transport http --client-id <id> --callback-port
+33418 fortisoar https://mcp.example.com/mcp` with `http://localhost:33418/callback` as a redirect URI.
+
+```toml
+[oidc]
+issuer = "https://fac.example.com/api/v1/oauth"
+resource_url = "https://mcp.example.com/mcp"
+token_check = "userinfo"
+client_id = "<relying party client ID>"
+client_check_url = "https://fac.example.com/api/v1/oauth/verify_token/?client_id={client_id}"
+```
+
+If the provider's discovery document names addresses agents cannot reach (a port forward that drops the port),
+`metadata_proxy = true` with `idp_public_base = "https://host:port"` publishes its endpoints from this server at
+the reachable address; sign-in still happens at the provider.
+
 ## Agent skills
 
 The toolkit ships skills that teach a coding agent how to use it well: playbook
