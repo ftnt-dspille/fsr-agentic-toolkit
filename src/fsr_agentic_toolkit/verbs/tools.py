@@ -129,6 +129,50 @@ def _h_list_modules(client) -> Any:
     return {"modules": slim, "count": len(slim)}
 
 
+def _require_module(client, module: str) -> None:
+    """Refuse a module that is not on the box, naming the closest real ones.
+
+    FortiSOAR answers a query on a module that does not exist with 403 "Access Denied", which reads as a
+    permission problem (an agent that guessed ``agent_lab_assets`` for ``agentlab_assets`` then reports
+    that the user lacks access). Only checked when the record call itself was refused, so a good call
+    costs nothing extra.
+    """
+    try:
+        mods = client.list_modules()
+    except Exception:  # noqa: BLE001 - the check is a hint; never mask the real error with it
+        return
+    types = {m.get("type"): (m.get("label") or m.get("plural") or "") for m in mods if m.get("type")}
+    if module in types:
+        return
+    norm = lambda v: re.sub(r"[^a-z0-9]", "", str(v).lower())  # noqa: E731
+    want = norm(module)
+    exact = [t for t, lbl in types.items() if want and want in (norm(t), norm(lbl))]
+    keys = {norm(t): t for t in types} | {norm(lbl): t for t, lbl in types.items() if lbl}
+    near = exact or [keys[k] for k in difflib.get_close_matches(want, list(keys), n=3, cutoff=0.6)]
+    near = list(dict.fromkeys(near))
+    hint = ", ".join(f"{t!r} ({types[t]})" if types[t] and types[t] != t else repr(t) for t in near)
+    raise ValueError(f"no module named {module!r} on this box"
+                     + (f"; did you mean {hint}?" if hint else "; list_modules shows every module name"))
+
+
+def _h_search_records(client, *, module, **kw) -> Any:
+    try:
+        return _h_search_records_raw(client, module=module, **kw)
+    except Exception as exc:
+        if re.search(r"\b403\b|access denied", str(exc), re.I):
+            _require_module(client, module)
+        raise
+
+
+def _h_find_records(client, *, module, **kw) -> Any:
+    try:
+        return _h_find_records_raw(client, module=module, **kw)
+    except Exception as exc:
+        if re.search(r"\b403\b|access denied", str(exc), re.I):
+            _require_module(client, module)
+        raise
+
+
 #: Names that look like modules but are the picklist store (not a module type).
 _PICKLIST_STORES = {"picklist_names": "picklists", "picklists": "picklists"}
 
@@ -215,7 +259,7 @@ def _text_fields(client, module) -> list[str]:
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 
 
-def _h_search_records(client, *, module, term="", limit=30, fields=None, summary=True) -> Any:
+def _h_search_records_raw(client, *, module, term="", limit=30, fields=None, summary=True) -> Any:
     page = client.records(module).search(term, limit=limit)
     out = project(page, fields=fields, summary=summary)  # a typed pyfsr Projection
     if not term or out.total:
@@ -327,7 +371,7 @@ def _h_query_records(
     return project(page, fields=fields, summary=summary)
 
 
-def _h_find_records(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0,
+def _h_find_records_raw(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0,
                     filters=None, logic="AND", count_only=False, group_by=None, top=0,
                     duplicates_only=False, min_count=2) -> Any:
     """Records of a module: the terse-predicate query, plus the modes that used to be separate tools.
@@ -562,8 +606,39 @@ def _write_result(rec, data, client=None, module=None, converted=None) -> Any:
                 ref = rec_json.get("@id") or rec_json.get("uuid")
                 out["readback"] = (client.records(module).verify_write(ref, data, rec_json) if ref else
                                    {"verified": None, "note": "the write returned no id to read back"})
+                dropped = _not_stored(data, rec_json)
+                if dropped:
+                    rb = out["readback"]
+                    rb["verified"] = False
+                    rb.setdefault("mismatches", {}).update(dropped)
+                    rb["note"] = ("the box saved a different value than was sent for "
+                                  + ", ".join(sorted(dropped)) + "; it did not report an error. Tell the user; "
+                                  "do not retry the same write")
         if converted:
             out["converted"] = converted
+    return out
+
+
+def _not_stored(sent: dict, stored: dict) -> dict[str, Any]:
+    """Plain text or number fields whose stored value is not what was sent.
+
+    FortiSOAR can drop a field from an update without an error (the write answers 200 with the old
+    value), and the response and a fresh read then agree with each other. Only plain values are
+    compared: a picklist or lookup (stored as an IRI or object), a date (sent as text, stored as
+    epoch) or rich text (stored wrapped in markup that contains what was sent) is left to verify_write.
+    """
+    out: dict[str, Any] = {}
+    for k, want in sent.items():
+        got = stored.get(k)
+        if k not in stored or isinstance(want, bool) or isinstance(got, bool):
+            continue
+        if isinstance(want, str) and isinstance(got, str):
+            if want.startswith("/api/") or got.startswith("/api/") or not want.strip():
+                continue
+            if want.strip() not in got:
+                out[k] = {"sent": want, "stored": got}
+        elif isinstance(want, (int, float)) and isinstance(got, (int, float)) and want != got:
+            out[k] = {"sent": want, "stored": got}
     return out
 
 
@@ -4148,3 +4223,4 @@ def quiet_insecure(client) -> None:
     except ImportError:  # pragma: no cover - requests always brings urllib3
         return
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
