@@ -113,6 +113,8 @@ def test_a_one_box_server_offers_no_instance_choice():
     assert "instance" not in (tools["install_connector"].input_schema.get("properties") or {})
 
 
-def test_build_connector_is_not_advertised_read_only():
+def test_connector_check_reads_and_scaffold_writes():
     tools = {t.name: t for t in M._mcp_tools(None)}
-    assert tools["build_connector"].annotations.read_only_hint is False
+    assert tools["build_connector"].annotations.read_only_hint is True
+    assert "scaffold" not in tools["build_connector"].input_schema["properties"]
+    assert tools["scaffold_connector"].annotations.read_only_hint is False

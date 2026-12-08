@@ -3786,10 +3786,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "scaffold_connector",
-        "[low-level building block] Write a gate-clean ConnectorsV2 skeleton to an empty "
-        "directory (safe request helper, dispatch, health check) via pyfsr. With ops=[...] "
-        "it stubs those operations. Prefer build_connector(scaffold={...}), which scaffolds "
-        "then immediately validates; use this alone to lay down files without validating.",
+        "Start a new connector: write a gate-clean ConnectorsV2 skeleton to an empty directory "
+        "(safe request helper, dispatch, health check) via pyfsr. With ops=[...] it stubs those "
+        "operations. Then edit the files and run build_connector(directory) to check them.",
         _obj(
             {
                 "directory": {"type": "string", "description": "Target directory (must be empty of connector files)."},

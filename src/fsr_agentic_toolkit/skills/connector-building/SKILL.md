@@ -17,9 +17,9 @@ dispatch dict), and `connector.py` (a `Connector` subclass with `execute()` and
 
 ## Start here
 
-1. `build_connector(directory, scaffold={ops:[...]})` for a new connector, or
-   `build_connector(directory)` for an existing one. It runs the gates and returns each blocking
-   issue with the next call.
+1. For a new connector, `scaffold_connector(directory, ops=[...])` writes the skeleton (it asks,
+   because it writes files). Then `build_connector(directory)` checks it: it only reads, runs the
+   gates and returns each blocking issue with the next call.
 2. Edit the files it flags and run `build_connector` again until it reports `answered`.
 3. `scan_connector_code(directory)` runs the code-safety scan on its own (no box, nothing
    executed). Use it when you want only that check, for example after a hand edit.
@@ -29,16 +29,15 @@ dispatch dict), and `connector.py` (a `Connector` subclass with `execute()` and
 
 ## One workflow runs the loop
 
-Reach for **`build_connector`** first. In one call it scaffolds a gate-clean
-skeleton (when you pass `scaffold={ops:[...]}` and the directory is empty) and
-then runs the static domain gates — info.json shape, dispatch coverage, imports,
+Reach for **`build_connector`** to check a connector. It only reads the folder and
+runs the static domain gates — info.json shape, dispatch coverage, imports,
 class structure, and code safety (missing error handling, disabled TLS verification). It returns each blocking issue and the next
 call. The loop is: `build_connector` → edit the files it flags → `build_connector`
 again, until it comes back `answered`.
 
 | Goal | Do |
 | --- | --- |
-| Start a new integration | `build_connector(directory, scaffold={ops:[...]})` — a clean foundation, not a hand-rolled skeleton |
+| Start a new integration | `scaffold_connector(directory, ops=[...])`, then `build_connector(directory)` — a clean foundation, not a hand-rolled skeleton |
 | Fix / review an existing connector | `build_connector(directory)` — then edit what it flags and re-run |
 | Install + smoke-test on a box | `install_connector(path=<the folder>, confirm=true)` (packs, installs, recycles workers, healthchecks; bumps the version on reupload so you don't get a ghost connector) |
 
@@ -61,7 +60,7 @@ pyfsr connector package <dir>          # writes <dir>/dist/<name>-<version>.tgz
 Then `install_connector(path=<the .tgz>)`, `setup_connector`, and run one real operation:
 a health check only proves the module loads.
 
-**Field names.** The `scaffold={ops:[...]}` skeleton names its server configuration field
+**Field names.** The `scaffold_connector` skeleton names its server configuration field
 `base_url`, not `server`, and its `check_health` calls `_request`, which reads `base_url`.
 The pyfsr CLI scaffold (`pyfsr connector scaffold`) instead names the field `server` and its
 `check_health` reads `server` directly. When the request names a `server` field, use the CLI
