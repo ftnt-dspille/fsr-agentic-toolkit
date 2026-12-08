@@ -54,6 +54,11 @@ tier 3 and need `confirm: true`. Environment policy:
 - `FSR_MCP_TOOL_GROUPS=dashboards,widgets` (or `all`) lists the dashboard and widget tools. They are
   hidden by default, so an agent that does not build dashboards sees a shorter surface. A call to one
   while hidden is refused with the switch that turns it on.
+- `FSR_MCP_TOOL_GROUPS=appliance` lists the appliance command tools, which run commands on the box over SSH:
+  `run_read_command` (a fixed list of reads such as `csadm services --status`, `df -h` and log tails; read-only),
+  `run_csadm_command` (any csadm command; needs `confirm=true`) and `run_any_command` (any shell command; needs
+  `confirm=true`). They need SSH key access: `FSR_SSH_HOST` (default: the host of `FSR_BASE_URL`), `FSR_SSH_PORT`,
+  `FSR_SSH_USER` and `FSR_SSH_KEY_PATH`. A non-root user runs csadm through `sudo -n`.
 
 ## Tool surface
 
