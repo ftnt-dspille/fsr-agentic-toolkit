@@ -233,7 +233,7 @@ class OidcTokenVerifier:
 def ssl_context(cfg: HostedConfig) -> ssl.SSLContext | None:
     if not cfg.tls_verify:
         print("hosted: WARNING tls_verify = false: the IdP's certificate is not checked (lab use only)", file=sys.stderr)
-        return ssl._create_unverified_context()  # noqa: S323 - opted into in the config, warned above
+        return ssl._create_unverified_context()
     return ssl.create_default_context(cafile=cfg.ca_file) if cfg.ca_file else None
 
 
