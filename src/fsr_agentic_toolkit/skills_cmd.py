@@ -184,6 +184,17 @@ def install_fortiagent(*, force: bool = False) -> list[str]:
 _CLIENT_DIRS = {"claude": ".claude/skills", "codex": ".agents/skills", "opencode": ".agents/skills"}
 
 
+def _project_of(skills_dir: Path) -> Path:
+    """The project a skills folder belongs to: ``<project>/.agents/skills`` (or ``.opencode``/``.codex``) -> ``<project>``.
+
+    AGENTS.md goes there, next to the skills it lists. A bare relative default followed the shell's working folder
+    instead, and once wrote a block into an unrelated repo that named skills in a temporary folder."""
+    parts = skills_dir.parts
+    if len(parts) >= 2 and parts[-1] == "skills" and parts[-2] in (".agents", ".opencode", ".codex"):
+        return skills_dir.parent.parent
+    return Path(".")
+
+
 def cmd_skills(args: argparse.Namespace) -> int:
     client = getattr(args, "client", None)
     if client == "fortiagent":
@@ -194,7 +205,7 @@ def cmd_skills(args: argparse.Namespace) -> int:
     if client in ("codex", "opencode"):
         args.install = True
         args.dir = args.dir if args.dir != ".claude/skills" else _CLIENT_DIRS[client]
-        args.agents_md = args.agents_md or "AGENTS.md"
+        args.agents_md = args.agents_md or str(_project_of(Path(args.dir).expanduser()) / "AGENTS.md")
     elif client == "claude":
         args.install = True
 
