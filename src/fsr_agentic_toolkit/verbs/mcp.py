@@ -178,7 +178,10 @@ def _mcp_tools(registry: Any | None = None) -> list[Any]:
     """
     from mcp import types
 
-    instance_prop = _instance_property(registry) if registry is not None else None
+    # A server bound to one box offers no `instance` argument: an agent shown a choice it cannot make
+    # went hunting outside its folder for box names (it read ~/.pyfsr/instances.toml and guessed one).
+    one_box = registry is not None and len(registry.names() or []) <= 1
+    instance_prop = _instance_property(registry) if registry is not None and not one_box else None
     tools: list[Any] = []
     for t in tool_schemas():
         schema = t["input_schema"]
@@ -189,7 +192,7 @@ def _mcp_tools(registry: Any | None = None) -> list[Any]:
             schema["properties"] = props
         tools.append(types.Tool(name=t["name"], description=t["description"], input_schema=schema,
                                 annotations=types.ToolAnnotations(**tool_hints(t["name"]))))
-    if registry is not None:
+    if registry is not None and not one_box:
         tools.append(
             types.Tool(
                 name=LIST_INSTANCES,
@@ -288,6 +291,8 @@ only when no workflow fits.
 - Gather an alert's evidence -> investigate_alert.
 
 Principles:
+- This server is already signed in to its box: never read config or credential files
+  (~/.pyfsr, an agent's own config, .env files) to find a box, a login or an instance name.
 - Prefer ONE workflow call over reconstructing the same steps from primitives. The
   workflows handle publish-settle, retries, grants and read-back; never add your own
   sleep/poll around a publish.

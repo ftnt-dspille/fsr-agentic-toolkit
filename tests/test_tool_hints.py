@@ -15,7 +15,7 @@ from fsr_agentic_toolkit.verbs import mcp as M
 def test_every_advertised_tool_carries_hints_that_match_its_tier():
     from mcp import types  # noqa: F401  (import check: SDK present)
 
-    reg = SimpleNamespace(names=lambda: ["a"], default="a",
+    reg = SimpleNamespace(names=lambda: ["a", "b"], default="a",
                           describe=lambda: [{"instance": "a", "base_url": "https://box", "default": True}])
     tools = {t.name: t for t in M._mcp_tools(reg)}
     assert tools["list_modules"].annotations.read_only_hint is True
@@ -103,3 +103,11 @@ def test_end_to_end_the_server_never_prompts_even_for_a_client_that_could_be_ask
     assert out["tools"]["create_record"].annotations.read_only_hint is False
     assert out["tools"]["delete_record"].annotations.destructive_hint is True
     assert out["tools"]["list_modules"].annotations.read_only_hint is True
+
+
+def test_a_one_box_server_offers_no_instance_choice():
+    reg = SimpleNamespace(names=lambda: ["default"], default="default",
+                          describe=lambda: [{"instance": "default", "base_url": "https://box", "default": True}])
+    tools = {t.name: t for t in M._mcp_tools(reg)}
+    assert M.LIST_INSTANCES not in tools
+    assert "instance" not in (tools["install_connector"].input_schema.get("properties") or {})
