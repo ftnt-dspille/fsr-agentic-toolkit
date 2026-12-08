@@ -111,3 +111,8 @@ def test_a_one_box_server_offers_no_instance_choice():
     tools = {t.name: t for t in M._mcp_tools(reg)}
     assert M.LIST_INSTANCES not in tools
     assert "instance" not in (tools["install_connector"].input_schema.get("properties") or {})
+
+
+def test_build_connector_is_not_advertised_read_only():
+    tools = {t.name: t for t in M._mcp_tools(None)}
+    assert tools["build_connector"].annotations.read_only_hint is False
