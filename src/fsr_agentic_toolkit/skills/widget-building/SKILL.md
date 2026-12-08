@@ -19,6 +19,11 @@ through the REST API, mainly `POST /api/query/<module>`. The toolkit does the wh
 
 ## Checklist
 
+**Read and edit with your own file tools.** Open the widget's files (`info.json`, `view.html`, the controllers) with your
+read tool and change them with your edit or write tool, never with a shell loop, `cat` chain, sed or a heredoc: a reviewer
+can follow a file read and an edit, and a locked-down session refuses the script. The shell is for the widget's own
+commands (`npm install`, `npm test`, `npx jest`), run from inside the widget folder.
+
 1. **Is a widget needed?** Call `find_widgets` and report what exists. The built-in
    dashboard widgets each bind to one module; a number across modules needs a custom widget
    (reference 1).

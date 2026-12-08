@@ -41,8 +41,8 @@ again, until it comes back `answered`.
 | Fix / review an existing connector | `build_connector(directory)` — then edit what it flags and re-run |
 | Install + smoke-test on a box | `install_connector(path=<the folder>, confirm=true)` (packs, installs, recycles workers, healthchecks; bumps the version on reupload so you don't get a ghost connector) |
 
-**Edit with your own file tools.** Change `info.json` and `operations.py` with your edit or
-write tool, never with a script run in the shell (python, sed, a heredoc): a reviewer can read
+**Read and edit with your own file tools.** Open the files with your read tool (not a shell loop or `cat` chain) and
+change `info.json` and `operations.py` with your edit or write tool, never with a script run in the shell (python, sed, a heredoc): a reviewer can read
 an edit, and a locked-down session refuses the script.
 
 **Never package or copy by hand.** Don't copy the folder to a scratch or temp location, don't
