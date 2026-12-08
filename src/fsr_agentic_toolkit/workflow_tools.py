@@ -515,6 +515,7 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
                                           "{name?, label?, publisher?, ops?:[{operation, method?, parameters?}]}"}},
              ["directory"]),
         _wf(_build_connector),
+        mutating=True,  # scaffold= writes the connector folder: a client that auto-allows reads must still ask
         workflow=True,
     ),
     ToolSpec(
