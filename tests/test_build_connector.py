@@ -35,7 +35,7 @@ def test_scaffold_then_validate_is_answered_and_clean():
          "parameters": [{"name": "device_id", "required": True}]}]})
     assert r.status == "answered", r.model_dump()
     assert r.data["errors"] == [] and r.data["code_issues"] == []
-    assert any("deploy_connector" in n.action for n in r.next)
+    assert any("install_connector(path=" in n.action for n in r.next)
     # every finding cites evidence (the WorkflowResult contract)
     assert all(f.evidence for f in r.findings)
 

@@ -504,10 +504,10 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "skeleton (safe request helper, dispatch, health check). It then runs the domain gates "
         ""
         "code safety/robustness) and "
-        "returns each blocking issue plus the next call; re-run it after each edit. Deploying is "
-        "a separate pyfsr deploy_connector call -- pass config={...} there (or follow with "
-        "setup_connector), because an installed connector without a configuration cannot "
-        "healthcheck or run. Needs no box until deploy.",
+        "returns each blocking issue plus the next call; re-run it after each edit. To deploy, "
+        "call install_connector(path=<this directory>, confirm=true): it packs the folder and "
+        "installs it. Then setup_connector, because an installed connector without a "
+        "configuration cannot healthcheck or run. Needs no box until deploy.",
         _obj({"directory": {**_STR, "description": "Connector directory (existing or to scaffold)."},
               "name": {**_STR, "description": "Machine name when scaffolding (defaults to the dir name)."},
               "scaffold": {"type": "object",
