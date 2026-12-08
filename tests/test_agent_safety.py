@@ -56,6 +56,10 @@ class _FakeConnectors:
         self.installed.append(("hub", name, version))
         return {"name": name, "status": "finished"}
 
+    def install_from_dir(self, source_dir, *, replace=True, wait=False, timeout=300.0, on_existing_version="bump_patch"):
+        self.installed.append(("dir", source_dir, replace))
+        return {"name": "custom-conn", "version": "1.0.0"}
+
     def install_from_file(self, path, *, replace=False, wait=True, timeout=300.0, on_existing_version="bump_patch"):
         self.installed.append(("file", path, replace))
         return {"name": "custom-conn", "status": "finished"}
@@ -502,3 +506,17 @@ def test_a_wrong_argument_name_lists_the_accepted_ones():
     out = tools.dispatch(object(), "get_record", {"module": "alerts", "record_key": "x"})
     err = out["error"]
     assert err["type"] == "UnknownArgument" and "ref" in err["accepted"] and "'ref'" in err["message"]
+
+
+def test_install_connector_from_folder_packs_it(client, tmp_path):
+    (tmp_path / "info.json").write_text("{}")
+    out = tools.dispatch(client, "install_connector", {"path": str(tmp_path), "confirm": True})
+    assert client.connectors.installed == [("dir", str(tmp_path), False)]
+    assert out["install"]["name"] == "custom-conn"
+    assert client.connectors.republished == ["custom-conn"]
+
+
+def test_install_connector_refuses_a_folder_without_info_json(client, tmp_path):
+    out = tools.dispatch(client, "install_connector", {"path": str(tmp_path), "confirm": True})
+    assert "not a connector folder" in str(out)
+    assert client.connectors.installed == []

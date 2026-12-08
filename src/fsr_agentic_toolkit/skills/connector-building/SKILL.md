@@ -23,8 +23,9 @@ dispatch dict), and `connector.py` (a `Connector` subclass with `execute()` and
 2. Edit the files it flags and run `build_connector` again until it reports `answered`.
 3. `scan_connector_code(directory)` runs the code-safety scan on its own (no box, nothing
    executed). Use it when you want only that check, for example after a hand edit.
-4. Install and smoke-test with pyfsr `deploy_connector`, then `setup_connector` and one real
-   read. A clean `build_connector` is still runtime-unverified until a box runs it.
+4. Install with `install_connector(path=<the connector folder>, confirm=true)`: it packs the
+   folder and uploads it in one call (no packaging command, no copy). Then `setup_connector` and
+   one real read. A clean `build_connector` is still runtime-unverified until a box runs it.
 
 ## One workflow runs the loop
 
@@ -39,11 +40,14 @@ again, until it comes back `answered`.
 | --- | --- |
 | Start a new integration | `build_connector(directory, scaffold={ops:[...]})` — a clean foundation, not a hand-rolled skeleton |
 | Fix / review an existing connector | `build_connector(directory)` — then edit what it flags and re-run |
-| Install + smoke-test on a box | pyfsr `deploy_connector(client, directory)` (packages, installs, healthchecks; bumps the version on reupload so you don't get a ghost connector) |
+| Install + smoke-test on a box | `install_connector(path=<the folder>, confirm=true)` (packs, installs, recycles workers, healthchecks; bumps the version on reupload so you don't get a ghost connector) |
 
-When the user asks for the `pyfsr` CLI instead (the workshop does), these are the whole
-interface; run them directly instead of exploring `--help`, and keep the folder inside the
-current working folder:
+**Never package or copy by hand.** Don't copy the folder to a scratch or temp location, don't
+unpack the bundle to check it, and write nothing outside the current working folder. To look
+at the result, read `info.json` and list `dist/`.
+
+When the user asks for the `pyfsr` CLI instead, these are the whole interface; run them exactly
+as written, from the current working folder, instead of exploring `--help`:
 
 ```
 pyfsr connector scaffold <name> [--dir <name>] [--label "..."] [--description "..."]

@@ -39,6 +39,7 @@ import re
 import threading
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from pyfsr.exceptions import (
@@ -1705,14 +1706,28 @@ def _h_install_connector(
     timeout=300.0,
     on_existing_version="bump_patch",
 ) -> Any:
-    if path:
+    if path and Path(path).expanduser().is_dir():
+        # A connector SOURCE folder (the one build_connector checks): pyfsr packs it into a
+        # .tgz and uploads it in one step, so the agent needs no shell packaging command.
+        if not (Path(path).expanduser() / "info.json").is_file():
+            raise ValueError(f"{path} is a folder but not a connector folder (no info.json in it)")
+        result = client.connectors.install_from_dir(
+            str(Path(path).expanduser()),
+            replace=replace,
+            wait=wait,
+            timeout=timeout,
+            on_existing_version=on_existing_version,
+        )
+    elif path:
         result = client.connectors.install_from_file(
             path, replace=replace, wait=wait, timeout=timeout, on_existing_version=on_existing_version
         )
     elif name:
         result = client.connectors.install(name, version=version, wait=wait, timeout=timeout)
     else:
-        raise ValueError("install_connector requires 'name' (Content Hub) or 'path' (local .tgz)")
+        raise ValueError(
+            "install_connector requires 'name' (Content Hub) or 'path' (a connector folder or a local .tgz)"
+        )
     out: dict[str, Any] = {"install": to_jsonable(result)}
     probe = name or (result.get("name") if isinstance(result, dict) else None)
     if isinstance(result, dict) and result.get("bumped"):
@@ -3642,13 +3657,20 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "install_connector",
-        "Install a connector: by name from Content Hub, or by path to a local .tgz bundle "
+        "Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) "
+        "or a local .tgz bundle "
         "(path wins when both are given). Waits for the install job by default, then "
         "healthchecks. Configure it afterwards with setup_connector (get_default=true, then save).",
         _obj(
             {
                 "name": {"type": "string", "description": "Content Hub connector name, e.g. 'virustotal'."},
-                "path": {"type": "string", "description": "Local filesystem path to a connector .tgz."},
+                "path": {
+                    "type": "string",
+                    "description": (
+                        "A connector folder (the one build_connector checked; it is packed and uploaded "
+                        "in one step, no packaging command needed) or a local connector .tgz."
+                    ),
+                },
                 "version": {"type": "string", "description": "Version to install (Content Hub path only)."},
                 "replace": {
                     "type": "boolean",
