@@ -110,6 +110,9 @@ def test_destructive_tools_are_exactly_the_documented_set():
         # privilege-raising, so confirm-gated like the deletes:
         "create_user",
         "install_connector",
+        # appliance commands over SSH: they can restart or rewrite the box
+        "run_csadm_command",
+        "run_any_command",
         # answers a waiting approval: it resumes a playbook as the caller, so it needs a human yes
         "answer_input",
         # cancels a run that is parked on a person: terminates it and deletes the input it holds

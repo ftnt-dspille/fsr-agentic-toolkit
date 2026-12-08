@@ -28,7 +28,7 @@ def _clean_policy(monkeypatch):
 def test_default_surface_is_61_tools_with_the_optional_groups_hidden():
     visible = tools.enabled_tools({})
     assert len(visible) == DEFAULT_VISIBLE
-    assert len(tools.list_tools()) == 75
+    assert len(tools.list_tools()) == 78
     assert all(t.group is None for t in visible)
     names = {t.name for t in visible}
     assert {"find_widgets", "create_dashboard", "place_widget"}.isdisjoint(names)
@@ -42,7 +42,7 @@ def test_the_widget_group_switch_surfaces_only_widgets():
 
 
 def test_all_switches_every_group_on():
-    assert len(tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "all"})) == 75
+    assert len(tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "all"})) == 78
 
 
 def test_an_allow_on_a_hidden_tool_surfaces_it_alone():
