@@ -290,3 +290,9 @@ def test_metadata_proxy_rebases_the_idp_endpoints():
     assert meta["token_endpoint"] == "https://idp.example.com:13011/api/v1/oauth/token/"
     assert meta["issuer"] == "https://mcp.example.com" and "S256" in meta["code_challenge_methods_supported"]
     assert "none" in meta["token_endpoint_auth_methods_supported"]
+
+
+def test_refusals_reach_the_client_as_errors():
+    from fsr_agentic_toolkit.verbs import mcp
+    assert mcp.call_result(hosted._refusal("no")).is_error is True
+    assert mcp.call_result(mcp._text_content({"ok": 1})).is_error is False
