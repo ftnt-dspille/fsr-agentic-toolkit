@@ -1,0 +1,23 @@
+# Hosted MCP server config. See docs/hosted-mode.md for every step.
+[oidc]
+issuer        = "https://fac.example.com/api/v1/oauth"
+resource_url  = "https://mcp.example.com:8443/mcp"     # what agents connect to
+token_check   = "userinfo"                              # FortiAuthenticator tokens are opaque
+client_id     = "<client-id-from-fortiauthenticator>"
+client_check_url = "https://fac.example.com/api/v1/oauth/verify_token/?client_id=<client-id-from-fortiauthenticator>"
+discovery_url = "https://fac.example.com/api/v1/oauth/.well-known/openid-configuration/"
+ca_file       = "/config/idp-ca.pem"
+
+[broker]                 # each person runs on a key with their OWN FortiSOAR roles and teams
+service      = "env"     # the FSR_* login in service.env
+match_claim  = "email"   # sign-in email = FortiSOAR user's email
+key_days     = 1
+
+[admin]                  # https://mcp.example.com:8443/admin
+groups = ["mcp_admins"]
+
+# Optional extra limit on top of FortiSOAR's roles. Leave out for none.
+# [groups]
+# mcp_l1 = "readonly"
+# [profiles.readonly]
+# FSR_MCP_READONLY = "1"

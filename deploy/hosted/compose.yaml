@@ -1,0 +1,21 @@
+# docker compose -f deploy/hosted/compose.yaml up -d --build
+services:
+  fsr-mcp:
+    build:
+      context: ../..
+      dockerfile: deploy/hosted/Dockerfile
+    image: fsr-mcp-hosted
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    env_file: service.env          # FortiSOAR service login + admin-page secret (chmod 600, never commit)
+    volumes:
+      - ./config:/config:ro    # hosted.toml + idp-ca.pem (folders, not single files: some Docker VMs mount files badly)
+      - ./tls:/tls:ro          # server.crt + server.key: the HTTPS certificate agents see
+      - fsr-mcp-data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  fsr-mcp-data:
