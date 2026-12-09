@@ -103,7 +103,7 @@ def test_answer_input_option_only_still_works_without_fields(option):
 
 
 def test_run_playbook_reports_a_bare_start_as_manual_with_its_designer_type():
-    from tests.test_diagnosis_tools import _definition, _RunPb
+    from test_diagnosis_tools import _RunPb, _definition
     pb = _RunPb(_definition("cybersponse.abstract_trigger", route=None))
     out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook", {"playbook": "P", "wait": False})
     assert out["trigger"] == "manual" and out["trigger_step"] == "cybersponse.abstract_trigger"
