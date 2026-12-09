@@ -40,8 +40,9 @@ def test_the_three_tools_are_registered_with_the_right_tiers():
     assert not tools.REGISTRY["find_widgets"].mutating
     assert not tools.REGISTRY["verify_widget"].mutating
     d = tools.REGISTRY["deploy_widget"]
-    # installs beside the old version by default, so a plain write; bump=none can overwrite, so that call is gated
-    assert d.mutating and not d.destructive and d.high_impact_when is not None
+    # installs beside the old version by default, so a plain write; bump=none can overwrite, so that call is destructive
+    assert d.mutating and not d.destructive and d.destructive_when is not None
+    assert d.destructive_when({"bump": "none"}) and not d.destructive_when({"bump": "auto"})
 
 
 def test_find_widgets_returns_compact_rows():
@@ -50,15 +51,12 @@ def test_find_widgets_returns_compact_rows():
         {"name": "w1", "label": "W One", "version": "1.0.0", "description": "d"}]
 
 
-def test_deploy_requires_confirm_and_then_reports_live(tmp_path):
+def test_deploy_with_bump_none_runs_and_reports_live(tmp_path):
     from fsr_agentic_toolkit.widget_kit import scaffold_widget_dir
     w = tmp_path / "w"
     scaffold_widget_dir(w, "openAlertCount", "Open Alert Count")
     c = client()
-    refused = tools.dispatch(c, "deploy_widget", {"path": str(w), "bump": "none"})
-    assert refused["error"]["type"] == "confirmation_required"
-    assert c.widgets.deployed is None
-    out = tools.dispatch(c, "deploy_widget", {"path": str(w), "bump": "none", "confirm": True})
+    out = tools.dispatch(c, "deploy_widget", {"path": str(w), "bump": "none"})
     assert c.widgets.deployed[0] == str(w / "widget") and c.widgets.deployed[2] is True
     assert out["live"] is True and out["version"] == "1.0.1" and out["deployed"] is True
 
@@ -107,7 +105,7 @@ def test_the_scaffold_next_step_names_the_exact_arguments(tmp_path):
     from fsr_agentic_toolkit.widget_tools import _h_scaffold_widget
 
     out = _h_scaffold_widget(None, directory=str(tmp_path / "w"), name="openAlertCount", title="T")
-    assert "expect_version" in out["next"] and "npx jest" in out["next"] and "confirm: true" in out["next"]
+    assert "expect_version" in out["next"] and "npx jest" in out["next"] and "confirm" not in out["next"]
 
 
 class _Records:

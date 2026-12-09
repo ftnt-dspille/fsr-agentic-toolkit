@@ -1,10 +1,10 @@
 """Which connector operations and registered MCP tools only read.
 
-A read-only lookup (an IP reputation check, a log search) should not need a human yes;
-a block, isolate, create or update should. Decided from the operation's own metadata:
-its name (the verb leads: ``get_``, ``search_``, ``lookup_`` ...), its annotation and its
-category. Conservative on purpose: anything not clearly a read is treated as a write, so
-an unknown or badly named operation still asks for confirm=true.
+A read-only lookup (an IP reputation check, a log search) is advertised read-only, so the client does
+not ask the user before it runs; a block, isolate, create or update is not. Decided from the operation's own
+metadata: its name (the verb leads: ``get_``, ``search_``, ``lookup_`` ...), its annotation and its
+category. Conservative on purpose: anything not clearly a read is treated as a write, so an unknown or badly
+named operation is one the client asks about.
 """
 from __future__ import annotations
 

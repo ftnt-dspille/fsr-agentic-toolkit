@@ -142,7 +142,7 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
         if found:
             candidates[kind] = found
             for c in found[:3]:
-                how = "server marks it read-only" if c.get("read_only") else "needs confirm=true"
+                how = "server marks it read-only" if c.get("read_only") else "a write"
                 run.next(f"call_registered_mcp_tool(server='{c['server']}', tool='{c['tool']}')",
                          f"registered MCP tool that can look up {kind} {values[0]} ({how})", 1)
         elif mcp_inventory is not None and not mcp_inventory:

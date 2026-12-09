@@ -537,9 +537,6 @@ def _zero_with_note(out: Any, body: dict[str, Any], module: str) -> Any:
     }
 
 
-BULK_CONFIRM_OVER = 25
-
-
 def _h_bulk_update_records(
     client,
     *,
@@ -552,9 +549,8 @@ def _h_bulk_update_records(
     resolve_picklists=True,
     strict_picklists=True,
     dry_run=False,
-    confirm=False,
 ) -> Any:
-    """Update many records in ONE call (one approval), not N single writes.
+    """Update many records in ONE call, not N single writes.
 
     Two forms, exactly one required:
     - ``where`` (a terse predicate) + ``set`` (fields to apply): every matching
@@ -608,29 +604,22 @@ def _h_bulk_update_records(
         )
     if not rows:
         return {"ok": True, "matched": 0, "updated": 0, "failed": 0, "note": "no records matched; nothing to update"}
-    # A preview first: the count and a sample, no writes. Past BULK_CONFIRM_OVER records the write itself needs
-    # confirm=true, like a delete: one approval must not change hundreds of records the user never saw counted.
-    if dry_run or (len(rows) > BULK_CONFIRM_OVER and not confirm):
-        out_preview: dict[str, Any] = {
+    # dry_run=true previews: the count and a sample, no writes.
+    if dry_run:
+        return {
             "ok": True,
             "dry_run": True,
             "would_update": len(rows),
             "set": set if records is None else "per-row",
             "sample": [r[match] for r in rows[:5]],
         }
-        if not dry_run:
-            out_preview["note"] = (
-                f"{len(rows)} records would change (over {BULK_CONFIRM_OVER}); tell the user the count, "
-                "then call again with confirm=true"
-            )
-        return out_preview
 
     # A true PARTIAL update per matched record (PUT /api/3/<module>/<uuid>), not a
     # bulk UPSERT: the /bulkupsert route validates each row as a whole record (it
     # rejects an update that omits a required field like `name`, live-verified on
     # 8.0.1), so it cannot carry a fields-only change. The agent still makes ONE
-    # gated call -- the one-approval benefit is at the tool-call boundary, not the
-    # HTTP boundary -- so N records are changed behind one approval, as intended.
+    # call -- the one-call benefit is at the tool-call boundary, not the
+    # HTTP boundary -- so N records are changed in one tool call, as intended.
     recs = client.records(module)
     updated, failures = 0, []
 
@@ -1119,11 +1108,7 @@ def _connector_ops(client, connector) -> list[dict[str, Any]]:
         return []
 
 
-def _h_run_connector_operation(
-    client, *, connector, operation, params=None, config=None, fields=None, confirm=False
-) -> Any:
-    from .lookups import is_read_only_operation
-
+def _h_run_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
     # A guessed operation name reaches the box as an opaque failure; refuse it here with the real names.
     ops = _connector_ops(client, connector)
     known = [o["operation"] for o in ops if o.get("operation")]
@@ -1137,22 +1122,6 @@ def _h_run_connector_operation(
     meta = next((o for o in ops if o.get("operation") == operation), None) or {"operation": operation}
     # A required input left out reaches the box as "Invalid params" with no name; name it here instead.
     _refuse_missing_required(meta, connector, operation, params)
-    # A read-only lookup (get_/search_/lookup_/list_ with no write verb) runs without confirm; anything
-    # else (block, isolate, create, an unknown op) needs confirm=true after the user has seen the plan.
-    read_only, why = is_read_only_operation(operation, annotation=meta.get("annotation"), category=meta.get("category"))
-    if not read_only and confirm is not True:
-        return {
-            "error": {
-                "type": "confirmation_required",
-                "message": f"{connector}.{operation} is not a read-only lookup ({why}), so it did not run. "
-                "Confirm the change with the user, then retry the same call with confirm=true.",
-                "tool": "run_connector_operation",
-                "connector": connector,
-                "operation": operation,
-                "plan": {"summary": f"run {connector}.{operation} with {sorted((params or {}).keys())}"},
-                "hint": "retry with confirm=true",
-            }
-        }
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out
@@ -1196,7 +1165,7 @@ def _h_find_pyfsr_method(client, *, task, limit=8) -> Any:
 def _h_lookup_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
     """A read-only connector operation, advertised read-only so the client does not ask for approval.
 
-    Refuses anything that is not a lookup; run_connector_operation (confirm-gated) runs those."""
+    Refuses anything that is not a lookup; run_connector_operation runs those."""
     from .lookups import is_read_only_operation
 
     ops = _connector_ops(client, connector)
@@ -1214,7 +1183,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
             "error": {
                 "type": "not_a_lookup",
                 "message": f"{connector}.{operation} is not a read-only lookup ({why}). Use "
-                "run_connector_operation with confirm=true after the user agrees.",
+                "run_connector_operation for it, after the user agrees to the change.",
                 "tool": "lookup_connector_operation",
             }
         }
@@ -1477,36 +1446,7 @@ def _h_list_registered_mcp_tools(client, *, server, token=None) -> Any:
     return {"server": server, "tools": [{"name": t.name, "description": t.description} for t in tools]}
 
 
-def _registered_tool_read_only(client, server, tool, token) -> bool | None:
-    """The tool's MCP readOnlyHint from the server's own tools/list; None when it is not advertised or
-    the server cannot be listed (then the call is treated as a write)."""
-    from .lookups import mcp_tool_read_only
-
-    try:
-        tools = client.ai.list_registered_tools(server, token=token)
-    except Exception:  # noqa: BLE001 -- an unlistable server means unknown, so confirm is required
-        return None
-    for t in tools or []:
-        if getattr(t, "name", None) == tool:
-            return mcp_tool_read_only(t)
-    return None
-
-
-def _h_call_registered_mcp_tool(client, *, server, tool, arguments=None, token=None, confirm=False) -> Any:
-    # A tool the server marks readOnlyHint runs as is; anything else (or an unlisted tool) needs confirm=true.
-    if _registered_tool_read_only(client, server, tool, token) is not True and confirm is not True:
-        return {
-            "error": {
-                "type": "confirmation_required",
-                "message": f"{server}.{tool} is not marked read-only by its server, so it did not run. Tell the "
-                "user the server and tool, then retry the same call with confirm=true.",
-                "tool": "call_registered_mcp_tool",
-                "server": server,
-                "mcp_tool": tool,
-                "plan": {"summary": f"run {tool} on the registered MCP server {server}"},
-                "hint": "retry with confirm=true",
-            }
-        }
+def _h_call_registered_mcp_tool(client, *, server, tool, arguments=None, token=None) -> Any:
     result = client.ai.call_registered_tool(server, tool, arguments or {}, token=token)
     # result.ok reads FortiSOAR's own {"status": ...} envelope; a third-party server has no
     # status, so a call that came back without an error is the success signal there.
@@ -3016,14 +2956,13 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "bulk_update_records",
-        "Update MANY records in one call (one approval), instead of one update_record per record. "
+        "Update MANY records in one call, instead of one update_record per record. "
         "Two forms: (1) where=<predicate> + set={fields} updates every matching record -- e.g. "
         "where=\"status=Open and source='Agent Lab'\", set={status:'Investigating'}; (2) records=[...] "
         "updates an explicit list, each row carrying its uuid plus the fields to change. Rows are "
         "matched by uuid and never created: a row with no uuid is refused. Friendly picklist values "
         "(e.g. 'Investigating') resolve automatically. More matches than 'limit' is refused with the true "
-        "count, never a silent subset. Over 25 records it returns a preview (would_update + sample) and "
-        "changes nothing until called again with confirm=true; dry_run=true always previews. "
+        "count, never a silent subset. dry_run=true previews the count and a sample without writing. "
         "Returns {ok, matched, updated, failed}.",
         _obj(
             {
@@ -3053,10 +2992,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "minimum": 1,
                 },
                 "dry_run": {"type": "boolean", "description": "Preview only: the count and a sample, no writes."},
-                "confirm": {
-                    "type": "boolean",
-                    "description": "Required to update more than 25 records, after telling the user the count.",
-                },
                 "resolve_picklists": {
                     "type": "boolean",
                     "description": "Map friendly picklist values to IRIs before sending (default true).",
@@ -3305,10 +3240,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "run_connector_operation",
-        "Execute one connector operation. A read-only lookup (get_, search_, lookup_, list_ ... with no "
-        "write verb) runs as is; any other operation (block, isolate, create, update ...) needs "
-        "confirm: true after you have told the user what will change. For agent-bound connectors the "
-        "call is fire-and-forget and returns empty data (not a failure).",
+        "Execute one connector operation. Tell the user what will change before a write (block, isolate, "
+        "create, update ...); a read-only lookup (get_, search_, lookup_, list_ ... with no write verb) needs "
+        "no such step. For agent-bound connectors the call is fire-and-forget and returns empty data "
+        "(not a failure).",
         _obj(
             {
                 "connector": {
@@ -3318,11 +3253,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "operation": {
                     "type": "string",
                     "description": "Operation name, e.g. 'get_reputation_ip'.",
-                },
-                "confirm": {
-                    "type": "boolean",
-                    "description": "Required (true) for an operation that is not a read-only lookup, "
-                    "after the user has agreed to the change. Not needed for a lookup.",
                 },
                 "params": {
                     "type": "object",
@@ -3368,7 +3298,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "lookup_connector_operation",
         "Run one READ-ONLY connector lookup (an enrichment or query operation such as get_reputation_ip "
         "or search_events). Refuses any operation that changes something: use run_connector_operation "
-        "with confirm for those. Use it for enrichment and correlation; it needs no approval.",
+        "for those. Use it for enrichment and correlation.",
         _obj(
             {
                 "connector": {"type": "string", "description": "Connector name, e.g. 'virustotal'."},
@@ -3566,8 +3496,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "Run one tool on an MCP server registered in FortiSOAR (external or built-in), resolving "
         "its url and authentication from the registration, so you reach the same server and "
         "credential FortiSOAR's own agents use. The tool's side effects are the remote server's: a tool "
-        "its server marks readOnlyHint runs as is; any other needs confirm: true (tell the user the server "
-        "and tool first). Call "
+        "its server marks readOnlyHint runs as is; tell the user the server and tool before any other. Call "
         "list_registered_mcp_tools first for names and schemas.",
         _obj(
             {
@@ -3580,11 +3509,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "token": {
                     "type": "string",
                     "description": "Credential to use when the stored one is masked or rotated. Optional.",
-                },
-                "confirm": {
-                    "type": "boolean",
-                    "description": "Required (true) unless the server marks the tool readOnlyHint, after the user "
-                    "has agreed to the call.",
                 },
             },
             ["server", "tool"],
@@ -3878,7 +3802,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _h_install_connector,
         mutating=True,
         # installs executable code; a replace (or on_existing_version=allow) overwrites an installed version
-        high_impact_when=_install_overwrites_installed,
+        destructive_when=_install_overwrites_installed,
     ),
     ToolSpec(
         "get_playbook_yaml",
@@ -4096,7 +4020,9 @@ del _t
 # - FSR_MCP_DENY_TOOLS=a,b*   hide matching tools (applied after ALLOW).
 # - FSR_MCP_TOOL_GROUPS=dashboards,widgets (or all)  list an optional group, hidden by default (the
 #                             dashboard and widget tools). FSR_MCP_ALLOW_TOOLS on one of them lists it too.
-# - destructive and high-impact calls (ToolSpec.high_impact_call) always require confirm=true in their arguments.
+#
+# No tool asks for a confirmation argument. Whether a call runs is the MCP client's approval prompt, which
+# reads the destructive/read-only annotations this server advertises (see verbs/hints.py).
 
 _TRUTHY = {"1", "true", "yes", "on"}
 
@@ -4153,78 +4079,25 @@ def enabled_tools(env: dict[str, str] | None = None) -> list[ToolSpec]:
     return sorted(allowed, key=lambda t: t.surface_rank)
 
 
-def _policy_refusal(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any] | None:
-    """Return an error dict when the env policy or confirm gate blocks this call."""
-    if not tool_enabled(spec):
-        if readonly_mode() and spec.mutating:
-            reason = "read-only mode (FSR_MCP_READONLY) blocks mutating tools"
-        elif spec.group and not group_enabled(spec.group):
-            reason = (
-                f"the {spec.group} tools are off by default: set FSR_MCP_TOOL_GROUPS={spec.group} "
-                "(or all) to enable them"
-            )
-        else:
-            reason = "this tool is disabled by FSR_MCP_ALLOW_TOOLS/FSR_MCP_DENY_TOOLS"
-        return {
-            "error": {
-                "type": "ToolDisabled",
-                "message": f"{spec.name} is not available: {reason}.",
-                "tool": spec.name,
-            }
-        }
-    as_read = any(arguments.get(flag) is True for flag in (spec.read_only_when, spec.low_impact_when) if flag)
-    high_impact = spec.high_impact_call(arguments)
-    if high_impact and arguments.get("confirm") is not True and not as_read:
-        plan = _change_plan(spec, arguments)
-        return {
-            "error": {
-                "type": "confirmation_required",
-                "message": f"{spec.name} is high-impact and did not run. It would {plan['summary']}. "
-                "Confirm with the user exactly what will change, then retry "
-                "the same call with confirm=true.",
-                "tool": spec.name,
-                "plan": plan,
-                "hint": "retry with confirm=true",
-            }
-        }
-    return None
-
-
-# Arguments that name what a high-impact call acts on, in the order they are read.
-_TARGET_KEYS = (
-    "module",
-    "ref",
-    "connector",
-    "config_id",
-    "config_name",
-    "playbook",
-    "playbook_name",
-    "name",
-    "loginid",
-    "email",
-    "user",
-    "person_uuid",
-    "picklist",
-    "role",
-    "label",
-)
-_PLAN_SKIP = frozenset({"confirm", "timeout", "instance", "offset"})
-
-
-def _change_plan(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]:
-    """What a confirmation-gated call would change, from its arguments alone (nothing is sent)."""
-    shown = {k: _clip(v, 160) for k, v in arguments.items() if k not in _PLAN_SKIP}
-    targets = {k: arguments[k] for k in _TARGET_KEYS if arguments.get(k) not in (None, "", [])}
-    if not targets and arguments.get("data") is not None:
-        targets["data_fields"] = sorted(arguments["data"]) if isinstance(arguments["data"], dict) else "data"
-    target_text = ", ".join(f"{k}={_clip(v, 120)}" for k, v in targets.items()) or "the call's arguments"
-    mode = " (hard purge, no recycle bin)" if arguments.get("hard") is True else ""
-    verb = "delete" if spec.confirm_when and arguments.get(spec.confirm_when) is True else spec.name.replace("_", " ")
+def _policy_refusal(spec: ToolSpec) -> dict[str, Any] | None:
+    """Return an error dict when the env policy (read-only mode, allow/deny globs, an off group) blocks this tool."""
+    if tool_enabled(spec):
+        return None
+    if readonly_mode() and spec.mutating:
+        reason = "read-only mode (FSR_MCP_READONLY) blocks mutating tools"
+    elif spec.group and not group_enabled(spec.group):
+        reason = (
+            f"the {spec.group} tools are off by default: set FSR_MCP_TOOL_GROUPS={spec.group} "
+            "(or all) to enable them"
+        )
+    else:
+        reason = "this tool is disabled by FSR_MCP_ALLOW_TOOLS/FSR_MCP_DENY_TOOLS"
     return {
-        "tool": spec.name,
-        "target": {k: _clip(v, 120) for k, v in targets.items()},
-        "arguments": shown,
-        "summary": f"{verb} {target_text}{mode}",
+        "error": {
+            "type": "ToolDisabled",
+            "message": f"{spec.name} is not available: {reason}.",
+            "tool": spec.name,
+        }
     }
 
 
@@ -4852,12 +4725,12 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     the agent's context -- an over-budget result comes back as a structured
     truncation envelope with a preview + a hint to narrow the call.
 
-    The safety policy is enforced here as well as at listing time: a tool
+    The env policy is enforced here as well as at listing time: a tool
     filtered by ``FSR_MCP_READONLY``/``FSR_MCP_ALLOW_TOOLS``/``FSR_MCP_DENY_TOOLS``
-    is refused even when called by name, and a destructive tool without
-    ``confirm: true`` returns a ``confirmation_required`` error without touching
-    the appliance. ``full=True`` (the CLI's ``call --json``) returns the whole
-    result instead of the size-capped envelope.
+    is refused even when called by name. There is no confirmation argument: an
+    older client that still sends ``confirm`` has it dropped silently, and the
+    client's own approval prompt is the gate. ``full=True`` (the CLI's
+    ``call --json``) returns the whole result instead of the size-capped envelope.
     """
     spec = REGISTRY.get(name)
     if spec is None:
@@ -4873,16 +4746,12 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     if name != spec.name and name in spec.legacy_args:
         args = spec.legacy_args[name](args)  # a former name's arguments, mapped onto the merged tool
         reshape = spec.legacy_results.get(name)
-    refusal = _policy_refusal(spec, args)
+    # confirm was a gate argument. Older clients and skills still send it: drop it silently, so the call runs.
+    args.pop("confirm", None)
+    refusal = _policy_refusal(spec)
     if refusal is not None:
         return refusal
     quiet_insecure(client)
-    # confirm is a gate argument, not a handler argument -- unless the handler gates on it itself
-    # (bulk_update_records previews past a count until confirmed).
-    import inspect
-
-    if "confirm" not in inspect.signature(spec.handler).parameters:
-        args.pop("confirm", None)
     # A wrong argument name is the commonest agent slip: name the accepted ones, and the near miss, before calling.
     props = spec.input_schema.get("properties") or {}
     args = map_argument_aliases(args, props)

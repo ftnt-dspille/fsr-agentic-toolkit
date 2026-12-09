@@ -54,9 +54,9 @@ template are in `reference.md` next to this file. Read it before the verdict.
 - Reads run without approval: `lookup_connector_operation(connector, operation,
   params)` for connector reads, and `call_registered_mcp_tool` when the server
   marks the tool read-only.
-- Anything that changes state (block, isolate, create, update) needs
-  `confirm=true` on `run_connector_operation` or `call_registered_mcp_tool`. Only
-  after the analyst agrees to that exact change.
+- Anything that changes state (block, isolate, create, update) goes through
+  `run_connector_operation` or `call_registered_mcp_tool`. Only after the analyst
+  agrees to that exact change.
 - Weigh what each lookup returns (reference.md, pyramid of pain). A reputation
   score on an IP is one weak signal. A hash or a behaviour matched in the
   endpoint or SIEM is strong.

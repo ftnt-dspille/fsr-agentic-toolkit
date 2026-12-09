@@ -46,7 +46,7 @@ def _h_scaffold_widget(client, *, directory: str, name: str, title: str = "") ->
     out = scaffold_widget_dir(directory, name, title or name)
     out["next"] = ("edit the widget, run lint_widget after every change (path: the folder you gave), "
                    "run `npm install` then `npx jest` in that folder for the logic tests, then "
-                   f"deploy_widget {{path: <that folder>, confirm: true}} and verify_widget "
+                   f"deploy_widget {{path: <that folder>}} and verify_widget "
                    f"{{name: \"{out['name']}\", expect_version: \"{out['version']}\"}}")
     return out
 
@@ -271,7 +271,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "Runs lint_widget first and uploads nothing that has a lint error (the findings come "
         "back instead). Then uploads, publishes and waits until the new version is live. Ships "
         "executable code to the appliance and must never target a customer or demo box. With bump=none it can "
-        "overwrite an installed version in place, so that call needs confirm=true. Follow with verify_widget.",
+        "overwrite an installed version in place. Follow with verify_widget.",
         _obj({"path": {"type": "string", "description": "Widget folder or .tgz on this machine."},
               "replace": {"type": "boolean", "description": "Replace an existing same-version install (default true)."},
               "timeout": {"type": "number", "description": "Max seconds to wait for it to go live (default 60)."},
@@ -282,8 +282,8 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _h_deploy_widget,
         mutating=True,
         # auto (default) and patch/minor/major install a new version beside the old one; bump=none can replace
-        # an installed version of the same number, so that call is high-impact
-        high_impact_when=lambda args: args.get("bump") == "none" and args.get("replace", True) is True,
+        # an installed version of the same number, so that call is destructive
+        destructive_when=lambda args: args.get("bump") == "none" and args.get("replace", True) is True,
         group="widgets",
     ),
     ToolSpec(
@@ -295,8 +295,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "{logic, filters: [{field, operator, value}]}}, one entry per module (the open-work count widget is "
         "configured this way); a top-level key the widget does not read leaves its tile empty. Open it, set "
         "the widget's settings, save, reload; then call read_dashboard_widget to confirm the settings persisted "
-        "with the wid intact. Changes a dashboard, so it needs confirm=true; use a test dashboard on an "
-        "experimental box.",
+        "with the wid intact. Changes a dashboard: use a test dashboard on an experimental box.",
         _obj({"dashboard": {"type": "string", "description": "Dashboard name."},
               "widget": {"type": "string", "description": "Widget name, e.g. 'openAlertCount'."},
               "version": {"type": "string", "description": "Installed version, e.g. '1.0.0'."},

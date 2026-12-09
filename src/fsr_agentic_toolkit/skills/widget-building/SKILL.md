@@ -39,7 +39,7 @@ commands (`npm install`, `npm test`, `npx jest`), run from inside the widget fol
 5. **Lint after every change.** `lint_widget` on the folder, offline. Fix every error and read
    every warning. For logic, `npx jest` in the widget folder, and a test for a fix must fail
    without the fix (reference 5).
-6. **Install and read back.** `deploy_widget` with `confirm: true` (experimental boxes only; it
+6. **Install and read back.** `deploy_widget` (experimental boxes only; it
    lints first and uploads nothing on a lint error). Then `verify_widget` with `expect_version`,
    `place_widget` on a test dashboard, have the tile opened and its settings saved, reload, and
    `read_dashboard_widget`: `has_wid` and `has_settings` must both be true (reference 6).

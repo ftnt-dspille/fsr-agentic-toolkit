@@ -34,7 +34,7 @@ message) is scrubbed of the values resolved in that call.
 | Reference for another connector | Name carries a different connector | Use this connector's own variable |
 | Healthcheck 401 / 403 | Credential wrong or missing scope | Ask for a corrected or re-scoped key reference |
 | Healthcheck unreachable / timeout | Host, port or TLS settings | Check `fields` (server, port, verify_ssl) |
-| Connector missing | Not installed on the box | Ask, then `install=true, confirm_install=true` |
+| Connector missing | Not installed on the box | Ask, then `install=true` |
 
 ## Check the proof
 

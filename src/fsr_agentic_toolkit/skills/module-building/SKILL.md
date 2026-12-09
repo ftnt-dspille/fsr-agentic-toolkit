@@ -29,7 +29,7 @@ role table are in `reference.md` next to this file.
 5. **Plan with no change.** `provision_module(module, label, plural, fields, roles,
    picklists?, check_only=true)` writes nothing and names any break (unpublished,
    role, team) with its fix. Show the user the fields and roles it will grant.
-6. **Build.** After the user agrees: the same call with `confirm=true`. It creates, publishes,
+6. **Build.** After the user agrees: the same call without `check_only`. It creates, publishes,
    grants and proves the caller can read and create. Never hand-roll create + publish + grant.
 7. **Prove a write.** `create_record(module=..., data={...})` for one realistic record, then
    `verify_write(module=..., uuid=..., fields={...})`. The read-back is the proof; `create_record`
@@ -45,7 +45,7 @@ role table are in `reference.md` next to this file.
 - A record write returns 403 on a new module: the role does not have access. Fix the grant
   through `provision_module(module=..., roles=[...])`, not by hand.
 - A picklist value is refused: check `picklists(name=..., value=...)`; pass the label, not an IRI.
-- Deleting the module is destructive and tier 3: only on the user's request, with `delete_module(confirm=true)`.
+- Deleting the module is destructive and tier 3: only on the user's request, with `delete_module`.
 
 ## Never
 

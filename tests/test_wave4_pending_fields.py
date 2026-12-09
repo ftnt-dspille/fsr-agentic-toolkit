@@ -164,8 +164,10 @@ def test_terminate_refuses_a_finished_run():
     assert client.playbooks.terminated == []
 
 
-def test_terminate_needs_confirm():
+def test_terminate_is_destructive_hinted_and_takes_no_confirm():
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY
+    assert REGISTRY["terminate_playbook_run"].destructive
+    assert "confirm" not in REGISTRY["terminate_playbook_run"].input_schema["properties"]
     client = SimpleNamespace(manual_input=_Mi(), playbooks=_Run(["awaiting"]))
-    out = dispatch(client, "terminate_playbook_run", {"run_pk": "1001"})
-    assert out["error"]["type"] == "confirmation_required" or "confirm" in str(out).lower()
-    assert client.playbooks.terminated == []
+    dispatch(client, "terminate_playbook_run", {"run_pk": "1001"})
+    assert client.playbooks.terminated == ["1001"]

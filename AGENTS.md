@@ -18,7 +18,7 @@ for a low-level tool only when no workflow fits.
 | Author a playbook | `build_playbook` → `publish_playbook` → `verify_write` |
 | Run a playbook from its YAML (gate, publish, trigger, wait, read the steps) | `run_playbook_yaml` - one call, do not chain the primitives |
 | Build or fix a connector | `scaffold_connector` (creates the folder), edit the files, then `build_connector` (checks only; re-run after each edit), then pyfsr `deploy_connector(client, dir, config={...})` - pass the configuration in the same call, or follow with `setup_connector`; an installed connector without a configuration cannot healthcheck or run |
-| Configure a connector (credentials!) | `setup_connector` - give a **reference** to each secret, never its value; the operator sets `FSR_SECRET_<CONNECTOR>__<FIELD>` where the server runs (a key works only for its own connector; `FSR_SECRET_ALLOWED_HOSTS` pins where it may be sent); installing needs `confirm_install=true` |
+| Configure a connector (credentials!) | `setup_connector` - give a **reference** to each secret, never its value; the operator sets `FSR_SECRET_<CONNECTOR>__<FIELD>` where the server runs (a key works only for its own connector; `FSR_SECRET_ALLOWED_HOSTS` pins where it may be sent); installing runs third-party code, so say so before you call with `install=true` |
 | Confirm a write actually landed | `verify_write` |
 | Gather an alert's evidence | `investigate_alert` |
 
@@ -38,10 +38,10 @@ to remove.
   `sleep`/poll around a publish.
 - **Cite evidence.** Results carry `findings` and `evidence`; separate what was
   verified from what was assumed, and name the evidence for a claim.
-- **Confirm high-impact calls.** Deletes, `terminate_playbook_run`, arbitrary appliance commands,
-  `provision_module` with `publish_only` (commits every staged change), `install_connector` over an
+- **Destructive calls need the user's go-ahead.** Deletes, `terminate_playbook_run`, arbitrary appliance
+  commands, `provision_module` with `publish_only` (commits every staged change), `install_connector` over an
   installed version (`replace` or `on_existing_version="allow"`) and `deploy_widget` with `bump="none"`
-  need `confirm: true`. Tell the user exactly what will change before you set it.
+  are destructive-hinted. Tell the user exactly what will change before you make the call.
 
 ## The low-level surface
 

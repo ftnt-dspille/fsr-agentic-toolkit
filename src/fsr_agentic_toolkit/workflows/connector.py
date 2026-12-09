@@ -105,7 +105,7 @@ def build_connector(directory: str, *, name: str = "",
     verb = "The scaffolded" if did_scaffold else "This"
     run.unknown(f"{verb} connector is statically sound but UNVERIFIED at runtime -- its "
                 "handlers' real request/response behaviour is not checked here.")
-    run.next(f"install_connector(path={directory!r}, confirm=true) packs this folder and installs it "
+    run.next(f"install_connector(path={directory!r}) packs this folder and installs it "
              "(bumps the version on reupload to avoid a ghost connector; no packaging command needed), "
              "then setup_connector to save a configuration (secrets by reference) and one real operation",
              "install, configure and smoke-test the connector live", tier=3)

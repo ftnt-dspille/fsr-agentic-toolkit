@@ -354,7 +354,7 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
                                           for r in pend]
             run.unknown("waiting on a person: " + "; ".join(
                 f"{r.get('title')!r} (input {r.get('input_id')}, options {r.get('options')})" for r in pend))
-            run.next(f"answer_input(input_id={pend[0].get('input_id')}, option=<the user's choice>, confirm=true)",
+            run.next(f"answer_input(input_id={pend[0].get('input_id')}, option=<the user's choice>)",
                      "ask the user which option to choose, then answer the gate", 1)
         run.next(f"get_playbook_run(playbook='{target}', wait=true)", "keep waiting for the run", 1)
         if titles:
@@ -381,7 +381,7 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
             f"{r.get('title')!r} (input {r.get('input_id')}, options {r.get('options')}, "
             f"fields {r.get('fields') or 'none'})" for r in rows))
         run.next(f"answer_input(input_id={rows[0].get('input_id')}, option=<the user's choice>, "
-                 "inputs={...} if the prompt has fields, confirm=true)",
+                 "inputs={...} if the prompt has fields)",
                  "ask the user which option to choose (and any field values), then answer the gate", 1)
         run.next(f"get_playbook_run(run_pk={rows[0].get('run')!r}, wait=true)", "read the run back once answered", 2)
         status = "partial"

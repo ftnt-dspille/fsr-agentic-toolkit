@@ -418,7 +418,7 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
         run.data["pending_inputs"] = rows
         if rows:
             run.next(f"answer_input(input_id={rows[0].get('input_id')}, option=<label or index>)",
-                     "answer the waiting input (confirm=true, after the user says which option)", 3)
+                     "answer the waiting input (after the user says which option)", 3)
         run.next(f"list_pending_inputs(run={pk!r})", "see the prompt's options and assignee", 1)
     elif kind == "running":
         run.unknown(f"the run is still {status}: it has not finished, so there is no failure to read yet")

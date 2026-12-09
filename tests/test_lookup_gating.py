@@ -1,7 +1,7 @@
-"""Read-only lookups run without confirm; anything that changes something needs confirm=true.
+"""Read-only lookups are advertised read-only so the client does not ask; writes are not, and nothing here gates them.
 
-Covers the operation-name classifier, run_connector_operation's confirm gate, the read-only
-lookup tool, and the registered-MCP gate on the server's readOnlyHint.
+Covers the operation-name classifier, run_connector_operation (no gate: the client's approval prompt is),
+the read-only lookup tool (refuses writes), and the readOnlyHint of registered MCP tools.
 """
 from __future__ import annotations
 
@@ -66,33 +66,27 @@ def _client(ops=None):
 OPS = [("get_reputation_ip", "investigation"), ("block_ip", "containment"), ("search_events", "investigation")]
 
 
-def test_read_only_operation_runs_without_confirm():
+def test_read_only_operation_runs():
     client, executed = _client(OPS)
     out = tools.REGISTRY["run_connector_operation"].handler(client, connector="vt", operation="get_reputation_ip",
                                                             params={"ip": "1.2.3.4"})
     assert out == {"ok": True} and executed == [("vt", "get_reputation_ip", {"ip": "1.2.3.4"})]
 
 
-def test_write_operation_needs_confirm():
+def test_write_operation_runs_without_a_confirm_gate():
     client, executed = _client(OPS)
     out = tools.REGISTRY["run_connector_operation"].handler(client, connector="fw", operation="block_ip",
                                                             params={"ip": "1.2.3.4"})
-    assert out["error"]["type"] == "confirmation_required" and executed == []
-
-
-def test_write_operation_runs_with_confirm():
-    client, executed = _client(OPS)
-    out = tools.REGISTRY["run_connector_operation"].handler(client, connector="fw", operation="block_ip",
-                                                            params={"ip": "1.2.3.4"}, confirm=True)
     assert out == {"ok": True} and executed[0][1] == "block_ip"
+    assert "confirm" not in tools.REGISTRY["run_connector_operation"].input_schema["properties"]
 
 
-def test_unlistable_connector_treats_operation_by_name_and_refuses_unknown_writes():
+def test_unlistable_connector_runs_the_operation_it_was_given():
     client = SimpleNamespace(connectors=SimpleNamespace(
         operations=lambda c, version=None: (_ for _ in ()).throw(RuntimeError("down")),
         execute=lambda *a, **k: {"ok": True}))
     out = tools.REGISTRY["run_connector_operation"].handler(client, connector="x", operation="isolate_host")
-    assert out["error"]["type"] == "confirmation_required"
+    assert out == {"ok": True}
 
 
 def test_lookup_tool_is_read_only_annotated_and_refuses_writes():
@@ -131,19 +125,18 @@ def test_mcp_read_only_tool_runs_without_confirm():
     assert out["ok"] is True and c.ai.calls == ["lookup"]
 
 
-def test_mcp_tool_without_read_only_hint_needs_confirm():
+def test_mcp_tool_without_read_only_hint_runs_without_a_gate():
     c = SimpleNamespace(ai=_MCP([_mcp_tool("isolate", False), _mcp_tool("maybe", None)]))
     for name in ("isolate", "maybe"):
         out = tools.REGISTRY["call_registered_mcp_tool"].handler(c, server="s", tool=name)
-        assert out["error"]["type"] == "confirmation_required"
-    assert c.ai.calls == []
+        assert out["ok"] is True
+    assert c.ai.calls == ["isolate", "maybe"]
 
 
-def test_unlistable_mcp_server_needs_confirm_and_runs_with_it():
+def test_unlistable_mcp_server_still_runs_the_call():
     c = SimpleNamespace(ai=_MCP(None))
-    assert tools.REGISTRY["call_registered_mcp_tool"].handler(c, server="s", tool="t")["error"]["type"] == \
-        "confirmation_required"
-    assert tools.REGISTRY["call_registered_mcp_tool"].handler(c, server="s", tool="t", confirm=True)["ok"] is True
+    assert tools.REGISTRY["call_registered_mcp_tool"].handler(c, server="s", tool="t")["ok"] is True
+    assert "confirm" not in tools.REGISTRY["call_registered_mcp_tool"].input_schema["properties"]
 
 
 # -- investigate_alert: which registered MCP tools fit each indicator --------

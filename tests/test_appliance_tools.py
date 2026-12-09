@@ -1,4 +1,4 @@
-"""Appliance command tools: the read-only list, the confirm gates and the SSH call (no box: ssh is faked)."""
+"""Appliance command tools: the read-only list, the destructive hints and the SSH call (no box: ssh is faked)."""
 
 import subprocess
 
@@ -76,10 +76,15 @@ def test_tiers_and_group():
     assert all(s.group == "appliance" for s in A.APPLIANCE_SPECS)
 
 
-def test_change_tools_need_confirm(fake_ssh, monkeypatch):
+def test_change_tools_are_destructive_hinted_and_take_no_confirm(fake_ssh, monkeypatch):
     monkeypatch.setenv("FSR_MCP_TOOL_GROUPS", "appliance")
-    out = tools.dispatch(object(), "run_any_command", {"command": "reboot"})
-    assert "confirm" in str(out).lower() and fake_ssh == []
+    for name in ("run_any_command", "run_csadm_command"):
+        spec = tools.REGISTRY[name]
+        assert spec.destructive and "confirm" not in spec.input_schema["properties"], name
+    # no gate: the command is handed to the SSH runner (the client's approval prompt is the gate)
+    monkeypatch.setattr(A, "_run_on_box", lambda command, **kw: {"command": command, "exit_code": 0})
+    out = tools.dispatch(object(), "run_any_command", {"command": "uptime", "confirm": True})
+    assert out == {"command": "uptime", "exit_code": 0}
 
 
 def test_colour_codes_are_stripped(monkeypatch):

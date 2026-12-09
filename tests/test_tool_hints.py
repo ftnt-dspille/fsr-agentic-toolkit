@@ -141,7 +141,7 @@ def test_every_open_world_name_is_a_registered_tool():
     assert OPEN_WORLD_TOOLS <= set(REGISTRY)
 
 
-def test_destructive_hint_is_true_only_for_deletes_and_high_impact_calls():
+def test_destructive_hint_is_true_only_for_deletes_and_irreversible_replaces():
     from fsr_agentic_toolkit.verbs.hints import tool_hints
 
     assert tool_hints("delete_record")["destructive_hint"] is True
@@ -149,8 +149,9 @@ def test_destructive_hint_is_true_only_for_deletes_and_high_impact_calls():
     # a plain create, grant, publish or resume is a write that is not destructive
     for name in ("create_user", "answer_input", "update_view_layout", "create_record"):
         assert tool_hints(name)["destructive_hint"] is False, name
-    # can destroy state with some arguments, so the hint says so and the gate asks for confirm
+    # can destroy or irreversibly replace state with some arguments, so the hint says so
     assert tool_hints("install_connector")["destructive_hint"] is True
+    assert tool_hints("setup_connector")["destructive_hint"] is True  # delete=true removes a configuration
     assert tool_hints("deploy_widget")["destructive_hint"] is True
     # publish_only commits every staged change, staged deletes included
     assert tool_hints("provision_module")["destructive_hint"] is True

@@ -24,7 +24,7 @@ cannot tell you.
 2. **Survey.** `survey_box(goal=..., modules=[...])`: existing modules, fields, picklists,
    connectors. Reuse an existing module or connector over creating one.
 3. **Module.** Need a new one? Follow `module-building`: `provision_module` with
-   `check_only=true`, then `confirm=true` after the user agrees. Publish takes minutes; let it finish.
+   `check_only=true`, then the same call without it after the user agrees. Publish takes minutes; let it finish.
 4. **Connectors.** For each one the plan needs: `list_connectors`, then
    `healthcheck_connector`. Missing or failing: follow `connector-secrets` (references only).
 5. **Playbook.** Follow `playbook-authoring`: `build_playbook(goal, yaml_text, modules)` until
