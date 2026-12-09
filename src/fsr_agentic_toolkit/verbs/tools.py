@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import re
+import tarfile
 import threading
 import time
 from datetime import UTC, datetime
@@ -1762,6 +1763,46 @@ def _h_list_connector_operations(
     return {"connector": connector, "operations": slim, "count": len(slim)}
 
 
+def _bundle_identity(path: str) -> tuple[str | None, str | None]:
+    """(name, version) from a connector folder's info.json or a .tgz's ``<name>/info.json``; (None, None) when
+    the path is not a readable connector bundle (the box judges it then)."""
+    p = Path(path).expanduser()
+    try:
+        if p.is_dir():
+            info = json.loads((p / "info.json").read_text(encoding="utf-8"))
+        else:
+            with tarfile.open(p, "r:*") as tar:
+                member = next((m for m in tar.getmembers() if m.name.count("/") == 1 and m.name.endswith("/info.json")), None)
+                if member is None:
+                    return None, None
+                info = json.loads(tar.extractfile(member).read().decode("utf-8"))  # type: ignore[union-attr]
+    except (OSError, ValueError, tarfile.TarError, AttributeError):
+        return None, None
+    if not isinstance(info, dict):
+        return None, None
+    return (str(info.get("name") or "") or None), (str(info.get("version") or "") or None)
+
+
+def _installed_versions(client, name: str) -> set[str] | None:
+    """Every version of ``name`` the box lists right now (a fresh read: the client caches its listing), or None
+    when the listing cannot be read."""
+    try:
+        client.connectors.clear_cache()
+        return {c.version for c in client.connectors.list_configured(refresh=True) if c.name == name and c.version}
+    except Exception:  # noqa: BLE001 - a failed read-back must not turn a finished install into an error
+        return None
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in re.findall(r"\d+", version))
+
+
+def _install_overwrites_installed(arguments: dict[str, Any]) -> bool:
+    """An install replaces an installed version only with replace=true or on_existing_version='allow'. The
+    default (bump_patch) installs a new patch beside the installed one, and a Content Hub install adds one."""
+    return arguments.get("replace") is True or arguments.get("on_existing_version") == "allow"
+
+
 def _h_install_connector(
     client,
     *,
@@ -1773,6 +1814,8 @@ def _h_install_connector(
     timeout=300.0,
     on_existing_version="bump_patch",
 ) -> Any:
+    bundle_name, bundle_version = _bundle_identity(path) if path else (None, None)
+    before = _installed_versions(client, name or bundle_name) if (name or bundle_name) else None
     if path and Path(path).expanduser().is_dir():
         # A connector SOURCE folder (the one build_connector checks): pyfsr packs it into a
         # .tgz and uploads it in one step, so the agent needs no shell packaging command.
@@ -1795,13 +1838,44 @@ def _h_install_connector(
         raise ValueError(
             "install_connector requires 'name' (Content Hub) or 'path' (a connector folder or a local .tgz)"
         )
+    # pyfsr returns a pydantic record (not a dict): to_jsonable gives the wire fields, incl. 'bumped' when
+    # pyfsr re-versioned a same-version bundle. A wait=True job answer carries no name or version.
     out: dict[str, Any] = {"install": to_jsonable(result)}
+    install_json = out["install"] if isinstance(out["install"], dict) else {}
+    bumped = install_json.get("bumped") or None
+    readback = name or bundle_name or install_json.get("name")
+    # republish/healthcheck keep their existing target: a dict result's name. pyfsr returns a pydantic record for a
+    # path install, so those never reach them here (republish would drop an older side-by-side version).
     probe = name or (result.get("name") if isinstance(result, dict) else None)
-    if isinstance(result, dict) and result.get("bumped"):
-        out["installed_version"] = result["bumped"]
+    # installed_version is read back from the box after the install, never taken from the request: FortiSOAR
+    # may install a different version than the bundle says (a patch bump). The new version is the one that
+    # appeared; a replace of the same version leaves none new, so the bundle's own version is looked for.
+    installed = None
+    readback_error = None
+    if readback is None:
+        readback_error = "the connector's name could not be read from the bundle: call list_connectors to read it back"
+    else:
+        after = _installed_versions(client, readback)
+        # the version the install record names (an InstalledConnector), when the bundle itself was not readable
+        expected = bumped or bundle_version or install_json.get("version")
+        if after is None:
+            readback_error = "the box's connector listing could not be read after the install: call list_connectors"
+        elif before is not None and after - before:
+            installed = max(after - before, key=_version_key)
+        elif expected in after:
+            installed = expected
+        else:
+            readback_error = (
+                "the box does not list the installed version yet (a wait=false install may still be running): "
+                "call list_connectors to read it back"
+            )
+    out["installed_version"] = installed
+    if readback_error:
+        out["installed_version_error"] = readback_error
+    if bumped:
         out["note"] = (
-            f"that version was already installed, so it went up as {result['bumped']}; "
-            f"run operations with version={result['bumped']!r} or the default config"
+            f"that version was already installed, so it went up as {installed or bumped}; "
+            f"run operations with version={(installed or bumped)!r} or the default config"
         )
     if probe and path:
         # A local .tgz install is a dev action: the connector's files changed under a
@@ -3703,8 +3777,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
             ["loginid", "firstname", "lastname", "email", "roles", "teams"],
         ),
         _h_create_user,
-        mutating=True,
-        destructive=True,  # grants roles: privilege-raising, so confirm-gated
+        mutating=True,  # creates a user and grants roles: not a delete or an irreversible replace
     ),
     ToolSpec(
         "list_connector_operations",
@@ -3739,7 +3812,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) "
         "or a local .tgz bundle "
         "(path wins when both are given). Waits for the install job by default, then "
-        "healthchecks. Configure it afterwards with setup_connector (get_default=true, then save).",
+        "healthchecks. Configure it afterwards with setup_connector (get_default=true, then save). Returns "
+        "installed_version: the version the box lists after the install, read back from the box.",
         _obj(
             {
                 "name": {"type": "string", "description": "Content Hub connector name, e.g. 'virustotal'."},
@@ -3768,7 +3842,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_install_connector,
         mutating=True,
-        destructive=True,  # installs executable code on the appliance, so confirm-gated
+        # installs executable code; a replace (or on_existing_version=allow) overwrites an installed version
+        high_impact_when=_install_overwrites_installed,
     ),
     ToolSpec(
         "get_playbook_yaml",
@@ -3986,7 +4061,7 @@ del _t
 # - FSR_MCP_DENY_TOOLS=a,b*   hide matching tools (applied after ALLOW).
 # - FSR_MCP_TOOL_GROUPS=dashboards,widgets (or all)  list an optional group, hidden by default (the
 #                             dashboard and widget tools). FSR_MCP_ALLOW_TOOLS on one of them lists it too.
-# - destructive tools always require confirm=true in their arguments.
+# - destructive and high-impact calls (ToolSpec.high_impact_call) always require confirm=true in their arguments.
 
 _TRUTHY = {"1", "true", "yes", "on"}
 
@@ -4063,7 +4138,7 @@ def _policy_refusal(spec: ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]
             }
         }
     as_read = any(arguments.get(flag) is True for flag in (spec.read_only_when, spec.low_impact_when) if flag)
-    high_impact = spec.destructive or (bool(spec.confirm_when) and arguments.get(spec.confirm_when) is True)
+    high_impact = spec.high_impact_call(arguments)
     if high_impact and arguments.get("confirm") is not True and not as_read:
         plan = _change_plan(spec, arguments)
         return {

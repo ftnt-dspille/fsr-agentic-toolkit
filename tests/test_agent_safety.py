@@ -4,6 +4,8 @@ install_connector handlers. All offline (fake client, env monkeypatching)."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from pyfsr.exceptions import FortiSOARException
 
@@ -47,6 +49,13 @@ class _Op:
 class _FakeConnectors:
     def __init__(self):
         self.installed = []
+        self.box = []  # what the box lists afterwards: SimpleNamespace(name, version)
+
+    def clear_cache(self):
+        pass
+
+    def list_configured(self, refresh=False):
+        return list(self.box)
 
     def operations(self, connector, *, version=None):
         self.ops_asked = (connector, version)
@@ -54,15 +63,18 @@ class _FakeConnectors:
 
     def install(self, name, *, version=None, wait=True, timeout=300.0):
         self.installed.append(("hub", name, version))
+        self.box.append(SimpleNamespace(name=name, version=version or "2.0.0"))
         return {"name": name, "status": "finished"}
 
     def install_from_dir(self, source_dir, *, replace=True, wait=False, timeout=300.0, on_existing_version="bump_patch"):
         self.installed.append(("dir", source_dir, replace))
+        self.box.append(SimpleNamespace(name="custom-conn", version="1.0.0"))
         return {"name": "custom-conn", "version": "1.0.0"}
 
     def install_from_file(self, path, *, replace=False, wait=True, timeout=300.0, on_existing_version="bump_patch"):
         self.installed.append(("file", path, replace))
-        return {"name": "custom-conn", "status": "finished"}
+        self.box.append(SimpleNamespace(name="custom-conn", version="1.0.0"))
+        return {"name": "custom-conn", "version": "1.0.0", "status": "finished"}
 
     def healthcheck(self, name, config=None):
         return {"status": "Available", "connector": name}
@@ -101,25 +113,28 @@ def _clean_env(monkeypatch):
 def test_destructive_tools_are_exactly_the_documented_set():
     destructive = {t.name for t in tools.list_tools() if t.destructive}
     assert destructive == {
+        # deletes state
         "delete_record",
         "delete_module",
-        "deploy_widget",
         "delete_dashboard",
-        "update_view_layout",
         "delete_schedule",
-        # privilege-raising, so confirm-gated like the deletes:
-        "create_user",
-        "install_connector",
-        # appliance commands over SSH: they can restart or rewrite the box
+        # cancels a run parked on a person and deletes the input it holds
+        "terminate_playbook_run",
+        # arbitrary commands over SSH: they can restart, rewrite or upgrade the box
         "run_csadm_command",
         "run_any_command",
-        # answers a waiting approval: it resumes a playbook as the caller, so it needs a human yes
-        "answer_input",
-        # cancels a run that is parked on a person: terminates it and deletes the input it holds
-        "terminate_playbook_run",
-        # the one tier-3 workflow: writes schema, publishes, grants a role
-        "provision_module",
     }
+
+
+def test_high_impact_calls_are_gated_per_call_not_by_name():
+    # Creates, grants, publishes and resumes are mutating only; the call is high-impact when its
+    # arguments say it overwrites or commits everything staged.
+    gated = {t.name: t.high_impact_when for t in tools.list_tools() if t.high_impact_when}
+    assert set(gated) == {"install_connector", "deploy_widget", "provision_module"}
+    assert gated["install_connector"]({"replace": True}) and gated["install_connector"]({"on_existing_version": "allow"})
+    assert not gated["install_connector"]({"name": "virustotal"})
+    assert gated["deploy_widget"]({"path": "x", "bump": "none"}) and not gated["deploy_widget"]({"path": "x"})
+    assert gated["provision_module"]({"publish_only": True}) and not gated["provision_module"]({"module": "m"})
 
 
 def test_every_destructive_tool_is_mutating():
@@ -231,7 +246,7 @@ def test_destructive_schema_advertises_confirm():
         has_confirm = "confirm" in t.rendered_schema()["properties"]
         # A tool may gate itself on a count (bulk_update_records): its handler takes confirm.
         self_gated = "confirm" in inspect.signature(t.handler).parameters
-        assert has_confirm == (t.destructive or bool(t.confirm_when) or self_gated), t.name
+        assert has_confirm == (t.destructive or bool(t.confirm_when) or bool(t.high_impact_when) or self_gated), t.name
 
 
 def test_rendered_schema_does_not_mutate_the_spec():
@@ -334,6 +349,7 @@ def test_install_connector_from_hub_with_healthcheck(client):
     out = tools.dispatch(client, "install_connector", {"name": "virustotal", "confirm": True})
     assert client.connectors.installed == [("hub", "virustotal", None)]
     assert out["healthcheck"]["status"] == "Available"
+    assert out["installed_version"] == "2.0.0"  # read back from the box, not the request
 
 
 def test_install_connector_from_file(client):
@@ -342,6 +358,7 @@ def test_install_connector_from_file(client):
     )
     assert client.connectors.installed == [("file", "/tmp/custom-conn.tgz", True)]
     assert out["install"]["name"] == "custom-conn"
+    assert out["installed_version"] == "1.0.0"
     # a local bundle changed files under a same-named module: the workers are recycled
     assert client.connectors.republished == ["custom-conn"]
     assert out["republish"] == {"republished": "custom-conn"}
@@ -363,24 +380,15 @@ def test_install_connector_requires_name_or_path(client):
     assert out["error"]["type"] == "ValueError"
 
 
-def test_privileged_tools_require_confirm(client):
-    for name, args in (
-        ("install_connector", {"name": "virustotal"}),
-        (
-            "create_user",
-            {
-                "loginid": "x",
-                "password": "p",
-                "firstname": "F",
-                "lastname": "L",
-                "email": "x@example.com",
-                "roles": ["Application Administrator"],
-            },
-        ),
-    ):
-        out = tools.dispatch(client, name, args)
-        assert out["error"]["type"] == "confirmation_required", name
+def test_replacing_an_installed_connector_requires_confirm(client):
+    for args in ({"path": "/tmp/custom-conn.tgz", "replace": True},
+                 {"path": "/tmp/custom-conn.tgz", "on_existing_version": "allow"}):
+        out = tools.dispatch(client, "install_connector", args)
+        assert out["error"]["type"] == "confirmation_required", args
     assert client.connectors.installed == []
+    # a fresh install (the default bump_patch, or a Content Hub name) installs a new version beside the old
+    tools.dispatch(client, "install_connector", {"name": "virustotal"})
+    assert client.connectors.installed == [("hub", "virustotal", None)]
 
 
 _LAB_YAML = """
@@ -516,6 +524,7 @@ def test_install_connector_from_folder_packs_it(client, tmp_path):
     out = tools.dispatch(client, "install_connector", {"path": str(tmp_path), "confirm": True})
     assert client.connectors.installed == [("dir", str(tmp_path), False)]
     assert out["install"]["name"] == "custom-conn"
+    assert out["installed_version"] == "1.0.0"
     assert client.connectors.republished == ["custom-conn"]
 
 

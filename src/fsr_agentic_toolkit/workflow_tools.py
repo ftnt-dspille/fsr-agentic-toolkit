@@ -25,7 +25,7 @@ WORKFLOW_TIERS: dict[str, int] = {
     "debug_playbook_run": 1,
     "verify_write": 1,
     "survey_box": 1,
-    "provision_module": 3,
+    "provision_module": 2,  # creates and publishes a module; publish_only is high-impact per call
     "repair_playbook": 1,  # edits a playbook's YAML; pushing it is a separate confirmed call
     "investigate_alert": 1,
     "build_playbook": 1,  # checks a playbook's YAML; pushing it is a separate confirmed call
@@ -435,7 +435,7 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "(or pass picklists={name: [values]} to create it). check_only=true writes nothing, needs no confirm, and names the break "
         "(unpublished, role, team) and the fix. stage_only=true only stages the schema (no publish, no grant; "
         "no confirm). publish_only=true commits ALL staged schema changes appliance-wide (every staged change "
-        "ships at once; needs confirm=true).",
+        "ships at once, staged deletes included; needs confirm=true).",
         _obj({"module": {**_STR, "description": "Module type, lowercase_with_underscores (not for publish_only)."},
               "label": _STR, "plural": _STR,
               "fields": {"type": "array", "items": {"type": "object"},
@@ -458,7 +458,8 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "precheck": {"type": "boolean", "description": "publish_only: validate the playbooks before publishing (default true)."}}),
         _provision_module_tool,
         mutating=True,
-        destructive=True,
+        # publish_only commits every staged change, staged deletes included: that call needs confirm=true
+        high_impact_when=lambda args: args.get("publish_only") is True,
         read_only_when="check_only",
         low_impact_when="stage_only",
         workflow=True,

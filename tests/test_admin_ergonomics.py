@@ -55,20 +55,19 @@ def test_confirmation_required_carries_the_plan():
     assert "alerts" in err["message"] and "abc-1" in err["message"]
 
 
-def test_create_user_without_confirm_names_the_roles_and_teams():
-    out = tools.dispatch(_Client(), "create_user", {
-        "loginid": "example.user", "firstname": "P", "lastname": "F", "email": "p@example.com",
-        "roles": ["Read-Only User"], "teams": ["SOC Team"]})
-    plan = out["error"]["plan"]
-    assert plan["target"]["loginid"] == "example.user"
-    assert plan["arguments"]["teams"] == ["SOC Team"]
+def test_create_user_is_a_plain_write_not_a_destructive_one():
+    spec = tools.REGISTRY["create_user"]
+    assert spec.mutating and not spec.destructive and spec.high_impact_when is None
+    assert tools._policy_refusal(spec, {"loginid": "example.user", "roles": ["Read-Only User"],
+                                        "teams": ["SOC Team"]}) is None
 
 
-def test_provision_check_only_needs_no_confirm():
+def test_provision_creates_need_no_confirm_but_publish_only_does():
     spec = tools.REGISTRY["provision_module"]
     assert spec.read_only_when == "check_only"
     assert tools._policy_refusal(spec, {"module": "heists", "check_only": True}) is None
-    refused = tools._policy_refusal(spec, {"module": "heists"})
+    assert tools._policy_refusal(spec, {"module": "heists"}) is None
+    refused = tools._policy_refusal(spec, {"publish_only": True})
     assert refused["error"]["type"] == "confirmation_required"
 
 

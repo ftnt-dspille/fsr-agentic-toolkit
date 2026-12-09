@@ -270,8 +270,8 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "Install a widget on the appliance: pass a widget folder (it is packed first) or a .tgz. "
         "Runs lint_widget first and uploads nothing that has a lint error (the findings come "
         "back instead). Then uploads, publishes and waits until the new version is live. Ships "
-        "executable code to the appliance, so it needs confirm=true and must never target a "
-        "customer or demo box. Follow with verify_widget.",
+        "executable code to the appliance and must never target a customer or demo box. With bump=none it can "
+        "overwrite an installed version in place, so that call needs confirm=true. Follow with verify_widget.",
         _obj({"path": {"type": "string", "description": "Widget folder or .tgz on this machine."},
               "replace": {"type": "boolean", "description": "Replace an existing same-version install (default true)."},
               "timeout": {"type": "number", "description": "Max seconds to wait for it to go live (default 60)."},
@@ -281,7 +281,9 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
              ["path"]),
         _h_deploy_widget,
         mutating=True,
-        destructive=True,
+        # auto (default) and patch/minor/major install a new version beside the old one; bump=none can replace
+        # an installed version of the same number, so that call is high-impact
+        high_impact_when=lambda args: args.get("bump") == "none" and args.get("replace", True) is True,
         group="widgets",
     ),
     ToolSpec(

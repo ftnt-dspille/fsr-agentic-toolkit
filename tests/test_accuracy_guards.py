@@ -207,11 +207,23 @@ def _bundle(tmp_path, version="1.0.0"):
     return str(path)
 
 
-def _conn_client(bumped=None):
+def _conn_client(bumped=None, box_versions=("0.9.0",)):
+    """A fake client whose box lists ``box_versions``; an install adds the version it actually put on the box
+    (the bumped one when pyfsr re-versioned the bundle, else the bundle's 1.0.0)."""
     calls = []
+    box = {"versions": list(box_versions)}
+
+    def install(path, **k):
+        calls.append(("install", k))
+        landed = bumped or "1.0.0"
+        box["versions"].append(landed)
+        return {"name": "dadjoke", "version": landed, **({"bumped": bumped} if bumped else {})}
+
     conns = SimpleNamespace(
-        install_from_file=lambda path, **k: calls.append(("install", k)) or {"name": "dadjoke", **(
-            {"bumped": bumped} if bumped else {})},
+        install_from_file=install,
+        clear_cache=lambda: None,
+        list_configured=lambda refresh=False: [
+            SimpleNamespace(name="dadjoke", version=v) for v in box["versions"]],
         republish=lambda name: calls.append(("republish", name)) or {"ok": True},
         healthcheck=lambda name: {"status": "Available"},
     )
@@ -223,6 +235,59 @@ def test_install_defaults_to_pyfsr_bumping_a_same_version_bundle(tmp_path):
     out = T.dispatch(c, "install_connector", {"path": _bundle(tmp_path), "confirm": True})
     assert calls[0][1]["on_existing_version"] == "bump_patch"
     assert out["installed_version"] == "1.0.1" and "1.0.1" in out["note"]
+
+
+def test_installed_version_is_read_back_even_when_pyfsr_reports_no_bump(tmp_path):
+    c, _calls = _conn_client(bumped=None)
+    out = T.dispatch(c, "install_connector", {"path": _bundle(tmp_path), "confirm": True})
+    assert out["installed_version"] == "1.0.0" and "note" not in out
+
+
+def test_installed_version_is_what_the_box_lists_even_when_it_bumped_silently(tmp_path):
+    # The box puts 1.0.1 on the appliance while pyfsr reports nothing: the read-back is the truth.
+    box = ["1.0.0"]
+    conns = SimpleNamespace(
+        install_from_file=lambda path, **k: box.append("1.0.1") or {"name": "dadjoke"},
+        clear_cache=lambda: None,
+        list_configured=lambda refresh=False: [SimpleNamespace(name="dadjoke", version=v) for v in box],
+        republish=lambda name: {"ok": True},
+        healthcheck=lambda name: {"status": "Available"},
+    )
+    out = T.dispatch(SimpleNamespace(connectors=conns), "install_connector",
+                     {"path": _bundle(tmp_path, version="1.0.0"), "confirm": True, "replace": True})
+    assert out["installed_version"] == "1.0.1" and "note" not in out
+
+
+def test_replacing_the_same_version_reports_that_version(tmp_path):
+    box = ["1.0.0"]
+    conns = SimpleNamespace(
+        install_from_file=lambda path, **k: {"name": "dadjoke"},  # replace in place: nothing new listed
+        clear_cache=lambda: None,
+        list_configured=lambda refresh=False: [SimpleNamespace(name="dadjoke", version=v) for v in box],
+        republish=lambda name: {"ok": True},
+        healthcheck=lambda name: {"status": "Available"},
+    )
+    out = T.dispatch(SimpleNamespace(connectors=conns), "install_connector",
+                     {"path": _bundle(tmp_path, version="1.0.0"), "replace": True, "confirm": True,
+                      "on_existing_version": "allow"})
+    assert out["installed_version"] == "1.0.0"
+
+
+def test_a_failed_read_back_reports_null_and_the_reason_not_an_error(tmp_path):
+    def unreadable(refresh=False):
+        raise RuntimeError("listing unavailable")
+
+    conns = SimpleNamespace(
+        install_from_file=lambda path, **k: {"name": "dadjoke"},
+        clear_cache=lambda: None,
+        list_configured=unreadable,
+        republish=lambda name: {"ok": True},
+        healthcheck=lambda name: {"status": "Available"},
+    )
+    out = T.dispatch(SimpleNamespace(connectors=conns), "install_connector",
+                     {"path": _bundle(tmp_path), "confirm": True})
+    assert "error" not in out
+    assert out["installed_version"] is None and "installed_version_error" in out
 
 
 def test_allow_reinstalls_in_place_then_recycles_the_workers(tmp_path):

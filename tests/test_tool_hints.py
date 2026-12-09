@@ -118,3 +118,39 @@ def test_connector_check_reads_and_scaffold_writes():
     assert tools["build_connector"].annotations.read_only_hint is True
     assert "scaffold" not in tools["build_connector"].input_schema["properties"]
     assert tools["scaffold_connector"].annotations.read_only_hint is False
+
+
+def test_open_world_is_set_per_tool_for_connector_and_outside_reaching_tools():
+    from fsr_agentic_toolkit.verbs.hints import tool_hints
+
+    for name in ("run_connector_operation", "lookup_connector_operation", "healthcheck_connector",
+                 "call_registered_mcp_tool", "list_registered_mcp_tools", "install_connector",
+                 "setup_connector", "search_content_hub", "run_playbook", "run_fortiai_investigation"):
+        assert tool_hints(name)["open_world_hint"] is True, name
+    # box-only reads and writes, and local-file work, do not reach outside
+    for name in ("list_modules", "find_records", "get_record", "create_record", "delete_record",
+                 "update_dashboard", "scaffold_connector", "build_connector", "run_read_command", "whoami"):
+        assert tool_hints(name)["open_world_hint"] is False, name
+    assert tool_hints("list_instances")["open_world_hint"] is False
+
+
+def test_every_open_world_name_is_a_registered_tool():
+    from fsr_agentic_toolkit.verbs.hints import OPEN_WORLD_TOOLS
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY
+
+    assert OPEN_WORLD_TOOLS <= set(REGISTRY)
+
+
+def test_destructive_hint_is_true_only_for_deletes_and_high_impact_calls():
+    from fsr_agentic_toolkit.verbs.hints import tool_hints
+
+    assert tool_hints("delete_record")["destructive_hint"] is True
+    assert tool_hints("terminate_playbook_run")["destructive_hint"] is True
+    # a plain create, grant, publish or resume is a write that is not destructive
+    for name in ("create_user", "answer_input", "update_view_layout", "create_record"):
+        assert tool_hints(name)["destructive_hint"] is False, name
+    # can destroy state with some arguments, so the hint says so and the gate asks for confirm
+    assert tool_hints("install_connector")["destructive_hint"] is True
+    assert tool_hints("deploy_widget")["destructive_hint"] is True
+    # publish_only commits every staged change, staged deletes included
+    assert tool_hints("provision_module")["destructive_hint"] is True

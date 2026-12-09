@@ -30,7 +30,7 @@ hidden from its model until the host opts in.
 | `investigate_alert` | read | Alert evidence, indicators, and the enrichment lookups available |
 | `run_playbook_yaml` | write | Gate, publish, trigger, wait and read back a playbook from its YAML in one call; a failed run returns with its diagnosis; `cleanup=true` removes only what the call created |
 | `setup_connector` | write | Install, configure and healthcheck a connector. Secrets are passed as references (`{"env": "FSR_SECRET_<CONNECTOR>__<FIELD>"}`, usable only for that connector), never as values, and the result never contains one. `install=true` also needs `confirm_install=true` |
-| `provision_module` | write, confirm | Create, publish, grant roles, then prove read and create work (`stage_only` and `publish_only` are its two smaller modes) |
+| `provision_module` | write (`publish_only` needs confirm) | Create, publish, grant roles, then prove read and create work (`stage_only` and `publish_only` are its two smaller modes) |
 
 Each one returns a `WorkflowResult`: findings with evidence ids, unknowns, next
 steps with their tier, and an id that a follow-up workflow can take.
@@ -96,7 +96,7 @@ server advertises:
 
 1. **Tool hints.** Every tool is advertised with `readOnlyHint` / `destructiveHint`, derived
    from its tier in the registry. A client uses them to decide what may run without asking.
-2. **`confirm: true`.** Destructive tools also refuse to run without it, so a call that was
+2. **`confirm: true`.** Destructive and high-impact calls refuse to run without it, so a call that was
    never meant to be destructive cannot become one by accident.
 3. **Claude Code rules.** `fsr-agentic-toolkit permissions` prints (or `--write PATH` merges)
    `allow` rules for every read and `ask` rules for every write, generated from the tool

@@ -38,9 +38,10 @@ to remove.
   `sleep`/poll around a publish.
 - **Cite evidence.** Results carry `findings` and `evidence`; separate what was
   verified from what was assumed, and name the evidence for a claim.
-- **Confirm high-impact calls.** Destructive or privileged tools (`provision_module`,
-  `publish_only`, deletes, `create_user`, `install_connector`) need `confirm: true`. Tell
-  the user exactly what will change before you set it.
+- **Confirm high-impact calls.** Deletes, `terminate_playbook_run`, arbitrary appliance commands,
+  `provision_module` with `publish_only` (commits every staged change), `install_connector` over an
+  installed version (`replace` or `on_existing_version="allow"`) and `deploy_widget` with `bump="none"`
+  need `confirm: true`. Tell the user exactly what will change before you set it.
 
 ## The low-level surface
 

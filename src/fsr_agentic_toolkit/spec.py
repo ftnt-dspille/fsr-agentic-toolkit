@@ -16,12 +16,15 @@ class ToolSpec:
     live client and returns a JSON-serializable result.
 
     ``mutating`` marks a tool that writes to the appliance (create/update/run/
-    schedule); ``destructive`` marks the subset that removes state, irreversibly
-    commits it, or raises privilege (delete/publish, plus install_connector --
-    it ships executable code -- and create_user -- it grants roles). The safety
-    gate in :func:`dispatch` reads these: ``FSR_MCP_READONLY=1`` refuses every
-    mutating tool, and a destructive tool always requires ``confirm: true`` in
-    its arguments. A destructive tool is always also mutating (enforced in tests).
+    schedule/publish/grant); ``destructive`` marks the subset that deletes state or
+    irreversibly replaces it (delete_*, terminate, arbitrary shell). Creates, updates,
+    publishes and grants are mutating but not destructive. A call that is high-impact
+    only with certain arguments (install_connector with replace=true, deploy_widget
+    with bump=none, provision_module with publish_only=true) sets ``high_impact_when``
+    instead. The safety gate in :func:`dispatch` reads these: ``FSR_MCP_READONLY=1``
+    refuses every mutating tool, and a high-impact call requires ``confirm: true`` in
+    its arguments (see :meth:`high_impact_call`). A destructive tool is always also
+    mutating (enforced in tests).
 
     ``workflow`` marks a higher-level, evidence-backed verb that does a whole job
     end to end (provision_module, orient, debug_run, ...). ``advanced`` marks a
@@ -51,6 +54,10 @@ class ToolSpec:
     #: Name of a boolean argument that, when true, makes an otherwise ordinary call
     #: high-impact (setup_connector's delete): it then needs confirm=true like a destructive tool.
     confirm_when: str | None = None
+    #: A test on the call's arguments that makes an otherwise ordinary (non-destructive) call high-impact:
+    #: it then needs confirm=true like a destructive tool. The advertised destructive hint is true for such
+    #: a tool, since one of its calls can destroy state.
+    high_impact_when: Callable[[dict[str, Any]], bool] | None = None
     #: Name of a boolean argument that, when true, makes a destructive tool a staged-only write that
     #: needs no confirm (provision_module's stage_only: schema is staged, nothing is published).
     low_impact_when: str | None = None
@@ -111,6 +118,13 @@ class ToolSpec:
         and tier 3 needs ``confirm: true`` here (an approval card on-box)."""
         return 3 if self.destructive else 2 if self.mutating else 1
 
+    def high_impact_call(self, arguments: dict[str, Any]) -> bool:
+        """True when this call needs confirm=true: a destructive tool, a ``confirm_when`` flag set, or a
+        ``high_impact_when`` test that matches the arguments."""
+        if self.destructive or (self.confirm_when and arguments.get(self.confirm_when) is True):
+            return True
+        return bool(self.high_impact_when and self.high_impact_when(arguments))
+
     def rendered_schema(self) -> dict[str, Any]:
         """The input schema as an agent should see it (``confirm``/``offset`` injected)."""
         schema = dict(self.input_schema)
@@ -122,7 +136,7 @@ class ToolSpec:
                 "truncated result gives to read the rest.",
             }
         schema["properties"] = props
-        if not (self.destructive or self.confirm_when):
+        if not (self.destructive or self.confirm_when or self.high_impact_when):
             return schema
         props["confirm"] = {
             "type": "boolean",
