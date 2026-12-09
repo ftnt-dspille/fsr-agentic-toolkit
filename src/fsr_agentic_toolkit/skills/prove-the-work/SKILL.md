@@ -36,6 +36,15 @@ what you inferred, and say what you could not check. A gap is a finding.
   workflow tool that covers it. Without one, use pyfsr's own method for it, not `client.get`,
   `client.post` or `requests` on a hand-built path. A hand-made call can fail for reasons the
   product path never hits, and then you end up debugging the probe instead of the box.
+- **A missing method is a gap to report, not an API to reverse-engineer.** pyfsr covers users,
+  API keys, connectors, records and playbooks: search it with `pyfsr api find <task in words>`
+  (then `pyfsr api show <path>`). When neither a workflow tool nor a pyfsr method
+  does the job, stop and say which one is missing. Never search the web app's JavaScript for
+  endpoints, reuse a browser session token or cookie, or change the User-Agent to get past a
+  gateway: a 403 there is the answer.
+- **Do not create credentials you were not asked for.** Creating, replacing or rotating an API key,
+  user, OAuth client or token is the user's decision unless the task names that exact action.
+  If a secret you need is not available, say so and ask.
 - **Two failures on the same error: stop and change approach.** Before digging into internals
   (databases, compiled modules, config files), re-run the check through the workflow tool. If that
   also fails, report the error with the evidence and ask.

@@ -326,6 +326,10 @@ Principles:
 - Working on a connector or widget folder: read and edit its files with your own file tools
   (read, edit, write), not shell loops, cat chains, sed or heredocs; keep the shell for the
   folder's own commands (npm install, npm test, npx jest). A locked-down session refuses the rest.
+- No workflow tool for a task: search pyfsr (`pyfsr api find <words>`); no method either: report the gap. Never reverse-engineer the
+  product's API (its web app's JavaScript, a browser session token, a changed User-Agent).
+- Never create, replace or rotate an API key, user or token unless the user asked for that exact
+  action; if a needed secret is missing, say so and ask.
 - Prefer ONE workflow call over reconstructing the same steps from primitives. The
   workflows handle publish-settle, retries, grants and read-back; never add your own
   sleep/poll around a publish.
