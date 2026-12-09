@@ -884,6 +884,19 @@ def _h_resolve_picklist(client, *, value, picklist=None, module=None, field=None
 _CONNECTOR_LIST_FIELDS = ("name", "label", "version", "category", "active", "config_count")
 
 
+def _h_search_content_hub(client, *, search: str = "", limit: int = 20) -> Any:
+    """Connectors the box's Content Hub offers: one line each, name first (the name install_connector takes)."""
+    rows = client.content_hub.search_available_connectors(search, limit=int(limit or 20))
+    out = []
+    for r in rows:
+        d = dict(r) if not hasattr(r, "model_dump") else r.model_dump()
+        line = f"{d.get('name')} -- {d.get('label')} v{d.get('version')}"
+        if d.get("installed"):
+            line += " [installed]"
+        out.append(line)
+    return {"connectors": out, "note": "install with install_connector(name=<name>, version=<version>)"}
+
+
 def _h_list_connectors(client, *, match=None, limit=None) -> Any:
     """List configured connectors as one compact line each.
 
@@ -3074,6 +3087,18 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_add_comment,
         mutating=True,
+    ),
+    ToolSpec(
+        "search_content_hub",
+        "Find connectors the box's Content Hub offers, installed or not, with the version each would install. "
+        "Read only. Use it before install_connector to say which connector and version you will install.",
+        _obj(
+            {
+                "search": {"type": "string", "description": "Text in the connector's name, label or description."},
+                "limit": _LIMIT,
+            }
+        ),
+        _h_search_content_hub,
     ),
     ToolSpec(
         "list_connectors",
