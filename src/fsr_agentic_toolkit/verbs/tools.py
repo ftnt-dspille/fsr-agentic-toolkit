@@ -47,6 +47,7 @@ from pyfsr.exceptions import (
     PicklistResolutionError,
     UnsupportedAuthOperationError,
 )
+from pyfsr.exceptions import PermissionError as FortiSOARPermissionError
 from pyfsr.projection import project, to_jsonable
 
 # --------------------------------------------------------------------------- spec
@@ -676,6 +677,41 @@ def _prepare_write(client, module, data, *, op: str = "create") -> tuple[Any, li
     return prepare(data, op=op), list(getattr(records, "last_conversions", []))
 
 
+#: Said on a write whose picklist values were sent as given because the caller cannot read the catalog.
+PICKLIST_UNREADABLE_NOTE = (
+    "picklist values were sent as given: this key cannot read the module's picklist bindings or the picklist "
+    "catalog, so friendly values are not mapped. Pass picklist IRIs (/api/3/picklists/<uuid>) for picklist "
+    "fields, or grant the role read on the picklist catalog"
+)
+
+
+def _picklists_readable(client, module: str) -> bool:
+    """Whether this caller can read what friendly picklist values resolve against.
+
+    Default resolution needs the module's published schema (its picklist bindings) and the picklist catalog.
+    A role-limited API key is refused both (live: model_metadatas, picklist_names and picklists are all 403),
+    and pyfsr's fallback to the staging listing is refused too, so the write died on a metadata read the caller
+    never asked for. A refusal here means "send values as given", not "fail".
+    """
+    schema = getattr(client, "schema", None)
+    catalog = getattr(client, "picklists", None)
+    try:
+        if schema is not None:
+            schema.get(module)
+        if catalog is not None:
+            catalog.list()
+    except FortiSOARPermissionError:
+        return False
+    return True
+
+
+def _write_picklist_mode(client, module: str, resolve_picklists: bool) -> tuple[bool, str | None]:
+    """``(resolve_picklists, note)`` for a write: the caller's choice, unless the catalog is unreadable."""
+    if not resolve_picklists or _picklists_readable(client, module):
+        return resolve_picklists, None
+    return False, PICKLIST_UNREADABLE_NOTE
+
+
 def _write_result(rec, data, client=None, module=None, converted=None) -> Any:
     """Compact write confirmation: identity summary + the fields the caller sent.
 
@@ -737,17 +773,26 @@ def _not_stored(sent: dict, stored: dict) -> dict[str, Any]:
 
 
 def _h_create_record(client, *, module, data, resolve_picklists=True, strict_picklists=True) -> Any:
+    resolve_picklists, note = _write_picklist_mode(client, module, resolve_picklists)
     data, converted = _prepare_write(client, module, data)
     rec = client.records(module).create(data, resolve_picklists=resolve_picklists, strict_picklists=strict_picklists)
-    return _write_result(rec, data, client, module, converted)
+    return _with_picklist_note(_write_result(rec, data, client, module, converted), note)
 
 
 def _h_update_record(client, *, module, ref, data, resolve_picklists=True, strict_picklists=True) -> Any:
+    resolve_picklists, note = _write_picklist_mode(client, module, resolve_picklists)
     data, converted = _prepare_write(client, module, data, op="update")
     rec = client.records(module).update(
         ref, data, resolve_picklists=resolve_picklists, strict_picklists=strict_picklists
     )
-    return _write_result(rec, data, client, module, converted)
+    return _with_picklist_note(_write_result(rec, data, client, module, converted), note)
+
+
+def _with_picklist_note(out: Any, note: str | None) -> Any:
+    """Attach the sent-as-given note to a write's result, when the caller could not resolve picklists."""
+    if note and isinstance(out, dict):
+        out["picklists"] = note
+    return out
 
 
 def _h_delete_record(client, *, module, ref, hard=False) -> Any:
@@ -1476,6 +1521,15 @@ def _h_whoami(client) -> Any:
     out["auth_mode"] = user.auth_mode
     out["user"] = {k: v for k, v in to_jsonable(user).items() if k != "auth_mode"}
     out["roles"] = caller_roles(client)  # the role names; None when the principal has no People record
+    if user.auth_mode == "api_key":
+        # The box does not show a key its own role names (roles, teams and people are admin-only to a
+        # role-limited key), so say so and report what it does show: the key's effective module access.
+        out["roles_note"] = ("an API key cannot read its own role names on this box; module_access is the "
+                             "key's effective access per module, as the box reports it")
+        try:
+            out["module_access"] = client.get("/api/3/actors/current").get("@permissions")
+        except Exception as exc:  # noqa: BLE001 - access is garnish on the identity read
+            out["module_access_error"] = str(exc)
     try:
         out["version"] = client.version()
     except Exception as exc:  # noqa: BLE001 - version is best-effort garnish

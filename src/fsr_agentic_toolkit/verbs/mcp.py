@@ -208,18 +208,47 @@ def _mcp_tools(registry: Any | None = None) -> list[Any]:
     return tools
 
 
-def _text_content(obj: Any, *, tool: str | None = None) -> list[Any]:
+class ToolContent(list):
+    """The MCP content blocks of one tool result, plus whether the result is a failure.
+
+    A list subclass so existing callers keep treating it as the content list; ``is_error`` is what
+    :func:`call_result` turns into the MCP ``isError`` flag.
+    """
+
+    is_error: bool = False
+
+
+def _is_error_payload(obj: Any) -> bool:
+    """True for a refusal or failure envelope: ``{"error": {...}}`` (see :func:`tools.dispatch`)."""
+    return isinstance(obj, dict) and isinstance(obj.get("error"), dict) and bool(obj["error"])
+
+
+def _text_content(obj: Any, *, tool: str | None = None) -> ToolContent:
     """Wrap a JSON-able object as size-capped MCP text content.
 
     A named connector-operation listing is the answer the agent asked for, and the tool itself already
-    pages it to fit ``_NAMED_OPS_TOOL_CAP``; the transport must not cut it below that floor."""
+    pages it to fit ``_NAMED_OPS_TOOL_CAP``; the transport must not cut it below that floor.
+    An ``{"error": {...}}`` envelope is marked so :func:`call_result` sets ``isError``."""
     from mcp import types
 
     from .tools import _NAMED_OPS_TOOL_CAP
 
     cap = max(MAX_TOOL_OUTPUT_CHARS, _NAMED_OPS_TOOL_CAP) if tool == "list_connector_operations" else MAX_TOOL_OUTPUT_CHARS
     text = _cap_output(json.dumps(obj, indent=2, default=str), cap)
-    return [types.TextContent(type="text", text=text)]
+    content = ToolContent([types.TextContent(type="text", text=text)])
+    content.is_error = _is_error_payload(obj)
+    return content
+
+
+def call_result(content: list[Any]) -> Any:
+    """The MCP ``CallToolResult`` for one tool call: ``isError`` is set for a refusal or failure.
+
+    Every transport (stdio, HTTP, the hosted server) goes through here, so a refused write is never
+    reported to the client as a success.
+    """
+    from mcp import types
+
+    return types.CallToolResult(content=list(content), isError=bool(getattr(content, "is_error", False)))
 
 
 def _call(client: FortiSOAR, name: str, arguments: dict[str, Any] | None, *, multi: bool = False) -> list[Any]:
@@ -338,7 +367,7 @@ def build_server(target: Any) -> Server:
         # lock keeps them one at a time, as they were on the loop: workflows bind a process-wide
         # live client, so two concurrent calls to different instances must not interleave.
         content = await asyncio.to_thread(_route_call_serialized, registry, params.name, params.arguments)
-        return types.CallToolResult(content=content)
+        return call_result(content)
 
     try:
         return Server(SERVER_NAME, instructions=OPERATING_GUIDE,
