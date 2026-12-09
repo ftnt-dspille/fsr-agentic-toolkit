@@ -1172,6 +1172,27 @@ def _refuse_missing_required(meta: dict, connector: str, operation: str, params)
         )
 
 
+def _h_find_pyfsr_method(client, *, task, limit=8) -> Any:
+    """Offline search of pyfsr's own methods; needs no box (``client`` unused)."""
+    try:
+        from pyfsr.api_index import search
+    except ImportError:
+        return {"error": "this pyfsr has no method search: upgrade pyfsr (>=0.38.9)"}
+    hits = search(task, limit=max(1, min(int(limit or 8), 20)))
+    weak = not hits or hits[0].weak
+    return {
+        "task": task,
+        "strong_match": not weak,
+        "next_action": (
+            "No pyfsr method fits: report the gap to the user. Do not build the HTTP call by hand, "
+            "reuse a browser token, or read the web app's code for endpoints."
+            if weak else "Call the best fit through pyfsr; read its full doc with the signature shown."
+        ),
+        "methods": [{"path": h.method.path, "signature": h.method.signature, "summary": h.method.summary}
+                    for h in hits],
+    }
+
+
 def _h_lookup_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
     """A read-only connector operation, advertised read-only so the client does not ask for approval.
 
@@ -3328,6 +3349,20 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_run_connector_operation,
         mutating=True,
+    ),
+    ToolSpec(
+        "find_pyfsr_method",
+        "Find the pyfsr method for a FortiSOAR task in plain words (e.g. 'create an api key', 'hard "
+        "delete a record'). Use it when no workflow tool here covers the task, BEFORE writing any "
+        "HTTP call yourself. strong_match=false means pyfsr has no method: report the gap.",
+        _obj(
+            {
+                "task": {"type": "string", "description": "The task in plain words."},
+                "limit": {"type": "integer", "description": "Most methods to return (default 8, max 20)."},
+            },
+            ["task"],
+        ),
+        _h_find_pyfsr_method,
     ),
     ToolSpec(
         "lookup_connector_operation",
