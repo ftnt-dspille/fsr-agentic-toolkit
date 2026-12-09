@@ -1,4 +1,5 @@
 """A manual_input gate's form fields (its comment textarea) show in pending_inputs, and answer_input takes them."""
+
 from types import SimpleNamespace
 
 import pytest
@@ -7,12 +8,26 @@ from fsr_agentic_toolkit.verbs import diagnosis_tools as D
 from fsr_agentic_toolkit.verbs.tools import dispatch
 
 PROMPT = {
-    "id": 31, "workflow": 1001, "step_id": 77001, "is_approval": True,
-    "input": {"schema": {"title": "Approve?", "description": "d", "inputVariables": [
-        {"name": "comment", "label": "Comment", "formType": "textarea", "required": False},
-        {"name": "ticket", "label": "Ticket", "formType": "text", "required": True}]}},
-    "response_mapping": {"options": [{"option": "Approve", "step_iri": "/api/3/workflow_steps/a", "primary": True},
-                                     {"option": "Reject", "step_iri": "/api/3/workflow_steps/r"}]},
+    "id": 31,
+    "workflow": 1001,
+    "step_id": 77001,
+    "is_approval": True,
+    "input": {
+        "schema": {
+            "title": "Approve?",
+            "description": "d",
+            "inputVariables": [
+                {"name": "comment", "label": "Comment", "formType": "textarea", "required": False},
+                {"name": "ticket", "label": "Ticket", "formType": "text", "required": True},
+            ],
+        }
+    },
+    "response_mapping": {
+        "options": [
+            {"option": "Approve", "step_iri": "/api/3/workflow_steps/a", "primary": True},
+            {"option": "Reject", "step_iri": "/api/3/workflow_steps/r"},
+        ]
+    },
 }
 
 
@@ -64,24 +79,31 @@ def test_pending_inputs_lists_the_comment_field():
 
 def test_answer_input_passes_declared_fields_through():
     client, mi = _client()
-    out = dispatch(client, "answer_input", {"input_id": 31, "option": "Approve", "confirm": True,
-                                            "inputs": {"comment": "ok", "ticket": "INC-1"}})
+    out = dispatch(
+        client,
+        "answer_input",
+        {"input_id": 31, "option": "Approve", "confirm": True, "inputs": {"comment": "ok", "ticket": "INC-1"}},
+    )
     assert mi.answers and mi.answers[0]["inputs"] == {"comment": "ok", "ticket": "INC-1"}
     assert out["fields"] == ["comment", "ticket"]
 
 
 def test_answer_input_refuses_an_unknown_field_and_names_the_real_ones():
     client, mi = _client()
-    out = dispatch(client, "answer_input", {"input_id": 31, "option": "Approve", "confirm": True,
-                                            "inputs": {"notes": "x", "ticket": "1"}})
+    out = dispatch(
+        client,
+        "answer_input",
+        {"input_id": 31, "option": "Approve", "confirm": True, "inputs": {"notes": "x", "ticket": "1"}},
+    )
     assert "has no field(s) ['notes']" in out["error"]["message"] and "comment" in out["error"]["message"]
     assert mi.answers == []
 
 
 def test_answer_input_requires_a_required_field():
     client, mi = _client()
-    out = dispatch(client, "answer_input", {"input_id": 31, "option": "Approve", "confirm": True,
-                                            "inputs": {"comment": "only"}})
+    out = dispatch(
+        client, "answer_input", {"input_id": 31, "option": "Approve", "confirm": True, "inputs": {"comment": "only"}}
+    )
     assert "required field(s) ['ticket']" in out["error"]["message"]
     assert mi.answers == []
 
@@ -89,8 +111,9 @@ def test_answer_input_requires_a_required_field():
 def test_answer_input_on_a_buttons_only_gate_refuses_inputs():
     bare = dict(PROMPT, input={"schema": {"title": "t", "inputVariables": []}})
     client, _ = _client(_Mi(bare))
-    out = dispatch(client, "answer_input", {"input_id": 31, "option": "Approve", "confirm": True,
-                                            "inputs": {"comment": "x"}})
+    out = dispatch(
+        client, "answer_input", {"input_id": 31, "option": "Approve", "confirm": True, "inputs": {"comment": "x"}}
+    )
     assert "this prompt has no form fields" in out["error"]["message"]
 
 
@@ -103,7 +126,8 @@ def test_answer_input_option_only_still_works_without_fields(option):
 
 
 def test_run_playbook_reports_a_bare_start_as_manual_with_its_designer_type():
-    from tests.test_diagnosis_tools import _definition, _RunPb
+    from test_diagnosis_tools import _definition, _RunPb
+
     pb = _RunPb(_definition("cybersponse.abstract_trigger", route=None))
     out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook", {"playbook": "P", "wait": False})
     assert out["trigger"] == "manual" and out["trigger_step"] == "cybersponse.abstract_trigger"
