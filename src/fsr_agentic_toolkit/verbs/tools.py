@@ -886,7 +886,9 @@ def _drop_live_read_caches(client) -> None:
     server) would keep answering with the values from before an edit made elsewhere (a value deleted in the UI
     still listed, a new one missing), so a read of the box's picklists or module fields drops those caches first.
     """
-    for api in (getattr(client, "picklists", None), getattr(client, "modules", None)):
+    # connectors: the configured-connector listing names each configuration's id and which one is the default; a
+    # configuration removed or re-made since (a re-run's setup) left calls going to an id the box no longer has (INTEGRATION-12).
+    for api in (getattr(client, "picklists", None), getattr(client, "modules", None), getattr(client, "connectors", None)):
         clear = getattr(api, "clear_cache", None)
         if callable(clear):
             clear()
@@ -1017,6 +1019,7 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
         }
     operation = min(ready)
     try:
+        _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
         res = client.connectors.execute(connector, operation, params={}, config=config_id)
     except Exception as e:  # noqa: BLE001 -- the failure IS the answer: an unreachable server
         return {"performed": True, "operation": operation, "reachable": False, "error": str(e)[:500]}
@@ -1123,6 +1126,7 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     # A required input left out reaches the box as "Invalid params" with no name; name it here instead.
     _refuse_missing_required(meta, connector, operation, params)
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
+    _drop_live_read_caches(client)  # a configuration made or removed since the last call must not resolve to a stale id
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out
 
@@ -1188,6 +1192,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
             }
         }
     _refuse_missing_required(meta, connector, operation, params)
+    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
     out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
     return _project_fields(out, fields) if fields else out
 
@@ -1199,10 +1204,12 @@ _AGENT_CONNECTOR = "connector-fsr-soc-assistant"
 
 
 def _h_list_agent_sessions(client, *, limit=50, connector=_AGENT_CONNECTOR) -> Any:
+    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
     return to_jsonable(client.connectors.execute(connector, "list_sessions", params={"limit": limit}))
 
 
 def _h_get_agent_session(client, *, session_id, limit=200, connector=_AGENT_CONNECTOR) -> Any:
+    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
     return to_jsonable(
         client.connectors.execute(connector, "chat_history", params={"session_id": session_id, "limit": limit})
     )
