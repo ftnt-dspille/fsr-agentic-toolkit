@@ -47,6 +47,8 @@ def caller_roles(client: Any) -> list[str] | None:
     """
     try:
         ident = client.users.identify()
+        if getattr(ident, "auth_mode", None) == "api_key":
+            return None  # an API key has no People record; its role names are admin-only on the box
         person = ident.get("person_uuid") if hasattr(ident, "get") else getattr(ident, "person_uuid", None)
         if not person:
             return None
@@ -102,7 +104,7 @@ def module_access(client: Any, module: str, roles: list[str] | None) -> dict[str
 
 def denied_message(module: str, action: str, roles: list[str] | None) -> str:
     """The one sentence a 403 on a module becomes, naming the roles and the grant."""
-    who = ", ".join(roles) if roles else ("none" if roles == [] else "unknown: whoami cannot read them")
+    who = ", ".join(roles) if roles else ("none" if roles == [] else "unknown: the box does not show this login its roles")
     return (f"{module}: {action} denied for this user (roles: {who}); an admin grants it in "
             f"Settings > Roles (the role's module permissions) or with "
             f"roles.grant_module_permissions(role, module='{module}'), then retry")

@@ -411,7 +411,7 @@ def build_hosted_server(cfg: HostedConfig, registry: Any, audit: AuditLog) -> An
     from mcp.server.auth.middleware.auth_context import get_access_token
     from mcp.server.lowlevel import Server
 
-    from .mcp import _CALL_LOCK, OPERATING_GUIDE, SERVER_NAME
+    from .mcp import _CALL_LOCK, OPERATING_GUIDE, SERVER_NAME, call_result
 
     async def on_list_tools(ctx: Any, params: Any) -> Any:
         return types.ListToolsResult(tools=hosted_list_tools(cfg, get_access_token()))
@@ -423,7 +423,7 @@ def build_hosted_server(cfg: HostedConfig, registry: Any, audit: AuditLog) -> An
     async def on_call_tool(ctx: Any, params: Any) -> Any:
         token = get_access_token()      # read on the request's own context, before the worker thread
         content = await asyncio.to_thread(_serialized, token, params.name, params.arguments)
-        return types.CallToolResult(content=content)
+        return call_result(content)
 
     guide = OPERATING_GUIDE + ("\nThis server is shared: every call runs as the signed-in person, with their own "
                                "FortiSOAR rights. A refusal names what is missing; do not retry it another way.\n")
