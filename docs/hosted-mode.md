@@ -132,6 +132,49 @@ Each user needs an **Email** in FortiAuthenticator that is the same as their For
 Check: sign in once through any OAuth test client, or after step 5, then on FortiAuthenticator look at
 **Authentication** > **OAuth Service** > **OAuth Tokens**.
 
+### 1.6 A certificate agents trust
+
+Agents fetch the token from FortiAuthenticator themselves, so FortiAuthenticator's HTTPS certificate must be one the
+agents' machines trust, for the exact name (or IP address) they use. The built-in `Default-Server-Certificate`
+is not. With a company CA, issue a server certificate from it. In a lab, make a small CA:
+
+```
+openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj "/CN=Lab CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+  -addext "subjectKeyIdentifier=hash" -keyout lab-ca.key -out lab-ca.pem
+openssl req -newkey rsa:2048 -nodes -subj "/CN=fac.example.com" -keyout fac.key -out fac.csr
+printf 'subjectAltName=DNS:fac.example.com\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n%s\n%s\n' \
+  'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid,issuer' > ext.cnf
+openssl x509 -req -in fac.csr -CA lab-ca.pem -CAkey lab-ca.key -CAcreateserial -days 180 -extfile ext.cnf -out fac.crt
+cat fac.crt lab-ca.pem > fac-chain.crt
+```
+
+Use OpenSSL 3 (macOS's LibreSSL leaves out the key identifiers). The **Authority Key Identifier** is required:
+Python 3.13 and later refuse a certificate without it (`Missing Authority Key Identifier`), so the MCP server
+would not accept FortiAuthenticator.
+
+On FortiAuthenticator:
+
+1. **Certificate Management** > **End Entities** > **Local Services** > **Import**: type **Certificate and Private
+   Key**, name `fac_lab` (letters, digits, `.` and `_` only), certificate `fac-chain.crt`, key `fac.key`.
+   (FortiAuthenticator rejected a PKCS#12 file made by LibreSSL; separate files work.)
+2. **System** > **Administration** > **System Access**: **HTTPS certificate** `fac_lab` > **OK**.
+
+Then trust the CA:
+
+- **The MCP server:** `ca_file = "/config/idp-ca.pem"` in `hosted.toml` (that file is `lab-ca.pem`), with
+  `tls_verify` left on.
+- **Claude Code** and other Node-based agents: start them with `NODE_EXTRA_CA_CERTS=/path/to/lab-ca.pem`, or add
+  the CA to the machine's trust store.
+- **Browsers** (for the sign-in page): add the CA to the machine's trust store.
+
+Check: `curl --cacert lab-ca.pem https://fac.example.com/api/v1/oauth/.well-known/openid-configuration/` answers
+JSON, and the same command without `--cacert` fails with a certificate error.
+
+Anything between the agents and FortiAuthenticator that decrypts HTTPS (a reverse proxy, or a lab platform's HTTPS
+forward) shows its own certificate instead. Use a plain TCP forward, so the agent sees FortiAuthenticator's own
+certificate.
+
 ### What FortiAuthenticator gives the server
 
 Facts the configuration below relies on (FortiAuthenticator 6.6):
@@ -392,7 +435,8 @@ Use two people whose FortiSOAR roles differ, for example L1 (Read-Only User) and
 | Admin sign-in: redirect URI error | `https://mcp.example.com:8443/admin/callback` is not on the relying party | Add it |
 | Agent sign-in stops on "Application requires the following permissions" | consent page | Press **Authorize**, or tick **Skip authorization consent form** in the policy |
 | FortiAuthenticator: redirect URI error | the agent's callback is not in the relying party | Add the exact URL, with port and path |
-| Agent: `unable to verify the first certificate` after sign-in | the agent does not trust FortiAuthenticator's certificate (its token request failed) | Give FortiAuthenticator a certificate the agents' machines trust, for the name they use |
+| Agent: `unable to verify the first certificate` after sign-in | the agent does not trust FortiAuthenticator's certificate (its token request failed) | [Step 1.6](#16-a-certificate-agents-trust) |
+| Server: `CERTIFICATE_VERIFY_FAILED ... Missing Authority Key Identifier` | FortiAuthenticator's certificate has no Authority Key Identifier (Python 3.13+ is strict) | Reissue it with `authorityKeyIdentifier=keyid,issuer` ([step 1.6](#16-a-certificate-agents-trust)) |
 | Server log: `token refused: ... did not confirm the token for client ...` | the token was issued to another relying party, or it expired | Sign in again from the agent; check `client_id` |
 | Container exits: `IsADirectoryError: /config/hosted.toml` | a single-file mount whose source Docker could not see | Mount the `config/` folder, and check the Docker VM shares that path |
 | Agent says the server needs authentication but never opens a browser | headless runs (`claude -p`) do not start an OAuth sign-in | Sign in once from an interactive session; the token is reused |
@@ -416,5 +460,7 @@ registration need no client ID in the agents.
   links the two. This changes only if FortiSOAR accepts OAuth sign-ins itself.
 - Role changes reach a person's key within `refresh_seconds` (60). Sign-in answers from FortiAuthenticator are cached
   for 60 seconds too.
+- Keys outlive a server that is removed while running: they stay valid until `key_days` ends. Before retiring a
+  server, revoke its keys on the admin page (or delete the `mcp-*` API keys in FortiSOAR).
 - Revoked keys leave a revoked key user in FortiSOAR (it cannot delete them). One per person, reused, keeps that to a
   minimum.
