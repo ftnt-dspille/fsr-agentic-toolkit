@@ -81,8 +81,9 @@ def test_the_tools_are_registered_with_the_right_safety_flags():
     specs = {t.name: t for t in tools.enabled_tools()}
     for name in ("create_dashboard", "update_dashboard", "place_widget", "update_view_layout"):
         assert specs[name].mutating, name
-    for name in ("delete_dashboard", "update_view_layout"):
-        assert specs[name].destructive, name
+    assert specs["delete_dashboard"].destructive
+    # same actions as update_dashboard (mutating only): a tile removal is a layout edit, not a delete
+    assert not specs["update_view_layout"].destructive and not specs["update_dashboard"].destructive
     for name in ("list_dashboards", "get_dashboard", "read_dashboard_widget"):
         assert not specs[name].mutating, name
 

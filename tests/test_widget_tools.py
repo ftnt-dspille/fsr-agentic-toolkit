@@ -40,7 +40,8 @@ def test_the_three_tools_are_registered_with_the_right_tiers():
     assert not tools.REGISTRY["find_widgets"].mutating
     assert not tools.REGISTRY["verify_widget"].mutating
     d = tools.REGISTRY["deploy_widget"]
-    assert d.mutating and d.destructive  # ships code: confirm-gated like install_connector
+    # installs beside the old version by default, so a plain write; bump=none can overwrite, so that call is gated
+    assert d.mutating and not d.destructive and d.high_impact_when is not None
 
 
 def test_find_widgets_returns_compact_rows():
@@ -54,10 +55,10 @@ def test_deploy_requires_confirm_and_then_reports_live(tmp_path):
     w = tmp_path / "w"
     scaffold_widget_dir(w, "openAlertCount", "Open Alert Count")
     c = client()
-    refused = tools.dispatch(c, "deploy_widget", {"path": str(w)})
+    refused = tools.dispatch(c, "deploy_widget", {"path": str(w), "bump": "none"})
     assert refused["error"]["type"] == "confirmation_required"
     assert c.widgets.deployed is None
-    out = tools.dispatch(c, "deploy_widget", {"path": str(w), "confirm": True})
+    out = tools.dispatch(c, "deploy_widget", {"path": str(w), "bump": "none", "confirm": True})
     assert c.widgets.deployed[0] == str(w / "widget") and c.widgets.deployed[2] is True
     assert out["live"] is True and out["version"] == "1.0.1" and out["deployed"] is True
 

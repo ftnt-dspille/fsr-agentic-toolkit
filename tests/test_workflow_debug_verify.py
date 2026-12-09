@@ -237,7 +237,7 @@ def test_workflow_tools_register_into_the_framework_read_only():
     register_into_framework()
     for n in ("debug_playbook_run", "verify_write"):
         assert REGISTRY[n].tier == 1 and REGISTRY[n].confirm_mode == "auto"
-    assert REGISTRY["provision_module"].tier == 3
+    assert REGISTRY["provision_module"].tier == 2  # a create; publish_only is confirmed per call
     assert REGISTRY["provision_module"].confirm_mode == "approve"
 
 

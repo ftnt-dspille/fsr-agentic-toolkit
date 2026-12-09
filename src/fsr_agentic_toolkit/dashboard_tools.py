@@ -192,8 +192,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
               "actions": {"type": "array", "items": {"type": "object", "properties": {"action": {"type": "string"}},
                                                       "required": ["action"]}}}, ["template", "actions"]),
         _h_update_view_layout,
-        mutating=True,
-        destructive=True,
+        mutating=True,  # same actions as update_dashboard, which is mutating only: a tile removal is a layout edit
         group="dashboards",
     ),
 )

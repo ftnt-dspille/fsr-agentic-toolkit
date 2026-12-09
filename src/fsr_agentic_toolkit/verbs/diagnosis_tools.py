@@ -386,7 +386,7 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
 
 
 _PAUSE_HINT = ("the run is waiting on a person: ask the user which option to choose (show them the prompt and "
-               "options below), then call answer_input(input_id=<id>, option=<chosen>, confirm=true) and read the "
+               "options below), then call answer_input(input_id=<id>, option=<chosen>) and read the "
                "run back with get_playbook_run. Do not answer the gate without the user's choice.")
 
 
@@ -575,7 +575,7 @@ DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "answer_input",
         "Answer a waiting manual input or approval by its input id and an option (its label or its index), "
-        "which resumes the playbook. It acts as the caller: confirm only after the user has chosen the option.",
+        "which resumes the playbook. It acts as the caller: answer only after the user has chosen the option.",
         _obj({"input_id": {"type": "integer", "description": "The input id from list_pending_inputs."},
               "option": {**_STR, "description": "The option label (e.g. Approve) or its index (0-based)."},
               "inputs": {"type": "object", "description": "Values for the prompt's form fields, keyed by field name "
@@ -583,7 +583,6 @@ DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
                          "are refused; a required field must be given."}},
              ["input_id", "option"]),
         _h_answer_input,
-        mutating=True,
-        destructive=True,
+        mutating=True,  # resumes a run; it deletes and replaces nothing, so not destructive
     ),
 )

@@ -333,8 +333,10 @@ Principles:
   Do not repeat an identical call.
 - Results carry evidence and findings -- cite them, and separate what was verified
   from what was assumed.
-- High-impact tools (provision_module, publish_only, deletes) need confirm=true; tell the
-  user exactly what will change first.
+- High-impact calls need confirm=true: deletes, terminate_playbook_run, arbitrary appliance commands,
+  provision_module with publish_only (commits every staged change), install_connector over an installed
+  version (replace=true or on_existing_version=allow), deploy_widget with bump=none. Tell the user exactly
+  what will change first.
 - This server never exposes FortiSOAR's INTERNAL agent tool names (McpTaskCheck, McpTaskSubmit,
   ...); those belong to the box's own AI agents and are not callable here. For an AI investigation
   task, poll get_investigation_result(task_id=..., wait=true) -- it blocks up to its timeout
