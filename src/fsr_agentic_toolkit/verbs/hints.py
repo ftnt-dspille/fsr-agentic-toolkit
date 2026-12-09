@@ -37,13 +37,13 @@ OPEN_WORLD_TOOLS: frozenset[str] = frozenset({
 
 def tool_hints(name: str) -> dict[str, Any]:
     """``ToolAnnotations`` fields for a tool. Reads are read-only; writes are not, and are destructive when the
-    tool can delete or irreversibly replace state (a high-impact call that needs confirm counts as destructive
-    too). ``open_world_hint`` is per tool: see :data:`OPEN_WORLD_TOOLS`."""
+    tool can delete or irreversibly replace state (a tool that does so only on some calls, ``destructive_when``,
+    counts too). ``open_world_hint`` is per tool: see :data:`OPEN_WORLD_TOOLS`."""
     spec = REGISTRY.get(name)
     if spec is None:  # the list_instances meta-tool and anything unregistered: it only reads this server's config
         return {"read_only_hint": True, "open_world_hint": False}
     open_world = spec.name in OPEN_WORLD_TOOLS
     if not spec.mutating:
         return {"read_only_hint": True, "open_world_hint": open_world}
-    return {"read_only_hint": False, "destructive_hint": bool(spec.destructive or spec.high_impact_when),
+    return {"read_only_hint": False, "destructive_hint": bool(spec.destructive or spec.destructive_when),
             "idempotent_hint": False, "open_world_hint": open_world}

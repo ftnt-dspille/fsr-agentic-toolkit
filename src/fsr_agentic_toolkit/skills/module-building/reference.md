@@ -37,7 +37,7 @@ without the value. Do not make every field required to be safe.
 
 - Publish ships every staged schema change on the box, not only this module's.
 - provision_module refuses when other changes are staged. Report whose they are and let their owner publish.
-- `publish_only=true` commits all staged changes at once; it needs `confirm=true` and is for the owner of those changes.
+- `publish_only=true` commits all staged changes at once; it is destructive-hinted and is for the owner of those changes.
 
 ## Proof
 

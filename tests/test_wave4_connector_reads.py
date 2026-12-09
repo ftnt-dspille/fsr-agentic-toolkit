@@ -1,5 +1,5 @@
 """Connector reads: a read that names a write-looking noun (quarantine_hosts) or starts a log search task runs
-without confirm; a real write stays gated. A required input left out is named before the box is called."""
+as a read; a real write is advertised as one. A required input left out is named before the box is called."""
 from types import SimpleNamespace
 
 import pytest

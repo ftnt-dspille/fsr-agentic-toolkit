@@ -23,7 +23,7 @@ dispatch dict), and `connector.py` (a `Connector` subclass with `execute()` and
 2. Edit the files it flags and run `build_connector` again until it reports `answered`.
 3. `scan_connector_code(directory)` runs the code-safety scan on its own (no box, nothing
    executed). Use it when you want only that check, for example after a hand edit.
-4. Install with `install_connector(path=<the connector folder>, confirm=true)`: it packs the
+4. Install with `install_connector(path=<the connector folder>)`: it packs the
    folder and uploads it in one call (no packaging command, no copy). Then `setup_connector` and
    one real read. A clean `build_connector` is still runtime-unverified until a box runs it.
 
@@ -39,7 +39,7 @@ again, until it comes back `answered`.
 | --- | --- |
 | Start a new integration | `scaffold_connector(directory, ops=[...])`, then `build_connector(directory)` — a clean foundation, not a hand-rolled skeleton |
 | Fix / review an existing connector | `build_connector(directory)` — then edit what it flags and re-run |
-| Install + smoke-test on a box | `install_connector(path=<the folder>, confirm=true)` (packs, installs, recycles workers, healthchecks; bumps the version on reupload so you don't get a ghost connector) |
+| Install + smoke-test on a box | `install_connector(path=<the folder>)` (packs, installs, recycles workers, healthchecks; bumps the version on reupload so you don't get a ghost connector) |
 
 **Read and edit with your own file tools.** Open the files with your read tool (not a shell loop or `cat` chain) and
 change `info.json` and `operations.py` with your edit or write tool, never with a script run in the shell (python, sed, a heredoc): a reviewer can read

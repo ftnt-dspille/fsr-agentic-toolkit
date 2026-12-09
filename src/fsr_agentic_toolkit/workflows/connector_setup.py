@@ -161,7 +161,7 @@ def setup_connector(connector: str, *, config_name: str = "",
                     fields: dict | None = None, secrets: dict | None = None,
                     version: str = "", make_default: bool = False,
                     install: bool = False, check_only: bool = False,
-                    healthcheck: bool = True, confirm_install: bool = False,
+                    healthcheck: bool = True,
                     delete: bool = False, config_id: str = "", agent: str = "",
                     exist_ok: bool = True, autofill: bool = True, validate: bool = True) -> WorkflowResult:
     run = WorkflowRun("setup_connector")
@@ -173,11 +173,10 @@ def setup_connector(connector: str, *, config_name: str = "",
         return run.result("blocked")
     if delete:
         # Removes one named configuration and its saved credentials; the connector stays installed.
-        # The tool's confirm gate (confirm_when="delete") has already run.
         return _delete_configuration(run, client, connector, config_name or "Default")
     try:
         return _setup(run, redact, client, connector, config_name, fields, secrets,
-                      version, make_default, install, check_only, healthcheck, confirm_install,
+                      version, make_default, install, check_only, healthcheck,
                       config_id=config_id, agent=agent, exist_ok=exist_ok, autofill=autofill, validate=validate)
     except Exception as exc:  # noqa: BLE001 - never raise; never leak a value in the text
         run.unknown(redact(f"{type(exc).__name__}: {exc}"))
@@ -239,7 +238,7 @@ def _definition_has_schema(api: Any, connector: str, version: str) -> bool:
 
 def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, config_name: str,
            fields: dict, secrets: dict, version: str, make_default: bool, install: bool,
-           check_only: bool, healthcheck: bool, confirm_install: bool = False, *, config_id: str = "",
+           check_only: bool, healthcheck: bool, *, config_id: str = "",
            agent: str = "", exist_ok: bool = True, autofill: bool = True, validate: bool = True) -> WorkflowResult:
     api = client.connectors
 
@@ -256,13 +255,6 @@ def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, con
         if check_only:
             run.unknown(f"{connector!r} is not installed; check_only did not install it")
             return run.result("partial")
-        if not confirm_install:
-            # installing puts executable code on the appliance: confirm-gated like install_connector
-            run.unknown(f"installing {connector!r} runs third-party code on the box, so it needs "
-                        "confirm_install=true. Tell the user what will be installed, then call again.")
-            run.next(f"setup_connector(connector='{connector}', install=true, confirm_install=true, ...)",
-                     "install it after the user agrees", 2)
-            return run.result("blocked")
         try:
             api.install(connector, version=version or None, wait=True)
         except Exception as exc:  # noqa: BLE001

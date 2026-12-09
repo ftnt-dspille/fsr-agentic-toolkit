@@ -216,9 +216,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         print(_SNIPPETS[product](args))
     print(
         "\nsafety: add FSR_MCP_READONLY=1 to the env block for a read-only surface, "
-        "or FSR_MCP_ALLOW_TOOLS/FSR_MCP_DENY_TOOLS to narrow it. Destructive tools "
-        "always need confirm=true. Approval is left to the client: every tool is advertised "
-        "with read-only/destructive annotations, and the client asks the user from those. "
+        "or FSR_MCP_ALLOW_TOOLS/FSR_MCP_DENY_TOOLS to narrow it. Approval is left to the client: "
+        "every tool is advertised with read-only/destructive annotations, and the client asks the user from those. "
         "For Claude Code, `fsr-agentic-toolkit permissions` prints matching allow/ask rules."
     )
     from .verbs.mcp import OPERATING_GUIDE

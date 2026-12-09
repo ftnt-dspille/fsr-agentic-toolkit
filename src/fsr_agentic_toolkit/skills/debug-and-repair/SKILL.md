@@ -28,8 +28,8 @@ description: >-
   alone cannot decide that condition (e.g. `changed`); it is not a pass.
 - **A run is waiting** (`awaiting input`) -> `list_pending_inputs(run=<pk>)`, then
   `answer_input` with the user's chosen option, and `inputs={<field>: <value>}` for any form field the
-  gate lists (confirm only after they choose). A run whose playbook was deleted will never resume: cancel it
-  with `terminate_playbook_run(run_pk=<pk>, confirm=true)` after the user agrees.
+  gate lists (answer only after they choose). A run whose playbook was deleted will never resume: cancel it
+  with `terminate_playbook_run(run_pk=<pk>)` after the user agrees.
 - **It is making duplicates** -> `find_records(module=..., group_by=<key>, duplicates_only=true)` lists the key
   values that repeat with their record uuids. The key that repeats shows what the
   playbook or ingestion must match on before it creates a record.

@@ -1,4 +1,4 @@
-"""Safety gate + new agent tools: readonly/allow/deny policy, confirm gating,
+"""Safety gate + new agent tools: readonly/allow/deny policy, destructive hints,
 error enrichment, and the whoami/create_user/list_connector_operations/
 install_connector handlers. All offline (fake client, env monkeypatching)."""
 
@@ -126,15 +126,16 @@ def test_destructive_tools_are_exactly_the_documented_set():
     }
 
 
-def test_high_impact_calls_are_gated_per_call_not_by_name():
-    # Creates, grants, publishes and resumes are mutating only; the call is high-impact when its
-    # arguments say it overwrites or commits everything staged.
-    gated = {t.name: t.high_impact_when for t in tools.list_tools() if t.high_impact_when}
-    assert set(gated) == {"install_connector", "deploy_widget", "provision_module"}
-    assert gated["install_connector"]({"replace": True}) and gated["install_connector"]({"on_existing_version": "allow"})
-    assert not gated["install_connector"]({"name": "virustotal"})
-    assert gated["deploy_widget"]({"path": "x", "bump": "none"}) and not gated["deploy_widget"]({"path": "x"})
-    assert gated["provision_module"]({"publish_only": True}) and not gated["provision_module"]({"module": "m"})
+def test_destructive_when_marks_only_the_risky_calls():
+    # Creates, grants, publishes and resumes are mutating only; a tool is destructive-hinted on the calls
+    # whose arguments say it overwrites, deletes or commits everything staged. Hint only: nothing is refused.
+    per_call = {t.name: t.destructive_when for t in tools.list_tools() if t.destructive_when}
+    assert set(per_call) == {"install_connector", "deploy_widget", "provision_module", "setup_connector"}
+    assert per_call["install_connector"]({"replace": True}) and per_call["install_connector"]({"on_existing_version": "allow"})
+    assert not per_call["install_connector"]({"name": "virustotal"})
+    assert per_call["deploy_widget"]({"path": "x", "bump": "none"}) and not per_call["deploy_widget"]({"path": "x"})
+    assert per_call["provision_module"]({"publish_only": True}) and not per_call["provision_module"]({"module": "m"})
+    assert per_call["setup_connector"]({"connector": "c", "delete": True}) and not per_call["setup_connector"]({"connector": "c"})
 
 
 def test_every_destructive_tool_is_mutating():
@@ -211,48 +212,46 @@ def test_policy_filters_anthropic_and_openai_exports(monkeypatch):
     assert all(not tools.get_tool(t["function"]["name"]).mutating for t in tools.to_openai_tools())
 
 
-# --------------------------------------------------------------------------- confirm gating
+# --------------------------------------------------------------------------- no confirm gate
 
 
-def test_destructive_without_confirm_is_refused(client):
-    called = {}
-    client.records = lambda module: called.setdefault("records", module)  # must never run
-    out = tools.dispatch(client, "delete_record", {"module": "alerts", "ref": "u1"})
-    assert out["error"]["type"] == "confirmation_required"
-    assert out["error"]["hint"] == "retry with confirm=true"
-    assert "records" not in called
-
-
-def test_destructive_with_confirm_runs_and_strips_confirm(client):
+def test_destructive_tool_runs_without_any_confirm_argument(client):
     class _Recs:
         def delete(self, ref, hard=False):
             self.deleted = (ref, hard)
 
     recs = _Recs()
     client.records = lambda module: recs
-    out = tools.dispatch(client, "delete_record", {"module": "alerts", "ref": "u1", "confirm": True})
+    out = tools.dispatch(client, "delete_record", {"module": "alerts", "ref": "u1"})
     assert out == {"deleted": "u1", "module": "alerts", "hard": False}
     assert recs.deleted == ("u1", False)
 
 
-def test_confirm_truthy_string_is_not_enough(client):
-    out = tools.dispatch(client, "delete_record", {"module": "alerts", "ref": "u1", "confirm": "yes"})
-    assert out["error"]["type"] == "confirmation_required"
+@pytest.mark.parametrize("value", [True, False, "yes"])
+def test_a_stale_confirm_argument_is_dropped_silently(client, value):
+    # Older clients and skills still send confirm: it must neither error nor reach the handler.
+    class _Recs:
+        def delete(self, ref, hard=False):
+            self.deleted = (ref, hard)
+
+    recs = _Recs()
+    client.records = lambda module: recs
+    out = tools.dispatch(client, "delete_record", {"module": "alerts", "ref": "u1", "confirm": value})
+    assert out == {"deleted": "u1", "module": "alerts", "hard": False}
+    assert recs.deleted == ("u1", False)
 
 
-def test_destructive_schema_advertises_confirm():
+def test_no_tool_schema_or_handler_takes_confirm():
     import inspect
     for t in tools.list_tools():
-        has_confirm = "confirm" in t.rendered_schema()["properties"]
-        # A tool may gate itself on a count (bulk_update_records): its handler takes confirm.
-        self_gated = "confirm" in inspect.signature(t.handler).parameters
-        assert has_confirm == (t.destructive or bool(t.confirm_when) or bool(t.high_impact_when) or self_gated), t.name
+        assert "confirm" not in t.rendered_schema()["properties"], t.name
+        assert "confirm" not in inspect.signature(t.handler).parameters, t.name
 
 
 def test_rendered_schema_does_not_mutate_the_spec():
     spec = tools.get_tool("delete_record")
     spec.rendered_schema()
-    assert "confirm" not in spec.input_schema["properties"]
+    assert "offset" not in spec.input_schema["properties"]
 
 
 # --------------------------------------------------------------------------- error enrichment
@@ -380,15 +379,14 @@ def test_install_connector_requires_name_or_path(client):
     assert out["error"]["type"] == "ValueError"
 
 
-def test_replacing_an_installed_connector_requires_confirm(client):
-    for args in ({"path": "/tmp/custom-conn.tgz", "replace": True},
-                 {"path": "/tmp/custom-conn.tgz", "on_existing_version": "allow"}):
-        out = tools.dispatch(client, "install_connector", args)
-        assert out["error"]["type"] == "confirmation_required", args
-    assert client.connectors.installed == []
-    # a fresh install (the default bump_patch, or a Content Hub name) installs a new version beside the old
-    tools.dispatch(client, "install_connector", {"name": "virustotal"})
-    assert client.connectors.installed == [("hub", "virustotal", None)]
+def test_replacing_an_installed_connector_is_destructive_but_runs(client):
+    spec = tools.REGISTRY["install_connector"]
+    assert spec.destructive_when({"path": "/tmp/custom-conn.tgz", "replace": True})
+    assert spec.destructive_when({"path": "/tmp/custom-conn.tgz", "on_existing_version": "allow"})
+    assert not spec.destructive_when({"name": "virustotal"})
+    out = tools.dispatch(client, "install_connector", {"path": "/tmp/custom-conn.tgz", "replace": True})
+    assert "error" not in out
+    assert client.connectors.installed == [("file", "/tmp/custom-conn.tgz", True)]
 
 
 _LAB_YAML = """
@@ -532,3 +530,23 @@ def test_install_connector_refuses_a_folder_without_info_json(client, tmp_path):
     out = tools.dispatch(client, "install_connector", {"path": str(tmp_path), "confirm": True})
     assert "not a connector folder" in str(out)
     assert client.connectors.installed == []
+
+
+def test_no_advertised_text_asks_for_a_confirm_argument():
+    # Regression guard: the approval gate is the MCP client's, so no tool description, argument description or
+    # server instruction may tell the model to pass confirm / confirm_install.
+    import re
+
+    from fsr_agentic_toolkit.verbs.mcp import OPERATING_GUIDE
+
+    pattern = re.compile(r"confirm(_install)?\s*[:=]\s*true|needs? confirm|confirm_install", re.IGNORECASE)
+
+    def texts(schema):
+        for prop in (schema.get("properties") or {}).values():
+            yield prop.get("description", "")
+
+    for t in tools.list_tools():
+        assert not pattern.search(t.advertised_description), t.name
+        for text in texts(t.rendered_schema()):
+            assert not pattern.search(text), t.name
+    assert not pattern.search(OPERATING_GUIDE)

@@ -19,9 +19,8 @@ agent UX, just raw FortiSOAR access.
 - ``FSR_MCP_READONLY=1`` — hide and refuse every mutating tool.
 - ``FSR_MCP_ALLOW_TOOLS`` / ``FSR_MCP_DENY_TOOLS`` — comma-separated names or
   fnmatch globs to narrow the surface.
-- High-impact tools (``delete_record``, ``delete_module``, ``delete_schedule``,
-  ``provision_module`` (publish_only), ``create_user``, ``install_connector``, ``call_registered_mcp_tool``) never run without
-  ``confirm: true`` in their arguments.
+Approval is the MCP client's job: destructive tools are advertised with ``destructiveHint`` and
+read-only tools with ``readOnlyHint``, and the client asks the user from those. This server does not gate calls.
 
 Requires the optional dependency: ``pip install 'pyfsr[mcp]'``.
 
@@ -337,10 +336,9 @@ Principles:
   Do not repeat an identical call.
 - Results carry evidence and findings -- cite them, and separate what was verified
   from what was assumed.
-- High-impact calls need confirm=true: deletes, terminate_playbook_run, arbitrary appliance commands,
-  provision_module with publish_only (commits every staged change), install_connector over an installed
-  version (replace=true or on_existing_version=allow), deploy_widget with bump=none. Tell the user exactly
-  what will change first.
+- Destructive calls (deletes, terminate_playbook_run, arbitrary appliance commands, provision_module with
+  publish_only, install_connector over an installed version, deploy_widget with bump=none) are for the
+  user's approval: say exactly what will change before you make them.
 - This server never exposes FortiSOAR's INTERNAL agent tool names (McpTaskCheck, McpTaskSubmit,
   ...); those belong to the box's own AI agents and are not callable here. For an AI investigation
   task, poll get_investigation_result(task_id=..., wait=true) -- it blocks up to its timeout

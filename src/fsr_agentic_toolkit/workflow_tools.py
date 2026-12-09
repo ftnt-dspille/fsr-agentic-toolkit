@@ -5,8 +5,9 @@ registry and gate; the workflows join it here. :func:`register_into_framework`
 also offers them to a host that runs fsr_playbooks' in-product dispatch (the SOC
 assistant connector), withheld from its model until the host opts in.
 
-Tiers follow fsr_playbooks' model: 1 is a read, 3 is a write that needs a human
-yes (here: ``confirm: true``; on-box: an approval card).
+Tiers follow fsr_playbooks' model: 1 is a read, 2 a write, 3 a destructive write (it deletes or
+irreversibly replaces state). No tool here asks for a confirmation argument: the MCP client's approval
+prompt is the gate (on-box, fsr_playbooks shows an approval card).
 """
 from __future__ import annotations
 
@@ -26,9 +27,9 @@ WORKFLOW_TIERS: dict[str, int] = {
     "verify_write": 1,
     "survey_box": 1,
     "provision_module": 2,  # creates and publishes a module; publish_only is high-impact per call
-    "repair_playbook": 1,  # edits a playbook's YAML; pushing it is a separate confirmed call
+    "repair_playbook": 1,  # edits a playbook's YAML; pushing it is a separate call
     "investigate_alert": 1,
-    "build_playbook": 1,  # checks a playbook's YAML; pushing it is a separate confirmed call
+    "build_playbook": 1,  # checks a playbook's YAML; pushing it is a separate call
     "build_connector": 1,  # scaffolds+validates locally; deploy is a separate pyfsr call
     "run_playbook_yaml": 2,  # publishes and runs a playbook; deletes only what it created
     "setup_connector": 2,  # installs/configures a connector; secrets by reference only
@@ -329,14 +330,14 @@ def _run_playbook_yaml(*, yaml_text: str, playbook: str = "", inputs: dict | Non
 def _setup_connector(*, connector: str, config_name: str = "", fields: dict | None = None,
                      secrets: dict | None = None, version: str = "", make_default: bool = False,
                      install: bool = False, check_only: bool = False, healthcheck: bool = True,
-                     delete: bool = False, confirm_install: bool = False, config_id: str = "",
+                     delete: bool = False, config_id: str = "",
                      agent: str = "", exist_ok: bool = True, autofill: bool = True, validate: bool = True):
     from .workflows.connector_setup import setup_connector
 
     return setup_connector(connector, config_name=config_name, fields=fields, secrets=secrets,
                            version=version, make_default=make_default, install=install,
                            check_only=check_only, healthcheck=healthcheck, delete=delete,
-                           confirm_install=confirm_install, config_id=config_id, agent=agent,
+                           config_id=config_id, agent=agent,
                            exist_ok=exist_ok, autofill=autofill, validate=validate)
 
 
@@ -432,10 +433,10 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "you never sleep or poll), grant the role(s) (a role that already has the access is left alone, "
         "so a re-run finishes what an interrupted call missed), then verify the caller can read and "
         "create there. A field whose picklist name does not exist is refused before anything is written "
-        "(or pass picklists={name: [values]} to create it). check_only=true writes nothing, needs no confirm, and names the break "
-        "(unpublished, role, team) and the fix. stage_only=true only stages the schema (no publish, no grant; "
-        "no confirm). publish_only=true commits ALL staged schema changes appliance-wide (every staged change "
-        "ships at once, staged deletes included; needs confirm=true).",
+        "(or pass picklists={name: [values]} to create it). check_only=true writes nothing and names the break "
+        "(unpublished, role, team) and the fix. stage_only=true only stages the schema (no publish, no grant). "
+        "publish_only=true commits ALL staged schema changes appliance-wide (every staged change "
+        "ships at once, staged deletes included): say exactly what will ship before calling it.",
         _obj({"module": {**_STR, "description": "Module type, lowercase_with_underscores (not for publish_only)."},
               "label": _STR, "plural": _STR,
               "fields": {"type": "array", "items": {"type": "object"},
@@ -458,10 +459,8 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "precheck": {"type": "boolean", "description": "publish_only: validate the playbooks before publishing (default true)."}}),
         _provision_module_tool,
         mutating=True,
-        # publish_only commits every staged change, staged deletes included: that call needs confirm=true
-        high_impact_when=lambda args: args.get("publish_only") is True,
-        read_only_when="check_only",
-        low_impact_when="stage_only",
+        # publish_only commits every staged change, staged deletes included: destructive on that call
+        destructive_when=lambda args: args.get("publish_only") is True,
         workflow=True,
         aliases=("create_module", "publish_module_changes", "publish"),
         legacy_args={
@@ -504,8 +503,8 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "folder only: it runs the domain gates (info.json shape, dispatch coverage, imports, class "
         "structure, code safety/robustness) and returns each blocking issue plus the next call; "
         "re-run it after each edit. For a new connector, call scaffold_connector first (it writes "
-        "the skeleton), then this. To deploy, call install_connector(path=<this directory>, "
-        "confirm=true): it packs the folder and installs it. Then setup_connector, because an "
+        "the skeleton), then this. To deploy, call install_connector(path=<this directory>): "
+        "it packs the folder and installs it. Then setup_connector, because an "
         "installed connector without a configuration cannot healthcheck or run. Needs no box until deploy.",
         _obj({"directory": {**_STR, "description": "Connector directory to check."}},
              ["directory"]),
@@ -553,9 +552,10 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "FSR_SECRET_<CONNECTOR>__* resolve, and only for that connector; {'file': '<connector>/<name>'} "
         "reads a file inside $FSR_SECRETS_DIR. The "
         "result names where each secret came from and never contains it. delete=true removes the named "
-        "configuration and its credentials instead (confirm=true). check_only=true "
+        "configuration and its credentials instead; the connector stays installed. check_only=true "
         "validates the fields and resolves the references without writing. install=true "
-        "installs from Content Hub when the connector is missing and needs confirm_install=true. A configuration with the "
+        "installs from Content Hub when the connector is missing (it runs third-party code on the box, so say so "
+        "first). A configuration with the "
         "same config_name is overwritten, and the result says so (exist_ok=false refuses instead). config_id "
         "updates that configuration in place. get_default=true returns the connector's default configuration "
         "(the template to edit before saving). default_only=true makes an existing configuration (config_id or "
@@ -575,19 +575,16 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "validate": {"type": "boolean", "description": "Validate the save against the schema (default true)."},
               "get_default": {"type": "boolean", "description": "Return the default configuration template instead of saving."},
               "default_only": {"type": "boolean", "description": "Promote an existing configuration to default; nothing else changes."},
-              "install": {"type": "boolean", "description": "Install from Content Hub if missing (also needs confirm_install=true)."},
-              "confirm_install": {"type": "boolean", "description": "Required with install=true: installing runs third-party code on the box."},
+              "install": {"type": "boolean", "description": "Install from Content Hub if missing (runs third-party code on the box)."},
               "check_only": {"type": "boolean", "description": "Validate and resolve; write nothing."},
               "healthcheck": {"type": "boolean", "description": "Check reachability after saving (default true)."},
               "delete": {"type": "boolean",
                          "description": "Delete the configuration named config_name (its saved credentials go with it) "
-                                        "instead of saving one. Needs confirm=true. The connector stays installed."},
-              "confirm": {"type": "boolean",
-                          "description": "Required with delete=true: a configuration and its credentials are removed."}},
+                                        "instead of saving one. The connector stays installed."}},
              ["connector"]),
         _setup_connector_tool,
         mutating=True,
-        confirm_when="delete",
+        destructive_when=lambda args: args.get("delete") is True,
         workflow=True,
         aliases=("create_connector_configuration", "update_connector_configuration",
                  "upsert_connector_configuration", "validate_connector_config",

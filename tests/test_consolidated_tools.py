@@ -158,12 +158,11 @@ def test_last_playbook_run_answers_the_newest_run_or_none():
 
 
 # -- the safety gate for the merged modes ---------------------------------------
-def test_stage_only_needs_no_confirm_but_publish_only_does():
-    staged = tools.dispatch(None, "create_module", {"module": "crew"})
-    assert staged.get("error", {}).get("type") != "confirmation_required"
-    published = tools.dispatch(None, "publish", {})
-    assert published["error"]["type"] == "confirmation_required"
-    assert "publish" in published["error"]["plan"]["summary"] or "provision" in published["error"]["plan"]["summary"]
+def test_publish_only_is_destructive_hinted_on_that_call_only():
+    spec = tools.get_tool("provision_module")
+    assert spec.destructive_when({"publish_only": True}) is True
+    assert spec.destructive_when({"stage_only": True}) is False
+    assert tools.get_tool("provision_module").destructive is False
 
 
 def test_a_read_only_box_refuses_the_staged_create_too(monkeypatch):

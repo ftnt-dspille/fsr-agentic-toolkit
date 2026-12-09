@@ -18,13 +18,13 @@ class ToolSpec:
     ``mutating`` marks a tool that writes to the appliance (create/update/run/
     schedule/publish/grant); ``destructive`` marks the subset that deletes state or
     irreversibly replaces it (delete_*, terminate, arbitrary shell). Creates, updates,
-    publishes and grants are mutating but not destructive. A call that is high-impact
+    publishes and grants are mutating but not destructive. A tool that is destructive
     only with certain arguments (install_connector with replace=true, deploy_widget
-    with bump=none, provision_module with publish_only=true) sets ``high_impact_when``
-    instead. The safety gate in :func:`dispatch` reads these: ``FSR_MCP_READONLY=1``
-    refuses every mutating tool, and a high-impact call requires ``confirm: true`` in
-    its arguments (see :meth:`high_impact_call`). A destructive tool is always also
-    mutating (enforced in tests).
+    with bump=none, provision_module with publish_only=true) sets ``destructive_when``
+    instead. These flags only shape the advertised annotations; the policy gate in
+    :func:`dispatch` is ``FSR_MCP_READONLY=1`` (refuses every mutating tool) plus the
+    allow/deny globs. The client's own approval prompt is the confirmation step, not
+    this server. A destructive tool is always also mutating (enforced in tests).
 
     ``workflow`` marks a higher-level, evidence-backed verb that does a whole job
     end to end (provision_module, orient, debug_run, ...). ``advanced`` marks a
@@ -48,19 +48,10 @@ class ToolSpec:
     #: MCP calls and skills keep working, but they are never advertised (only the
     #: current :attr:`name` appears in the tool catalog).
     aliases: tuple[str, ...] = ()
-    #: Name of a boolean argument that, when true, makes a destructive tool a read
-    #: (provision_module's check_only): the confirm gate is skipped for that call.
-    read_only_when: str | None = None
-    #: Name of a boolean argument that, when true, makes an otherwise ordinary call
-    #: high-impact (setup_connector's delete): it then needs confirm=true like a destructive tool.
-    confirm_when: str | None = None
-    #: A test on the call's arguments that makes an otherwise ordinary (non-destructive) call high-impact:
-    #: it then needs confirm=true like a destructive tool. The advertised destructive hint is true for such
-    #: a tool, since one of its calls can destroy state.
-    high_impact_when: Callable[[dict[str, Any]], bool] | None = None
-    #: Name of a boolean argument that, when true, makes a destructive tool a staged-only write that
-    #: needs no confirm (provision_module's stage_only: schema is staged, nothing is published).
-    low_impact_when: str | None = None
+    #: A test on the call's arguments for a tool that is destructive only on some calls (setup_connector's
+    #: delete, install_connector's replace, deploy_widget's bump=none). It only feeds the advertised
+    #: destructiveHint: the tool is destructive if any of its calls can destroy or irreversibly replace state.
+    destructive_when: Callable[[dict[str, Any]], bool] | None = None
     #: Per former name: a function that maps that alias's old arguments onto this tool's arguments
     #: (a rename, a fixed mode flag, a default). An alias with no entry passes its arguments through.
     legacy_args: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = field(default_factory=dict)
@@ -100,10 +91,7 @@ class ToolSpec:
     def to_dict(self) -> dict[str, Any]:
         """Generic ``{name, description, input_schema}`` (no handler).
 
-        A destructive tool's schema is rendered with the ``confirm`` argument
-        the dispatch gate requires, so agents discover it instead of hitting a
-        confirmation_required error first. The description carries the
-        workflow/advanced lead tag (see :attr:`advertised_description`).
+        The description carries the workflow/advanced lead tag (see :attr:`advertised_description`).
         """
         return {
             "name": self.name,
@@ -113,20 +101,12 @@ class ToolSpec:
 
     @property
     def tier(self) -> int:
-        """fsr_playbooks' tier for this tool: 1 a read, 2 a write, 3 a write that
-        needs a human yes. The one gate reads it: read-only mode refuses tier >= 2,
-        and tier 3 needs ``confirm: true`` here (an approval card on-box)."""
+        """fsr_playbooks' tier for this tool, used for reporting: 1 a read, 2 a write, 3 a destructive write
+        (one that deletes or irreversibly replaces state)."""
         return 3 if self.destructive else 2 if self.mutating else 1
 
-    def high_impact_call(self, arguments: dict[str, Any]) -> bool:
-        """True when this call needs confirm=true: a destructive tool, a ``confirm_when`` flag set, or a
-        ``high_impact_when`` test that matches the arguments."""
-        if self.destructive or (self.confirm_when and arguments.get(self.confirm_when) is True):
-            return True
-        return bool(self.high_impact_when and self.high_impact_when(arguments))
-
     def rendered_schema(self) -> dict[str, Any]:
-        """The input schema as an agent should see it (``confirm``/``offset`` injected)."""
+        """The input schema as an agent should see it (``offset`` injected for reads)."""
         schema = dict(self.input_schema)
         props = dict(schema.get("properties") or {})
         if not self.mutating and "offset" not in props:
@@ -135,14 +115,6 @@ class ToolSpec:
                 "description": "Skip this many items of a list result. Use the next_offset a "
                 "truncated result gives to read the rest.",
             }
-        schema["properties"] = props
-        if not (self.destructive or self.confirm_when or self.high_impact_when):
-            return schema
-        props["confirm"] = {
-            "type": "boolean",
-            "description": "This operation is high-impact (destructive or privileged) and never "
-            "runs without confirm=true. Set it only after telling the user exactly what will change.",
-        }
         schema["properties"] = props
         return schema
 

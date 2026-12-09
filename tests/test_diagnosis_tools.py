@@ -98,7 +98,7 @@ def test_answer_input_resumes_with_the_option_label():
 def test_answer_input_is_a_plain_write_the_caller_makes_after_the_user_chooses():
     from fsr_agentic_toolkit.verbs.tools import REGISTRY
     spec = REGISTRY["answer_input"]
-    assert spec.mutating and not spec.destructive and spec.high_impact_when is None
+    assert spec.mutating and not spec.destructive and spec.destructive_when is None
     mi = _ManualInput(rows=[], details={5: _detail(900)})
     out = dispatch(_client(mi), "answer_input", {"input_id": 5, "option": "Approve"})
     assert "error" not in out

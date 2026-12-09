@@ -1,6 +1,6 @@
 """list_registered_mcp_tools / call_registered_mcp_tool hand the server name and
-arguments straight to pyfsr's registered-server MCP client. The call is confirm-
-gated (the remote tool decides its own side effects); the listing is a read."""
+arguments straight to pyfsr's registered-server MCP client. Neither is gated here
+(the client's approval prompt is the gate); the listing is a read."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -30,14 +30,13 @@ def test_list_passes_server_and_shapes_tools():
 
 def test_call_defaults_arguments_and_returns_result():
     client = SimpleNamespace(ai=_AI())
-    out = tools.REGISTRY["call_registered_mcp_tool"].handler(client, server="s", tool="ask_question", confirm=True)
+    out = tools.REGISTRY["call_registered_mcp_tool"].handler(client, server="s", tool="ask_question")
     assert (out["ok"], out["result"], out["error"]) == (True, "answer", None)
     assert ("call", "s", "ask_question", {}, None) in client.ai.calls
 
 
-def test_call_is_confirm_gated_and_list_is_not():
+def test_call_is_a_write_hint_and_list_is_not():
     assert tools.REGISTRY["call_registered_mcp_tool"].mutating is True
-    # confirm is decided per call from the server's readOnlyHint (see test_lookup_gating.py)
     assert tools.REGISTRY["call_registered_mcp_tool"].destructive is False
     assert tools.REGISTRY["list_registered_mcp_tools"].mutating is False
 
@@ -47,6 +46,5 @@ def test_call_ok_follows_the_fortisoar_envelope_when_present():
         def call_registered_tool(self, server, tool, arguments, token=None):
             return SimpleNamespace(ok=False, status="failed", result=None, error="boom")
 
-    out = tools.REGISTRY["call_registered_mcp_tool"].handler(SimpleNamespace(ai=_Failing()), server="s", tool="t",
-                                                             confirm=True)
+    out = tools.REGISTRY["call_registered_mcp_tool"].handler(SimpleNamespace(ai=_Failing()), server="s", tool="t")
     assert (out["ok"], out["error"]) == (False, "boom")

@@ -28,8 +28,8 @@ the use case needs. Detail and error table: `reference.md` next to this file.
 3. **Dry run.** `setup_connector(connector, config_name, fields={plain values},
    secrets={"api_key": {"env": "FSR_SECRET_..."}}, check_only=true)`. It resolves the
    reference and validates field names and writes nothing. Read the destination host it reports.
-4. **Missing connector.** Ask before installing. Then repeat step 3 with
-   `install=true, confirm_install=true` (installing runs third-party code on the box).
+4. **Missing connector.** Ask before installing (installing runs third-party code on the box). Then repeat step 3 with
+   `install=true`.
 5. **Save.** The same call without `check_only`. It saves, then healthchecks.
 6. **Prove it.** The save is not the proof. `healthcheck_connector(connector, config=<name>)`
    must pass, and `lookup_connector_operation` must run one real read operation with that
@@ -46,7 +46,7 @@ the use case needs. Detail and error table: `reference.md` next to this file.
   name does not start with `FSR_SECRET_<CONNECTOR>__`). Tell the user; do not try another name blindly.
 - `secret ... refused` / a literal value in `secrets`: correct the call to use a reference.
   Never retry with the value.
-- Delete a configuration only when asked: `setup_connector(config_name, delete=true, confirm=true)`.
+- Delete a configuration only when asked: `setup_connector(config_name, delete=true)`.
   The connector stays installed.
 
 ## Never

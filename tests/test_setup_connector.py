@@ -173,15 +173,12 @@ def test_unknown_field_gets_a_did_you_mean(monkeypatch):
     assert r.status == "blocked" and any("did you mean 'verify_ssl'" in f.claim for f in r.findings)
 
 
-def test_not_installed_asks_before_installing(monkeypatch):
+def test_not_installed_is_blocked_until_install_is_asked_for(monkeypatch):
     fake = FakeConnectors(installed=())
     r = _go(monkeypatch, fake)
     assert r.status == "blocked" and not fake.installs
     assert any("install=true" in n.action for n in r.next)
-    r1 = _go(monkeypatch, fake, install=True)  # no confirm: code would run on the box unasked
-    assert r1.status == "blocked" and not fake.installs
-    assert any("confirm_install=true" in n.action for n in r1.next)
-    r2 = _go(monkeypatch, fake, install=True, confirm_install=True)
+    r2 = _go(monkeypatch, fake, install=True)  # no confirm argument: the install runs (the client asked the user)
     assert fake.installs == ["virustotal"] and r2.status == "answered"
 
 

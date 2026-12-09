@@ -171,8 +171,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "delete_dashboard",
-        "Permanently delete a dashboard or report by name or uuid. Refuses the default one and an ambiguous name. "
-        "Needs confirm=true.",
+        "Permanently delete a dashboard or report by name or uuid. Refuses the default one and an ambiguous name.",
         _obj({"dashboard": {"type": "string", "description": "Name or uuid."}, "kind": _KIND}, ["dashboard"]),
         _h_delete_dashboard,
         mutating=True,

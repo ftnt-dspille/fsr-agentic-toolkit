@@ -200,13 +200,12 @@ def test_bulk_update_refuses_a_silent_subset_past_limit():
     assert "70 records match" in str(out) and "updates" not in c.store
 
 
-def test_bulk_update_over_threshold_previews_until_confirmed():
+def test_bulk_update_over_threshold_runs_without_a_confirm_gate():
     c = _Client(members=_uuids(30))
     args = {"module": "alerts", "where": "status=Open", "set": {"status": "Closed"}}
     out = tools.dispatch(c, "bulk_update_records", args)
-    assert out["dry_run"] is True and out["would_update"] == 30 and "updates" not in c.store
-    out = tools.dispatch(c, "bulk_update_records", {**args, "confirm": True})
     assert out["updated"] == 30 and len(c.store["updates"]) == 30
+    assert "confirm" not in tools.get_tool("bulk_update_records").input_schema["properties"]
 
 
 def test_bulk_update_dry_run_writes_nothing():

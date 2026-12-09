@@ -5,8 +5,8 @@ Three tools, from narrow to broad, so an agent reaches for the narrowest one tha
 - ``run_read_command``: a fixed list of commands that only read (csadm status reads, disk, memory,
   service status, recent logs). Marked read-only, so a client that auto-allows reads may run it.
 - ``run_csadm_command``: any ``csadm`` subcommand. Changes the box (restart services, HA, certs,
-  licences), so it needs ``confirm=true``.
-- ``run_any_command``: any shell command. Root-equivalent; needs ``confirm=true``.
+  licences), so it is a destructive-hinted tool.
+- ``run_any_command``: any shell command. Root-equivalent; destructive-hinted.
 
 The group is off by default (``FSR_MCP_TOOL_GROUPS=appliance``) and needs SSH key access:
 ``FSR_SSH_HOST`` (default: the host of ``FSR_BASE_URL``), ``FSR_SSH_PORT`` (22), ``FSR_SSH_USER``,
@@ -108,7 +108,7 @@ def _h_run_read_command(client, *, command: str, timeout: float = 120.0) -> Any:
         raise ValueError(
             f"{command!r} is not on the read-only list. Read commands: {', '.join(READ_COMMANDS)}. "
             "For a csadm command that changes the box use run_csadm_command; for anything else run_any_command "
-            "(both need confirm=true)."
+            "(both are write tools)."
         )
     return _run_on_box(" ".join(command.split()), timeout=timeout, sudo_csadm=command.startswith("csadm "))
 
@@ -149,11 +149,10 @@ APPLIANCE_SPECS: tuple[ToolSpec, ...] = (
         "run_csadm_command",
         "Run a csadm command on the FortiSOAR appliance over SSH (the appliance admin CLI: services, ha, license, "
         "certs, db, network, log, upgrade). Use it for a csadm command that changes the box, such as "
-        "'services --restart'; for a status read use run_read_command. Needs confirm=true: tell the user exactly "
-        "what it will change first. Returns {command, exit_code, stdout, stderr}.",
+        "'services --restart'; for a status read use run_read_command. Tell the user exactly what it will change "
+        "before you call it. Returns {command, exit_code, stdout, stderr}.",
         _obj({"args": {"type": "string", "description": "The csadm subcommand and options, without 'csadm', e.g. 'services --restart'."},
-              "timeout": {"type": "number", "description": "Seconds to wait (default 300, max 1800)."},
-              "confirm": {"type": "boolean", "description": "Must be true: the command can change or restart the box."}},
+              "timeout": {"type": "number", "description": "Seconds to wait (default 300, max 1800)."}},
              ["args"]),
         _h_run_csadm_command,
         mutating=True,
@@ -163,11 +162,10 @@ APPLIANCE_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "run_any_command",
         "Run any shell command on the FortiSOAR appliance over SSH. Root-equivalent: reach for run_read_command or "
-        "run_csadm_command first, and use this only when neither fits. Needs confirm=true: show the user the exact "
-        "command first. Returns {command, exit_code, stdout, stderr}.",
+        "run_csadm_command first, and use this only when neither fits. Show the user the exact command "
+        "before you call it. Returns {command, exit_code, stdout, stderr}.",
         _obj({"command": {"type": "string", "description": "The shell command to run on the box."},
-              "timeout": _TIMEOUT,
-              "confirm": {"type": "boolean", "description": "Must be true: the command runs as written, with the SSH user's rights."}},
+              "timeout": _TIMEOUT},
              ["command"]),
         _h_run_any_command,
         mutating=True,

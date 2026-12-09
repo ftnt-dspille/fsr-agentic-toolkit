@@ -109,7 +109,7 @@ The compile check flags these; know why so you fix them right:
 - FortiManager (`fortinet-fortimanager-json-rpc`) reads go through `json_rpc_get` with a `url`:
   `/dvmdb/adom/<adom>/device` for managed devices, `/pm/pkg/adom/<adom>` for policy packages,
   `/pm/config/adom/<adom>/pkg/<package>/...` for policies, `/pm/config/adom/<adom>/obj/firewall/address`
-  for address objects. Those are reads and need no confirm. Do not install or edit a package.
+  for address objects. Those are reads. Do not install or edit a package.
 - FortiGate `create_address` needs different parameters for each `address_category` and then
   each `type`. `list_connector_operations(connector=..., operation="create_address")` lists
   `always` (every call) and one `when` entry per choice, for example
@@ -124,7 +124,7 @@ The compile check flags these; know why so you fix them right:
   declared `vars.inputs.<name>` to `vars.input.params.<name>` and warns about it.
 - Connector operations that start a search task (FortiAnalyzer `start_..._log_search_request`,
   then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
-  them without a confirm; a write-named operation still needs `run_connector_operation`.
+  them as reads; a write-named operation goes through `run_connector_operation`.
 
 ## Error paths: a failed step must not be silent
 
@@ -167,8 +167,8 @@ A `manual_input` or `approval` step pauses the run until someone answers it. The
    `title`, its `options`, and any form `fields`. It also carries a `hint`.
 2. **Put the prompt to the user.** Show the gate's title and its options, and any form fields the
    gate asks for. Do not choose an option yourself.
-3. **Answer what they chose.** `answer_input(input_id=<id>, option=<the user's choice>, confirm=true)`.
-   `inputs=` carries any form fields. `confirm=true` is for after the user has chosen.
+3. **Answer what they chose.** `answer_input(input_id=<id>, option=<the user's choice>)`.
+   `inputs=` carries any form fields. Answer only after the user has chosen.
 4. **Read the run back.** `get_playbook_run(run_pk=<run_pk>, wait=true)`: check it finished and that
    its effect is on the record. A run still `awaiting input` after the answer means the answer did not
    match an open gate: list the pending inputs again with `list_pending_inputs(run=<run_pk>)`.
@@ -190,7 +190,7 @@ Facts from the live runs:
 - A gate's form fields are in `list_pending_inputs` under `fields` (with `field_info`: label, kind,
   required). `answer_input` refuses a field name the gate does not declare, and a required field left empty.
 - A run parked on a gate that will never resume (its playbook was deleted) is cleared with
-  `terminate_playbook_run(run_pk=<run_pk>, confirm=true)`; it reads the run back and deletes the input it held.
+  `terminate_playbook_run(run_pk=<run_pk>)`; it reads the run back and deletes the input it held.
 
 ## Scope every trigger
 

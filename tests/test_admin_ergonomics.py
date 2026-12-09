@@ -42,33 +42,22 @@ class _Client:
         self.users = _Users()
 
 
-# --------------------------------------------------------------------------- confirm plan
-
-
-def test_confirmation_required_carries_the_plan():
-    out = tools.dispatch(_Client(), "delete_record", {"module": "alerts", "ref": "abc-1", "hard": True})
-    err = out["error"]
-    assert err["type"] == "confirmation_required"
-    assert err["plan"]["target"] == {"module": "alerts", "ref": "abc-1"}
-    assert err["plan"]["arguments"]["hard"] is True
-    assert "hard purge" in err["plan"]["summary"]
-    assert "alerts" in err["message"] and "abc-1" in err["message"]
+# --------------------------------------------------------------------------- destructive hints
 
 
 def test_create_user_is_a_plain_write_not_a_destructive_one():
     spec = tools.REGISTRY["create_user"]
-    assert spec.mutating and not spec.destructive and spec.high_impact_when is None
-    assert tools._policy_refusal(spec, {"loginid": "example.user", "roles": ["Read-Only User"],
-                                        "teams": ["SOC Team"]}) is None
+    assert spec.mutating and not spec.destructive and spec.destructive_when is None
+    assert tools._policy_refusal(spec) is None
 
 
-def test_provision_creates_need_no_confirm_but_publish_only_does():
+def test_provision_publish_only_is_destructive_on_that_call_only():
     spec = tools.REGISTRY["provision_module"]
-    assert spec.read_only_when == "check_only"
-    assert tools._policy_refusal(spec, {"module": "heists", "check_only": True}) is None
-    assert tools._policy_refusal(spec, {"module": "heists"}) is None
-    refused = tools._policy_refusal(spec, {"publish_only": True})
-    assert refused["error"]["type"] == "confirmation_required"
+    assert spec.destructive_when({"module": "heists", "check_only": True}) is False
+    assert spec.destructive_when({"module": "heists"}) is False
+    assert spec.destructive_when({"publish_only": True}) is True
+    # the policy gate never refuses a call by its arguments: the client's approval prompt is the gate
+    assert tools._policy_refusal(spec) is None
 
 
 def test_provision_timeout_is_a_schema_argument_with_a_long_floor():
@@ -136,14 +125,11 @@ def test_create_user_passes_teams_through():
     assert c.users.created["kwargs"] == {"teams": ["SOC Team"]}
 
 
-def test_setup_connector_delete_is_confirm_gated():
+def test_setup_connector_delete_is_destructive_on_that_call_only():
     spec = tools.REGISTRY["setup_connector"]
-    assert spec.confirm_when == "delete"
-    assert tools._policy_refusal(spec, {"connector": "whois-rdap", "config_name": "x"}) is None
-    refused = tools._policy_refusal(spec, {"connector": "whois-rdap", "config_name": "x", "delete": True})
-    assert refused["error"]["type"] == "confirmation_required"
-    assert refused["error"]["plan"]["target"]["config_name"] == "x"
-    assert tools._policy_refusal(spec, {"connector": "whois-rdap", "delete": True, "confirm": True}) is None
+    assert spec.destructive_when({"connector": "whois-rdap", "config_name": "x"}) is False
+    assert spec.destructive_when({"connector": "whois-rdap", "config_name": "x", "delete": True}) is True
+    assert tools._policy_refusal(spec) is None
 
 
 def test_setup_connector_delete_removes_the_named_configuration(monkeypatch):
@@ -270,9 +256,8 @@ def test_already_granted_role_is_not_granted_again():
     assert provision._already_granted(roles, "Full App Permissions", "other") is False
 
 
-def test_provision_spec_lists_timeout_and_read_only_when():
+def test_provision_spec_lists_timeout():
     spec = next(s for s in WORKFLOW_SPECS if s.name == "provision_module")
-    assert spec.read_only_when == "check_only"
     assert "timeout" in spec.input_schema["properties"]
 
 

@@ -29,8 +29,8 @@ hidden from its model until the host opts in.
 | `verify_write` | read | What actually changed on a record versus what was expected |
 | `investigate_alert` | read | Alert evidence, indicators, and the enrichment lookups available |
 | `run_playbook_yaml` | write | Gate, publish, trigger, wait and read back a playbook from its YAML in one call; a failed run returns with its diagnosis; `cleanup=true` removes only what the call created |
-| `setup_connector` | write | Install, configure and healthcheck a connector. Secrets are passed as references (`{"env": "FSR_SECRET_<CONNECTOR>__<FIELD>"}`, usable only for that connector), never as values, and the result never contains one. `install=true` also needs `confirm_install=true` |
-| `provision_module` | write (`publish_only` needs confirm) | Create, publish, grant roles, then prove read and create work (`stage_only` and `publish_only` are its two smaller modes) |
+| `setup_connector` | write | Install, configure and healthcheck a connector. Secrets are passed as references (`{"env": "FSR_SECRET_<CONNECTOR>__<FIELD>"}`, usable only for that connector), never as values, and the result never contains one. `delete=true` is destructive-hinted |
+| `provision_module` | write (`publish_only` is destructive-hinted) | Create, publish, grant roles, then prove read and create work (`stage_only` and `publish_only` are its two smaller modes) |
 
 Each one returns a `WorkflowResult`: findings with evidence ids, unknowns, next
 steps with their tier, and an id that a follow-up workflow can take.
@@ -45,8 +45,9 @@ no SSH, shell, log or database tools. Appliance shell tools are a human CLI:
 
 ## Safety
 
-Every call goes through one gate. Writes are tier 2. Destructive tools are
-tier 3 and need `confirm: true`. Environment policy:
+Writes are tier 2; destructive tools (deletes, irreversible replaces) are tier 3. The server
+does not gate calls on a confirmation argument: the MCP client's approval prompt is the gate, driven by
+the tool annotations this server advertises. Environment policy:
 
 - `FSR_MCP_READONLY=1` drops every write.
 - `FSR_MCP_TOOL_TIMEOUT=<seconds>` caps every tool call (default 120; `0` disables); a timed-out call returns a `ToolTimeout` error instead of hanging the session.
@@ -56,8 +57,7 @@ tier 3 and need `confirm: true`. Environment policy:
   while hidden is refused with the switch that turns it on.
 - `FSR_MCP_TOOL_GROUPS=appliance` lists the appliance command tools, which run commands on the box over SSH:
   `run_read_command` (a fixed list of reads such as `csadm services --status`, `df -h` and log tails; read-only),
-  `run_csadm_command` (any csadm command; needs `confirm=true`) and `run_any_command` (any shell command; needs
-  `confirm=true`). They need SSH key access: `FSR_SSH_HOST` (default: the host of `FSR_BASE_URL`), `FSR_SSH_PORT`,
+  `run_csadm_command` (any csadm command) and `run_any_command` (any shell command), both destructive-hinted. They need SSH key access: `FSR_SSH_HOST` (default: the host of `FSR_BASE_URL`), `FSR_SSH_PORT`,
   `FSR_SSH_USER` and `FSR_SSH_KEY_PATH`. A non-root user runs csadm through `sudo -n`.
 
 ## Tool surface
@@ -75,7 +75,7 @@ works: it is a hidden alias that maps its arguments onto the merged tool and ret
 | `get_or_create_record` | `upsert_record` with `on_conflict="keep"` |
 | `list_picklists`, `get_picklist_values`, `resolve_picklist` | `picklists` (no name / `name` / `name` + `value`) |
 | `create_module` | `provision_module` with `stage_only=true` |
-| `publish_module_changes`, `publish` | `provision_module` with `publish_only=true` (needs `confirm`) |
+| `publish_module_changes`, `publish` | `provision_module` with `publish_only=true` |
 | `create_/update_/upsert_connector_configuration`, `validate_connector_config` | `setup_connector` (`config_id`, `exist_ok`, `check_only`) |
 | `get_default_connector_config`, `default_connector_config` | `setup_connector` with `get_default=true` |
 | `set_default_connector_config` | `setup_connector` with `default_only=true` |
@@ -96,8 +96,7 @@ server advertises:
 
 1. **Tool hints.** Every tool is advertised with `readOnlyHint` / `destructiveHint`, derived
    from its tier in the registry. A client uses them to decide what may run without asking.
-2. **`confirm: true`.** Destructive and high-impact calls refuse to run without it, so a call that was
-   never meant to be destructive cannot become one by accident.
+2. **Approval.** The client asks the user before a destructive or write tool runs, from those hints.
 3. **Claude Code rules.** `fsr-agentic-toolkit permissions` prints (or `--write PATH` merges)
    `allow` rules for every read and `ask` rules for every write, generated from the tool
    registry, so the client asks on exactly the tools that change the box. A write tool added

@@ -154,12 +154,12 @@ must be shown failing without the fix.
 
 ## 6. Install and read back
 
-1. `deploy_widget` with the folder (or the repo that holds `widget/`) and `confirm: true`. It lints, packs, uploads, publishes and
+1. `deploy_widget` with the folder (or the repo that holds `widget/`). It lints, packs, uploads, publishes and
    waits until the version is live. Experimental boxes only. If the lint fails you get the
    findings and nothing is uploaded.
 2. `verify_widget` with `name` and `expect_version` (the version just installed). `ok: true` means that version
    is live (installed, not a draft). The box reports no separate active flag.
-3. `place_widget` (dashboard name, widget, version; `confirm: true`) puts it on a test dashboard
+3. `place_widget` (dashboard name, widget, version) puts it on a test dashboard
    and returns the `wid`. Have the tile opened, its settings saved and the page reloaded (a person,
    or a browser tool if you have one), then `read_dashboard_widget`: the placement must still hold
    the `wid` AND the settings you saved (`has_wid` and `has_settings` both true). A widget that
