@@ -155,7 +155,7 @@ fortiagent mcp add "FortiSOAR" --url https://<vm>:8765/mcp --header "Authorizati
 
 ### One server for a team (each person signs in)
 
-Full setup, FortiAuthenticator and each agent step by step: [docs/hosted-mode.md](docs/hosted-mode.md).
+Full setup (FortiAuthenticator, FortiSOAR SSO roles, Docker, the admin page with its audit of who ran which tool, and each agent): [docs/hosted-mode.md](docs/hosted-mode.md).
 
 `mcp --hosted-config hosted.toml` serves one server for many people with different rights. A person adds the server
 URL to their agent (Copilot, Claude Code, Codex and others), and the agent opens their browser once to sign in with
@@ -163,9 +163,11 @@ the company identity provider (OAuth 2.1, found through the server's RFC 9728 me
 password. On every call it:
 
 - checks the token: signature from the provider's keys, issuer, audience = this server, expiry;
-- runs the call as **that person's own FortiSOAR login** (a pyfsr instance alias per user), so FortiSOAR's roles
-  decide what they may do and its audit log names them. FortiSOAR has no OAuth, so the token itself never goes to it;
-- narrows the tools by the person's groups (a profile uses the same switches as the env policy: `FSR_MCP_READONLY`,
+- runs the call on a short-lived FortiSOAR API key that carries **that person's own FortiSOAR roles and teams**
+  (read from their FortiSOAR user, SSO users included, matched by email), named `mcp-<user>` so FortiSOAR's audit
+  log names them. The server holds one service login to issue those keys and stores nothing per person. FortiSOAR
+  has no OAuth, so the token itself never goes to it;
+- optionally narrows the tools by the person's groups (a profile uses the same switches as the env policy: `FSR_MCP_READONLY`,
   `FSR_MCP_ALLOW_TOOLS`, `FSR_MCP_DENY_TOOLS`, `FSR_MCP_TOOL_GROUPS`). Someone with no mapping sees no tools;
 - writes one audit line per call (who, tool, FortiSOAR login, outcome; never argument values) to `--audit-log`.
 
