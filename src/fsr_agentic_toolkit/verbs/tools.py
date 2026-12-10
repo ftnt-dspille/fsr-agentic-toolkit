@@ -2675,6 +2675,19 @@ def _paged(out: dict[str, Any], text: str, part: int) -> dict[str, Any]:
     return out
 
 
+def _page_text(out: dict[str, Any], text: str, part: int, next_args: dict[str, Any]) -> dict[str, Any]:
+    """Page ``text`` into ``out['reference']`` under the output cap, like :func:`_paged`,
+    but build ``next`` from the calling tool's own arguments (``next_args``) rather than a
+    ``topic`` key -- for tools keyed on ``name=``/``query=`` instead of ``topic=``."""
+    chunks = _parts(text)
+    part = max(1, min(int(part or 1), len(chunks)))
+    out["reference"] = chunks[part - 1]
+    out["part"], out["parts"] = part, len(chunks)
+    if part < len(chunks):
+        out["next"] = {**next_args, "part": part + 1}
+    return out
+
+
 # Words agents use for a section whose heading says it differently (live: FortiAgent asked for "loop", "start_manual",
 # "on_create trigger", "record trigger" -- the last three had no section and came back as an error).
 _TOPIC_ALIASES = {
@@ -2769,6 +2782,68 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
         did = f" Did you mean {_TOPIC_ALIASES.get(guess[0], guess[0]).strip('`')!r}?" if guess else ""
         raise ValueError(f"no reference for {topic!r}.{did} closest topics: {', '.join(near)}")
     return out
+
+
+def _h_get_step_type(client, *, name, verbose=False, part=1) -> Any:
+    """The YAML shape of one step type, from the fsr_playbooks reference.
+
+    Delegates to fsr_playbooks so the toolkit and the raw fsrpb MCP stay one
+    source. For the input-form steps (manual_input and the start triggers) the
+    result carries the complete input-field catalog: every kind:, the data-source
+    key it needs, and the visible_when operators. An unknown name comes back with
+    suggestions rather than raising. The step's body (markdown) is paged under the
+    output cap -- follow ``next`` for the rest."""
+    from fsr_playbooks.mcp_server.tools_discovery import get_step_type as _gst
+
+    res = _gst(str(name), verbose=bool(verbose))
+    if not isinstance(res, dict):
+        return res
+    body = res.get("markdown")
+    if isinstance(body, str) and body:
+        out = {k: v for k, v in res.items() if k != "markdown"}
+        return _page_text(out, body, part, {"name": str(name), "verbose": bool(verbose)})
+    return res
+
+
+def _h_find_recipe(client, *, query="", kind="", limit=3, part=1) -> Any:
+    """Rank canonical playbook patterns for a goal, from the fsr_playbooks library.
+
+    Delegates to fsr_playbooks.find_recipe. A pip-installed toolkit sees the
+    shipped canonical (Tier-A) patterns; the local corpus (Tier-B) index is not
+    shipped, so ``corpus`` is populated only where a warmup built it locally.
+
+    Progressive: several matches come back as lean summaries (no YAML) so you pick
+    one; call again with that name and ``limit=1`` to get its full ``yaml_template``
+    to copy (paged under the output cap -- follow ``next``)."""
+    from fsr_playbooks.mcp_server.tools_recipe import find_recipe as _fr
+
+    n = int(limit) if limit else 3
+    res = _fr(query=str(query or ""), kind=(kind or None), limit=max(1, n))
+    if not isinstance(res, dict):
+        return res
+    recipes = res.get("recipes") or []
+    if len(recipes) == 1:
+        # One match: return it in full, paging the (large) yaml_template as reference.
+        only = recipes[0]
+        yml = only.get("yaml_template")
+        out = {k: v for k, v in res.items() if k != "recipes"}
+        out["recipe"] = {k: v for k, v in only.items() if k != "yaml_template"}
+        if isinstance(yml, str) and yml:
+            nxt = {"query": str(query or ""), "limit": 1}
+            if kind:
+                nxt["kind"] = kind
+            return _page_text(out, yml, part, nxt)
+        return out
+    # Several matches: lean summaries; the YAML is fetched one at a time on demand.
+    for r in recipes:
+        if isinstance(r, dict):
+            r.pop("yaml_template", None)
+    if recipes:
+        res["hint"] = (
+            "Each entry is a summary. Call find_recipe(query=\"<name>\", limit=1) to get "
+            "that recipe's full yaml_template to copy."
+        )
+    return res
 
 
 # --------------------------------------------------------------------------- registry
@@ -3882,6 +3957,55 @@ _TOOLS: tuple[ToolSpec, ...] = (
             }
         ),
         _h_playbook_yaml_reference,
+    ),
+    ToolSpec(
+        "find_recipe",
+        "Find a canonical playbook PATTERN to start from before you author. Ranks the "
+        "library's canonical recipes (enrichment, containment, HITL approval, decision "
+        "branch, parent-child, ingestion, ...) for a goal and returns each with when_to_use "
+        "and what it demonstrates -- a worked example to copy, not a blank page. Pass query= "
+        "the goal in plain words, optionally kind= to narrow. Several matches return as lean "
+        "summaries; call again with that name and limit=1 for its full yaml_template. Use this "
+        "FIRST, then get_step_type / playbook_yaml_reference for the step detail.",
+        _obj(
+            {
+                "query": {
+                    "type": "string",
+                    "description": "The goal in plain words, e.g. 'enrich ip reputation then contain'.",
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "Optional authoring kind to narrow (enrichment, containment, hitl_approval, decision_branch, ...).",
+                },
+                "limit": {"type": "integer", "description": "Max patterns to return (default 3); limit=1 returns the top one with its full yaml_template."},
+                "part": {"type": "integer", "description": "Page of a long yaml_template (see parts/next)."},
+            }
+        ),
+        _h_find_recipe,
+    ),
+    ToolSpec(
+        "get_step_type",
+        "The YAML shape of ONE step type: its accepted keys, with examples. For the "
+        "input-form steps (manual_input and the start triggers) it returns the COMPLETE "
+        "input-field catalog -- every friendly kind: (text, picklist, lookup, checkbox, "
+        "datetime, ...), the data-source key each needs, and the visible_when operators -- "
+        "so you build a form without guessing. An unknown name comes back with suggestions. "
+        "Pass name= a step type (create_record, decision, manual_input, for_each, ...).",
+        _obj(
+            {
+                "name": {
+                    "type": "string",
+                    "description": "A step type: create_record, decision, manual_input, for_each, set_variables, ...",
+                },
+                "verbose": {
+                    "type": "boolean",
+                    "description": "Include the fuller/less-common detail (default false).",
+                },
+                "part": {"type": "integer", "description": "Page of a long step body (see parts/next)."},
+            },
+            ["name"],
+        ),
+        _h_get_step_type,
     ),
     ToolSpec(
         "validate_connector",

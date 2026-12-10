@@ -11,16 +11,21 @@ description: >-
 
 ## The loop
 
-1. `plan_use_case(use_case="<what you want>")`: classify the goal to a FortiSOAR
-   archetype and get its parameter slots — find a known pattern before writing from a
-   blank file.
+1. Find a pattern before writing from a blank file. `find_recipe(query="<the goal in
+   plain words>")` ranks the library's canonical playbooks (enrichment, containment,
+   HITL approval, decision branch, parent-child, ingestion, ...), each with `when_to_use`
+   and a worked example to copy. `plan_use_case(use_case="<what you want>")` classifies
+   the goal to a FortiSOAR archetype and its parameter slots. Start from the closest match.
 2. `survey_box(goal=..., modules=[...])`: the real field names, picklist values and
    your access. Never guess a field name. To find one field in a big module, filter instead of
    paging: `describe_module(module="alerts", match="ip", compact=true)` lists every IP-like field in one call.
-3. `playbook_yaml_reference(topic=<step type>)` for any step you have not written before.
-   For a trigger or `manual_input`, topic `manual_input` (or `inputs`) returns the
-   input-field surface — the `kind:` values, their data-source keys, and `visible_when:` —
-   so you don't guess the shapes. No call returns the whole catalog — ask per topic.
+3. `get_step_type(name=<step type>)` for any step you have not written before: its
+   accepted YAML keys, with examples. For a trigger or `manual_input` it returns the
+   complete input-field catalog — every `kind:` value, the data-source key each needs,
+   and the `visible_when:` operators — so you don't guess the shapes; an unknown name
+   comes back with suggestions. Use `playbook_yaml_reference(topic=...)` for the broader
+   topics (variables and Jinja, routing, looping). Ask per step/topic — no call returns
+   the whole catalog.
 4. Write the YAML, then `compile_playbook_yaml`. Fix every `errors`, `required_fixes`
    entry, read every warning, and compile again until `ok` is true. The errors name the
    fix: an unknown `kind:`, `formType` or `visible_when:` operator comes back with the
@@ -75,10 +80,10 @@ playbooks:
 - `vars.input.records[0]` is the record that triggered the run; an earlier step's
   output is `vars.steps.<Step_Name>` (spaces become underscores).
 - Every step but the last names its `next`; a step with no path to it never runs.
-- Look up only what this example lacks, by exact topic: `playbook_yaml_reference(topic=
-  "<step type>")` for a step type you have not used (create_record, find_record,
-  code_snippet, connector, decision, set_variable, manual_input...), "Variables and
-  Jinja" for expressions. Do not read the whole reference first.
+- Look up only what this example lacks: `get_step_type(name="<step type>")` for a step
+  you have not used (create_record, find_record, code_snippet, connector, decision,
+  set_variable, manual_input...), and `playbook_yaml_reference(topic="Variables and
+  Jinja")` for expressions and the broader topics. Do not read the whole reference first.
 
 ## Traps that compile clean and fail on the box
 

@@ -16,6 +16,32 @@ summary: 'Guide for writing playbooks in YAML. Covers step types, variables,
 
 # Authoring playbooks in YAML
 
+## The self-service path
+
+You do not need to read this whole file to build a playbook. Work in this order,
+pulling in only what the step in front of you needs:
+
+1. **Find a close pattern first.** `find_recipe(query="…", kind="…")` returns a
+   ranked, two-tier library — curated canonical patterns (one per authoring kind,
+   plus the flagship examples under `examples/`) first, then matching real-world
+   playbooks from the corpus. Fetch one full example and adapt it; don't start from
+   a blank file.
+2. **Discover a step's shape on demand.** `get_step_type("<step>")` and
+   `playbook_yaml_reference` return the fields, option sets and (for the trigger and
+   `manual_input`) the complete input-field catalog — every `kind:`, its data-source
+   key, and the `visible_when:` operators — generated from the compiler itself, so it
+   never drifts. For a module's fields use `describe_module(match=, compact=true)`.
+   No tool returns the whole catalog at once; ask per step.
+3. **Write with the friendly surface.** Declare trigger/`manual_input` form fields
+   with `inputs:` + `kind:` (text sub-types, `select`, `picklist`, `lookup`,
+   `checkbox`, `datetime`, and the rest) and conditional fields with `visible_when:`
+   — see [Manual-trigger inputs](#manual-trigger-inputs) and
+   [`manual_input`](#manual_input).
+4. **Let the compiler correct you.** `fsrpb compile` / `validate` errors name the
+   fix — an unknown `kind:`, `formType` or `visible_when:` operator comes back with
+   the allowed set and the nearest match. Iterate against the error, not against this
+   doc. See [Common errors](#common-errors).
+
 ## Quick orientation
 
 ```
@@ -160,7 +186,7 @@ These keys can be added to any step:
   on_remote: pick_from_record                            # route to remote agent
   for_each: {item: "{{ vars.ips }}"}                   # loop over a list
   mock_result: {data: {score: 0}}                       # mock output for testing
-  set: {last_lookup_at: "{{ now() }}"}                  # stamp vars after step
+  set: {last_lookup_at: "{{ arrow.utcnow().format('YYYY-MM-DDTHH:mm:ss') }}"}  # stamp vars after step
   with:                                                  # alias deep Jinja paths
     info: "{{ vars.steps.Enrich.data.code_output }}"
   post_comment: "auto-added by triage"                   # post a comment on the record
@@ -253,11 +279,13 @@ runtime (live-verified on 8.0.x, 2026-10):
    mapping. This feeds the compiler's type checking of
    `vars.input.params.<name>` references. It does **not** bind anything at
    runtime.
-2. **`inputVariables:`** (on the start step) — the declaration the platform
-   uses. With it, the compiler emits the trigger's input form *and* the
-   start step's `step_variables.input.params` mapping
+2. **`inputs:`** (on the start step) — the declaration the platform uses: the
+   friendly field list, same kinds as a `manual_input`'s `inputs:` (see
+   "Input fields" below). The compiler expands it into the trigger's form *and*
+   the start step's `step_variables.input.params` mapping
    (`{{vars.request.data["<name>"]}}` per name), which is what makes
-   `vars.input.params.<name>` resolve.
+   `vars.input.params.<name>` resolve. The raw `inputVariables:` list (FSR's
+   canonical shape) still works as an escape hatch; a step with both is an error.
 
 The start step must also carry **`module:`**: `type: start` with a `module:`
 compiles to `cybersponse.action` (the Execute-menu trigger); without one it
@@ -275,16 +303,17 @@ still work, so only a UI click shows it). The compiler fills the shape in, so
 keys win:
 
 ```yaml
-inputVariables:
-  - address_name                              # text field, label "Address Name"
-  - {name: count, formType: integer}          # dataType/type follow from formType
-  - {name: notify, label: Notify owner, formType: checkbox}
-  - {name: status, formType: picklist, dataSource: {...}}   # picklist/lookup need dataSource
+inputs:                                       # friendly form (see "Input fields")
+  - {name: scenario, kind: select, options: [SSH, RDP, Specify], default: SSH}
+  - {name: sev, kind: picklist, picklist: Severity}
+  - {name: owner, kind: lookup, module: people}
+  - {name: attacker_ip, kind: ipv4, visible_when: {field: scenario, eq: Specify}}
 ```
 
-Known formTypes: `text`, `textarea`, `richtext`, `html`, `integer`, `checkbox`,
-`file`, `picklist`, `multiselectpicklist`, `lookup`. Any other value compiles with a
-warning (the field may not draw); an input with no `name:` is an error.
+Raw `inputVariables:` (FSR's canonical shape) still works; `{name: count, formType:
+integer}` compiles with `dataType`/`type` filled in from the formType. Explicit keys
+win. An input with no `name:` is an error; a raw formType the dialog does not know
+compiles with a warning (the field may not draw).
 
 How values arrive (all live-verified):
 
@@ -293,18 +322,88 @@ How values arrive (all live-verified):
 | UI Execute dialog | works — the dialog puts the values in `vars.request.data`, and the emitted mapping copies them | n/a |
 | API, values as top-level trigger body keys (`pyfsr` `trigger(..., env={...})`) | works — the platform seeds `vars.input.params` directly | absent |
 | API, `pyfsr` `inputs={...}` | **null** — the key exists (from the declaration) but the value never arrives | works |
+| Runner with `inputs={...}` plus the same declared names as trigger values (what `run_playbook_yaml` sends since 0.4.9) | works | works |
+
+**Which name to read.** Compile `vars.input.params.<name>`. A reference to a declared
+`vars.inputs.<name>` is rewritten to the params form with a warning, because the `inputs=`
+route is the only one that fills `vars.inputs`. An undeclared `vars.inputs.<name>` is warned
+about: declare the name under `parameters:` and the start step's `inputVariables:`.
 
 Failure signature to recognize: a connector step reading an input param
 fails with `Invalid params provided :: Parameters <X> have either blank
 value or not provided`. That means the compiled start step's
 `arguments.step_variables.input.params` is `[]` — fix the YAML (add
-`module:` + `inputVariables:` to the start step), not the connector.
+`module:` + `inputs:` to the start step), not the connector.
+
+#### Input fields (`inputs:`)
+
+One friendly field list drives both forms: the Execute dialog of a record-action start
+step (`type: start` with `module:`) and a `manual_input` step. Each entry:
+
+| Key | Meaning |
+|---|---|
+| `name` | required; the variable the value is read from (`vars.input.params.<name>` on a start step, `vars.steps.<step>.input.<name>` after a manual_input) |
+| `kind` | required; see the kinds below |
+| `label`, `tooltip`, `required`, `default` | display label (defaults to `name`), help text, required flag, default value |
+| `options` | `select` / `multiselect`: the list of values |
+| `picklist` | `picklist` / `multiselectpicklist`: name of a managed FSR picklist (e.g. `Severity`); compiles to a dataSource over its values |
+| `module` | `lookup`: the module the typeahead searches (`people`, `alerts`, `indicators`, ...) |
+| `visible_when` | show this field only while another input matches (below) |
+
+| `kind` | Field | Value the playbook receives |
+|---|---|---|
+| `text`, `textarea`, `richtext`, `html`, `password` | text field of that editor | string |
+| `email`, `url`, `domain`, `ipv4`, `ipv6`, `filehash`, `phone` | text field validated to that format | string |
+| `integer` (`number` is an alias), `decimal` | numeric field | number |
+| `datetime` (`date` is an alias) | date picker | epoch integer, not an ISO string |
+| `checkbox` (`boolean` is an alias) | checkbox | boolean |
+| `select` | Dynamic List: a fixed set from `options:` | the plain string chosen |
+| `multiselect` | Dynamic List with multi-select | list of strings |
+| `picklist` | managed picklist (typeahead) | the picklist value |
+| `multiselectpicklist` | managed picklist, multi-select | list of picklist values |
+| `lookup` | typeahead over a module | the record |
+| `emailTemplate` | email subject/content editor | object `{subject, content, selectedTemplate}` |
+| `file`, `image` | file upload | file |
+| `json`, `object` | JSON editor | object |
+
+Compile-time checks: a `picklist` without `picklist:`, a `lookup` without `module:`,
+an unknown `kind`, and `select` without `options:` are errors.
+
+**`visible_when:`** shows a field only while an input matches. One condition, a list
+of conditions (ANDed), or `{logic: OR, conditions: [...]}`. Each condition names an
+input in `field:` and one operator: `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `in`, `nin`
+(`in`/`nin` take a list), or `isnull: true`.
+
+```yaml
+inputs:
+  - {name: scenario, kind: select, options: [Random, SSH, Specify]}
+  - {name: attacker_ip, kind: ipv4, visible_when: {field: scenario, eq: Specify}}
+  - {name: flag, kind: checkbox}
+  - {name: note, kind: textarea, visible_when: [{field: scenario, in: [SSH, Specify]}, {field: flag, eq: true}]}
+```
+
+A condition on a name the form does not declare warns, because that field would stay
+hidden.
 
 **A variable that renders as a number is stored as a number.** A `set_variable`
 value such as `"{{ '%Y%m%d' | strftime }}"` renders `20261203`, and later steps read it
 as an int, not text. Comparing it with a string then fails at render
 (`'<' not supported between instances of 'str' and 'int'`, live-verified on 8.0).
 Cast both sides (`| int`, or `| string`) when you compare.
+
+**There is no `now()` on the box.** `{{ now() }}` is undefined: the step fails with
+`CS-WF-5`, and the compiler rejects it. Use the forms below (live-verified on 8.0.1):
+
+| Need | Form | Renders |
+|------|------|---------|
+| Current time, ISO text | `{{ arrow.utcnow().format('YYYY-MM-DDTHH:mm:ss') }}` | `<ISO time>` |
+| Window start, epoch int | `{{ arrow.utcnow().shift(hours=-1).int_timestamp }}` | `<epoch int>` |
+| Current epoch int | `{{ '%s' | strftime }}` | `<epoch int>` |
+| Compact date | `{{ '%Y%m%d' | strftime }}` | `<yyyymmdd int>` |
+
+`.timestamp()` (with parentheses) fails on the box with `'int' object is not callable`:
+the box's arrow exposes `timestamp` as an int property. The compiler rewrites it to
+`.int_timestamp` and warns.
 
 **Only stock Jinja2 tests exist on the box.** Ansible's tests (`match`, `search`,
 `regex`, ...) are not registered in the workflow engine; use the `regex_search` filter
@@ -365,7 +464,7 @@ converted to underscores (case preserved):
   params:
     since: "{{ vars.lastPullTime }}"
   set:
-    fetched_at: "{{ now() }}"
+    fetched_at: "{{ '%s' | strftime }}"
     pull_window: "{{ vars.lastPullTime }}"
 ```
 
@@ -781,10 +880,9 @@ they disagree renders with the wrong operator selected.
 `is_approval_legacy` warning. Check on the box that it renders as an approval before
 you rely on it.
 
-`inputs[]` per-field keys: `name`, `kind`, `label`, `tooltip`, `required`,
-`default`, `options`. Supported `kind:` values: `text, textarea, richtext,
-html, email, url, password, integer, number, checkbox, boolean, select,
-datetime, json`. `kind: select` needs `options:`.
+`inputs[]` takes the same per-field keys and `kind:` values as a start step's
+`inputs:`, including `select` (a Dynamic List), `picklist`, `lookup`, `emailTemplate`
+and `visible_when:`. See "Input fields (`inputs:`)" under Manual-trigger inputs.
 
 After the operator submits, form fields are read at
 `vars.steps.<step_name>.input.<name>`.
