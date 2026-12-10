@@ -3,6 +3,9 @@
 Workflows and tools that make an AI agent competent on FortiSOAR. One registry
 and one safety gate, served three ways: an MCP server, a CLI, and a Python API.
 
+**Documentation:** https://ftnt-dspille.github.io/fsr-agentic-toolkit/ (setup per agent, workflows, the hosted
+team server, and how the [FortiSOAR agentic workshop](https://ftnt-dspille.github.io/fsr-agentic-workshop/) uses it).
+
 ## Where it sits
 
 ```
