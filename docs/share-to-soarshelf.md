@@ -1,8 +1,9 @@
 # Share to soarshelf
 
 `share_to_soarshelf` sends one item from a FortiSOAR box to [soarshelf](https://soarshelf.cse-fortisoar.com),
-the community site, in one call. It exports the item, checks it with soarshelf's own pipeline, and
-opens a pull request to the public `ftnt-dspille/soarshelf` repository from the user's GitHub fork.
+the community site, in one call: a playbook collection, a solution pack, a connector or a widget. It exports
+the item, checks it with soarshelf's own pipeline, and uploads it. Sign in once (step 2) and every later share
+is one call; the site credits your GitHub account and applies its review rules.
 
 ## Guide
 
@@ -12,9 +13,12 @@ opens a pull request to the public `ftnt-dspille/soarshelf` repository from the 
    pip install "soarshelf @ git+https://github.com/ftnt-dspille/soarshelf.git#subdirectory=pipeline"
    ```
 
-   Sign in to GitHub with `gh auth login`. Without it, the tool still checks the item and writes a zip.
+2. Sign in to soarshelf once, like `gh auth login`: ask the agent to run `soarshelf_login` (or run
+   `soarshelf login` in a terminal). Your browser opens soarshelf with a code filled in; sign in with GitHub,
+   check the code, click Approve. The token lasts 90 days. Details: "Upload with a soarshelf CLI token" below.
+   Without a token the tool falls back to a pull request from your fork (needs `gh auth login`), then to a zip.
 
-2. Dry run first. The default is `dry_run=true`: the item is exported, checked, and the pull request it
+3. Dry run first. The default is `dry_run=true`: the item is exported, checked, and the pull request it
    would open is shown. Nothing is pushed or opened.
 
    ```
@@ -23,13 +27,14 @@ opens a pull request to the public `ftnt-dspille/soarshelf` repository from the 
      "rights_confirmed": true}' --instance <box-alias>
    ```
 
-3. Read every finding. A `BLOCK` (or a REJECT decision) stops the call. A `WARN` does not stop it, but
+4. Read every finding. A `BLOCK` (or a REJECT decision) stops the call. A `WARN` does not stop it, but
    it is a reason for a reviewer to hold the item, and the source should be fixed before submitting.
    A REJECT for "Matches an official playbook" names the fields that would excuse it: pass `official_forks`
    for the playbooks it lists (see "Declared packs and forks" below).
 
-4. Submit with `dry_run=false`. The tool opens a pull request from the user's fork with soarshelf's own
-   PR body (the checks, the trust tier, the live test if one was run). The pull request is public.
+5. Submit with `dry_run=false`. With a token the item is uploaded and soarshelf's checks open the pull
+   request; without one the tool opens it from your fork with soarshelf's own PR body (the checks, the trust
+   tier, the live test if one was run). Either way the pull request is public.
 
 ### Upload with a soarshelf CLI token (no gh, no browser step per upload)
 
