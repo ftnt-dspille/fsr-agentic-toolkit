@@ -1,3 +1,14 @@
+## 0.4.36
+
+- Widget footgun catalogue: `lint_widget` now checks 58 rules (was 52) and attaches the knowledgebase section (`kb`)
+  to each finding. New rules: `copyright-header-missing`, `file-not-world-readable`, `view-root-ng-controller`,
+  `interval-no-cancel`, `save-no-validity-guard`, `info-compatibility-missing`. `widget_rules.py` lists every rule,
+  automated or skill-only. The linter's line numbers are correct after a multi-line block comment.
+- The scaffold now ships a copyright block on its logic file and an `$invalid` guard in `save()`.
+- New skill `widget-angularjs` (`fsr-agentic-toolkit skills`): the AngularJS rules for FortiSOAR widgets, with
+  footguns, services, testing and packaging references and a generated rule reference.
+- New skill `fsr-widget-design` (house look and feel). Paths that only existed on one machine are replaced.
+
 # Changelog
 
 ## 0.4.36

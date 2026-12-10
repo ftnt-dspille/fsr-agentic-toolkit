@@ -16,6 +16,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .widget_rules import BY_ID
+
 PAGE_LABELS = ("View Panel", "Dashboard", "Reports", "Listing", "Add Form")
 REQUIRED_FILES = ("info.json", "view.html", "view.controller.js", "edit.html", "edit.controller.js")
 NAME_RE = re.compile(r"^[a-z][A-Za-z0-9]*$")
@@ -54,6 +56,8 @@ class _Report:
 
     def add(self, sev: str, rule: str, file: str, message: str, line: int = 0) -> None:
         item = {"rule": rule, "file": file, "message": message}
+        if rule in BY_ID:
+            item["kb"] = BY_ID[rule]["kb"]  # where the footgun comes from; see widget_rules.py
         if line:
             item["line"] = line
         (self.errors if sev == "error" else self.warnings).append(item)
@@ -199,6 +203,11 @@ def _lint_info(root: Path, rep: _Report) -> dict[str, Any] | None:
             elif "." not in entry:
                 rep.add("warning", "enablefor-bare-state", "info.json",
                         f"enableFor entry \"{entry}\" has no dot; state names are namespaced, so it matches no state.")
+    compat = meta.get("compatibility")
+    if not isinstance(compat, list) or not compat:
+        rep.add("error", "info-compatibility-missing", "info.json",
+                "metadata.compatibility lists no FortiSOAR version, so Content Hub will not let anyone install the "
+                "widget. List the versions it runs on, for example [\"7.6.0\"].")
     pages = meta.get("pages")
     if not is_drawer and (not isinstance(pages, list) or not pages):
         rep.add("error", "info-pages", "info.json",
@@ -370,7 +379,8 @@ _SECRET = re.compile(r"""(?i)\b(password|passwd|secret|api[_-]?key|token)\b\s*[:
 
 
 def _strip_js_comments(src: str) -> str:
-    src = re.sub(r"/\*[\s\S]*?\*/", "", src)
+    # Keep the newlines of a block comment: every finding reports a line number of the original file.
+    src = re.sub(r"/\*[\s\S]*?\*/", lambda m: "\n" * m.group(0).count("\n"), src)
     return re.sub(r"(^|[^:])//[^\n]*", r"\1", src)
 
 
@@ -684,6 +694,50 @@ def bump_widget_dir(path: str | Path, part: str = "patch") -> dict[str, Any]:
     return {"name": name, "from": old, "to": new, "files": ["info.json", *changed]}
 
 
+_OWN_VIEW_FILES = ("view.html", "edit.html", "view.controller.js", "edit.controller.js")
+
+
+def _lint_footguns(root: Path, rep: _Report) -> None:
+    """Mechanical footguns from the knowledge base that the rules above do not cover. Each id is listed in
+    ``widget_rules.py`` with its knowledge-base section and the reason it breaks on a box."""
+    own = [root / f for f in _OWN_VIEW_FILES if (root / f).is_file()]
+    own += [p for p in _js_files(root) if p not in own]
+    for p in own:
+        raw = _read(p) or ""
+        if "Copyright start" not in raw[:600]:
+            rep.add("warning", "copyright-header-missing", str(p.relative_to(root)),
+                    "no MIT copyright block at the top. Content Hub's submission linter rejects files without one; "
+                    "add the same block the scaffold uses to every .js, .html and .css file.")
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and not p.stat().st_mode & 0o004:
+            rep.add("error", "file-not-world-readable", str(p.relative_to(root)),
+                    "not readable by other users, so Content Hub rejects the package. Run `chmod -R a+r` on the "
+                    "widget folder before packing.")
+    html = _read(root / "view.html")
+    if html:
+        first_tag = re.search(r"<[A-Za-z][^>]*>", re.sub(r"<!--[\s\S]*?-->", "", html))
+        if first_tag and re.search(r"\s(?:data-)?ng-controller\s*=", " " + first_tag.group(0)):
+            rep.add("error", "view-root-ng-controller", "view.html",
+                    "ng-controller on the root element of view.html. SOAR's publish rewrites the controller "
+                    "registration but not this attribute, so a second, dead scope appears: {{ }} renders literally "
+                    "and ng-if anchors stay as comments. Remove it; the platform wires the controller by name.")
+    for p in _js_files(root):
+        code = _strip_js_comments(_read(p) or "")
+        if re.search(r"\$interval\s*\(|setInterval\s*\(", code) and "$destroy" not in code:
+            rep.add("warning", "interval-no-cancel", str(p.relative_to(root)),
+                    "starts an interval but never cancels it in a $scope.$on('$destroy') handler. Each re-mount of "
+                    "the widget (dashboard refresh, tab switch) adds another running timer. Cancel it: "
+                    "$interval.cancel(handle) or clearInterval(handle).")
+    ec = root / "edit.controller.js"
+    if ec.is_file():
+        code = _strip_js_comments(_read(ec) or "")
+        if re.search(r"(?:\$scope|vm)\.save\s*=\s*(?:function|\()|\bfunction\s+save\s*\(", code) \
+                and not re.search(r"\$invalid|\$valid|\$setTouched", code):
+            rep.add("warning", "save-no-validity-guard", "edit.controller.js",
+                    "save() never checks the form's validity. Call $setTouched() and return early when $invalid, or "
+                    "users save empty configs.")
+
+
 def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     """Lint a widget folder (or the repo that holds ``widget/``) or a packaged ``.tgz``.
 
@@ -721,6 +775,7 @@ def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     _lint_css_and_hygiene(root, rep)
     _lint_theme_surfaces(root, rep)
     _lint_text(root, rep)
+    _lint_footguns(root, rep)
     return {"ok": not rep.errors, "errors": rep.errors, "warnings": rep.warnings, "root": str(root)}
 
 
@@ -749,7 +804,11 @@ _INFO = """{
 }
 """
 
-_LOGIC = """"use strict";
+_LOGIC = """/* Copyright start
+   MIT License
+   Copyright (c) 2026 Your Team
+   Copyright end */
+"use strict";
 // Pure logic for __TITLE__: no Angular, no DOM, no network. The controllers pass data in and
 // render what comes back; jest runs these functions directly.
 //
@@ -968,6 +1027,8 @@ _EDIT_CTRL = """/* Copyright start
 
     $scope.canSave = function () { return !!$scope.config.module; };
     $scope.save = function () {
+      var form = $scope["edit__CAP__Form"];
+      if (form && form.$invalid) { form.$setTouched(); return; }
       if (!$scope.canSave()) return;
       $uibModalInstance.close($scope.config);
     };

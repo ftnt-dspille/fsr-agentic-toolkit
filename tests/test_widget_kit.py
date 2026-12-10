@@ -298,7 +298,7 @@ def test_a_close_wrapper_is_judged_by_what_its_callers_pass(tmp_path, arg, ok):
         "function closeModal(result, dismiss) { if (dismiss) { $uibModalInstance.dismiss('cancel'); }"
         " else { $uibModalInstance.close(result); } }\n    $scope.save = function () { return closeModal(%s, false); };")
     edit(d, "edit.controller.js", lambda s: re.sub(
-        r"\$scope\.save = function \(\) \{[^}]*\};", lambda _: wrapper % arg, s, count=1, flags=re.DOTALL))
+        r"\$scope\.save = function \(\) \{.*?\n    \};", lambda _: wrapper % arg, s, count=1, flags=re.DOTALL))
     assert ("edit-close-drops-platform-config" not in rules(d)) is ok
 
 
