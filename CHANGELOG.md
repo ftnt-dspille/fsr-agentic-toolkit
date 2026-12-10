@@ -1,3 +1,17 @@
+# Changelog
+
+## 0.4.38
+
+- New CLI token upload. `share_to_soarshelf` uploads with a soarshelf CLI token when one is stored (ranked before
+  the GitHub pull request and the zip): no fork, no browser step. The site applies the same account, strike and
+  daily-limit rules. The token comes from `SOARSHELF_TOKEN`, or the file `soarshelf login` writes
+  (`$XDG_CONFIG_HOME/soarshelf/token`, mode 0600).
+- New tool `soarshelf_login` (`start`, `finish`, `status`, `logout`): the device sign-in. `start` returns the link and
+  the code to show the user; `finish` waits for the approval and stores the token. No pipeline install is needed.
+- `solution_packs` and `official_forks` now travel in the upload form (`solutionPacks`, `officialFork`) and soarshelf's
+  intake maps them. The toolkit no longer merges them into meta.yaml itself. An older soarshelf pipeline that does
+  not map them is reported in `unknowns`.
+
 ## 0.4.37
 
 - `lint_widget` is always listed: it is offline and read-only, so the widgets group no longer gates it
@@ -18,23 +32,6 @@
 - New skill `widget-angularjs` (`fsr-agentic-toolkit skills`): the AngularJS rules for FortiSOAR widgets, with
   footguns, services, testing and packaging references and a generated rule reference.
 - New skill `fsr-widget-design` (house look and feel). Paths that only existed on one machine are replaced.
-
-# Changelog
-
-## 0.4.38
-
-- New CLI token upload. `share_to_soarshelf` uploads with a soarshelf CLI token when one is stored (ranked before
-  the GitHub pull request and the zip): no fork, no browser step. The site applies the same account, strike and
-  daily-limit rules. The token comes from `SOARSHELF_TOKEN`, or the file `soarshelf login` writes
-  (`$XDG_CONFIG_HOME/soarshelf/token`, mode 0600).
-- New tool `soarshelf_login` (`start`, `finish`, `status`, `logout`): the device sign-in. `start` returns the link and
-  the code to show the user; `finish` waits for the approval and stores the token. No pipeline install is needed.
-- `solution_packs` and `official_forks` now travel in the upload form (`solutionPacks`, `officialFork`) and soarshelf's
-  intake maps them. The toolkit no longer merges them into meta.yaml itself. An older soarshelf pipeline that does
-  not map them is reported in `unknowns`.
-
-## 0.4.36
-
 - `share_to_soarshelf` takes `solution_packs` (official Content Hub packs the item calls into, `[{name, min_version}]`)
   and `official_forks` (deliberate copies of an official playbook, `[{playbook, of, reason}]`). They are written
   to meta.yaml as `solution_packs` and `official_fork` and passed through unchanged; soarshelf's checks decide what
