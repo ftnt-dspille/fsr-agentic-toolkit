@@ -13,6 +13,7 @@ from typing import Any
 
 from pyfsr.projection import to_jsonable
 
+from .filters import resolve_tile_config
 from .spec import ToolSpec, _obj
 from .widget_kit import _widget_root, bump_widget_dir, lint_widget_dir, scaffold_widget_dir
 
@@ -151,6 +152,8 @@ def _h_place_widget(client, *, dashboard: str, widget: str, version: str, title:
     its widget. Returns the record's uuid and the wid so the saved settings can be read back later.
     """
     api = client.reporting if kind == "report" else client.dashboards
+    # Typed config: picklist labels in its count query become IRIs before anything is saved (refused when unknown).
+    config = resolve_tile_config(client, config) if config else config
     existed = True
     try:
         api.get(dashboard)

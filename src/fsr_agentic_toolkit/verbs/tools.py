@@ -52,6 +52,7 @@ from pyfsr.exceptions import PermissionError as FortiSOARPermissionError
 from pyfsr.projection import project, to_jsonable
 
 # --------------------------------------------------------------------------- spec
+from ..filters import typed_body
 from ..spec import ToolSpec, _obj
 from ..spec import legacy_map as _legacy
 from .archetypes import map_use_case
@@ -312,11 +313,11 @@ def _h_search_records_raw(client, *, module, term="", limit=30, fields=None, sum
     ran: dict[str, Any] = {"index_search": {"$search": term, "total": 0}}
     names = _text_fields(client, module)
     if names:
-        body = {
+        body = typed_body({
             "logic": "OR",
             "limit": limit,
             "filters": [{"field": n, "operator": "like", "value": f"%{term}%"} for n in names],
-        }
+        })
         out = project(client.records(module).query(body), fields=fields, summary=summary)
         ran["field_match"] = {"query": body, "total": out.total or 0}
     else:
@@ -411,7 +412,9 @@ def _h_query_records(
 ) -> Any:
     # pyfsr's records().query refuses filters the box would widen or 500 on.
     _check_filter_fields(client, module, filters)
-    body: dict[str, Any] = {"logic": logic, "filters": _friendly_picklist_filters(client, module, filters or [])}
+    body: dict[str, Any] = typed_body(
+        {"logic": logic, "filters": _friendly_picklist_filters(client, module, filters or [])}
+    )
     if sort:
         body["sort"] = sort
     if limit:
@@ -498,7 +501,7 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
     if isinstance(sort, list):  # the filter form's sort clauses, [{field, direction}]
         body["sort"] = sort
     _check_filter_fields(client, module, body.get("filters") or [])
-    body["filters"] = _friendly_picklist_filters(client, module, body.get("filters") or [])
+    body = typed_body({**body, "filters": _friendly_picklist_filters(client, module, body.get("filters") or [])})
     offset = max(0, int(offset or 0))
     if limit:
         # Paging: fetch through offset+limit and skip the first `offset` on the box's own order, so offset past the
@@ -566,7 +569,7 @@ def _h_bulk_update_records(
     if records is None:
         if not where or not set:
             raise ValueError("provide records=[...], or both where=<predicate> and set={...}")
-        page = client.records(module).query({**client.records(module).where_body(where), "limit": limit})
+        page = client.records(module).query(typed_body({**client.records(module).where_body(where), "limit": limit}))
         members = page.get("hydra:member") if isinstance(page, dict) else getattr(page, "members", page)
         total = page.get("hydra:totalItems") if isinstance(page, dict) else getattr(page, "total", None)
         # Never update a silent subset: more matches than `limit` is refused with the true count, not capped.
@@ -797,7 +800,7 @@ def _h_count_records(client, *, module, where="") -> Any:
     criticals" is a cheap decision input, not a full query that risks the output
     cap. Empty ``where`` counts the whole module.
     """
-    body = client.records(module).where_body(where) if where else None
+    body = typed_body(client.records(module).where_body(where)) if where else None
     return {"module": module, "where": where or None, "count": client.records(module).count(body)}
 
 

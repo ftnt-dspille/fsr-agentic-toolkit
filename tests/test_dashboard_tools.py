@@ -58,10 +58,18 @@ class Box:
         self.store.pop(path.rsplit("/", 1)[1])
 
 
+PICKLISTS = {"AlertStatus": [{"itemValue": "Open", "iri": "/api/3/picklists/p-open"},
+                             {"itemValue": "Closed", "iri": "/api/3/picklists/p-closed"}]}
+
+
 def make_client(dash=(), reports=(), templates=()):
     boxes = (Box("/api/3/dashboard", rows=dash), Box("/api/3/reporting", rows=reports),
              Box("/api/3/system_view_templates", key="name", rows=templates))
     router = SimpleNamespace(boxes=boxes)
+    # the module's picklist bindings and catalog (pyfsr's client.picklists), so a label in a saved query resolves
+    router.picklists = SimpleNamespace(
+        for_field=lambda module, field: "AlertStatus" if (module, field) == ("alerts", "status") else None,
+        values=lambda name: PICKLISTS[name])
 
     def pick(path):
         return next(b for b in boxes if path.startswith(b.base))
@@ -130,7 +138,10 @@ def test_update_view_layout_keeps_the_rest_of_the_template():
     assert c.boxes[2].store["t1"]["config"]["actionButtons"] == [{"id": "a"}]
 
 
-OPEN_SOURCES = [{"module": "alerts", "query": {"logic": "AND", "filters": [{"field": "status", "operator": "nin", "value": ["x"]}]}}]
+OPEN_SOURCES = [{"module": "alerts", "query": {"logic": "AND", "filters": [{"field": "status", "operator": "nin", "value": ["Closed"]}]}}]
+# What the box stores for OPEN_SOURCES: the label is the picklist IRI, and the filter carries its type.
+OPEN_SOURCES_SAVED = [{"module": "alerts", "query": {"logic": "AND", "filters": [
+    {"field": "status", "operator": "nin", "value": ["/api/3/picklists/p-closed"], "type": "object"}]}}]
 
 
 def test_place_widget_reads_its_config_back_and_keeps_the_sources():
@@ -139,7 +150,7 @@ def test_place_widget_reads_its_config_back_and_keeps_the_sources():
                              config={"sources": OPEN_SOURCES})
     assert placed["config_saved"] is True and placed["config_missing"] == []
     stored = _h_read_dashboard_widget(c, dashboard="Open", widget="openWorkCount")["placements"][0]["config"]
-    assert stored["sources"] == OPEN_SOURCES
+    assert stored["sources"] == OPEN_SOURCES_SAVED
 
 
 def test_config_check_names_each_key_the_box_did_not_keep():

@@ -83,7 +83,7 @@ def test_count_lowers_predicate_and_returns_total():
     c = _Client(count=7)
     out = tools.dispatch(c, "count_records", {"module": "alerts", "where": "status=Open and severity=Critical"})
     body = c.store["count_body"]
-    assert {"field": "status.itemValue", "operator": "eq", "value": "Open"} in body["filters"]
+    assert {"field": "status.itemValue", "operator": "eq", "value": "Open", "type": "primitive"} in body["filters"]
     assert out == {"module": "alerts", "where": "status=Open and severity=Critical", "count": 7}
 
 
