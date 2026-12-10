@@ -202,7 +202,7 @@ def test_rejected_without_rights_confirmation_nothing_is_submitted(tmp_path, gh_
 
 
 def _precheck_stub(decision="publish", written=None, update=False):
-    def fake(payload, form, *, kind, login, uid, target):
+    def fake(payload, form, *, kind, login, uid, target, extra_meta=None):
         folder = written
         return share.Precheck(decision, [] if decision != "reject" else ["Blocked"],
                               [{"id": "meta.required", "severity": "pass", "title": "ok"}],
@@ -360,3 +360,122 @@ def test_a_rejected_item_is_refused_with_its_findings(tmp_path, monkeypatch):
                                  title="t", summary="s", use_cases=["utility"], rights_confirmed=True,
                                  dry_run=False, output_dir=str(tmp_path / "out"))
     assert r["status"] == "blocked" and "would_submit" not in r["data"] and "submission" not in r["data"]
+
+
+# ----------------------------------------------------------------------------- meta.yaml fields soarshelf's form does not map
+
+PACK_FIELD = [{"name": "fortiManagerZTPFlow", "min_version": "1.2.0"}]
+FORK_FIELD = [{"playbook": "> policy request: get or create fmg policy package",
+               "of": "> get or create fmg policy package", "reason": "Fixes the OID condition."}]
+
+
+def _fake_submission(captured, *, decision="publish", checks=(), error=None):
+    """A stand-in for soarshelf.submission: its to_meta maps the form only, as the real one does."""
+    sub = SimpleNamespace()
+
+    def to_meta(form, author):
+        return {"title": form["title"], "author": author, "version": form["version"]}
+
+    def intake(file, form, author, content, author_id=None):
+        captured.append(sub.to_meta(form, author))
+        if error:
+            raise error
+        return SimpleNamespace(decision=decision, reasons=[], checks=list(checks), slug="x", kind="playbook",
+                               strike=False, written=None, update=False, previous_version=None)
+
+    sub.to_meta = to_meta
+    sub.intake = intake
+    return sub
+
+
+def _form():
+    return share.form_for(title="T", summary="S", description="", use_cases=["utility"], tags=[], version="1.0.1",
+                          min_version="", changes="", source="", rights_confirmed=True)
+
+
+def test_solution_packs_and_official_forks_reach_soarshelf_meta(tmp_path, monkeypatch):
+    captured = []
+    sub = _fake_submission(captured)
+    monkeypatch.setattr(share, "_pipeline", lambda: {"submission": sub})
+    orig = sub.to_meta
+    share.precheck(tmp_path / "x.json", _form(), kind="playbook", login="dylan-test", uid=42, target=tmp_path,
+                   extra_meta={"solution_packs": PACK_FIELD, "official_fork": FORK_FIELD})
+    assert captured[0]["solution_packs"] == PACK_FIELD
+    assert captured[0]["official_fork"] == FORK_FIELD
+    assert captured[0]["version"] == "1.0.1"           # the form's own mapping is unchanged
+    assert sub.to_meta is orig                          # restored after the intake
+
+
+def test_no_declared_fields_leaves_the_meta_as_soarshelf_builds_it(tmp_path, monkeypatch):
+    captured = []
+    sub = _fake_submission(captured)
+    monkeypatch.setattr(share, "_pipeline", lambda: {"submission": sub})
+    share.precheck(tmp_path / "x.json", _form(), kind="playbook", login="dylan-test", uid=42, target=tmp_path)
+    assert "solution_packs" not in captured[0] and "official_fork" not in captured[0]
+
+
+def test_meta_fields_are_restored_when_the_intake_fails(tmp_path, monkeypatch):
+    sub = _fake_submission([], error=RuntimeError("box down"))
+    monkeypatch.setattr(share, "_pipeline", lambda: {"submission": sub})
+    orig = sub.to_meta
+    with pytest.raises(RuntimeError, match="box down"):
+        share.precheck(tmp_path / "x.json", _form(), kind="playbook", login="", uid=None, target=tmp_path,
+                       extra_meta={"solution_packs": PACK_FIELD})
+    assert sub.to_meta is orig
+
+
+def test_tool_passes_the_two_fields_to_the_precheck_unchanged(tmp_path, monkeypatch, gh_signed_out):
+    seen = {}
+
+    def fake(payload, form, *, kind, login, uid, target, extra_meta=None):
+        seen.update(extra_meta or {})
+        return share.Precheck("reject", ["Blocked"], [], None, kind, False, False, None, None)
+
+    monkeypatch.setattr(share, "precheck", fake)
+    f = tmp_path / "demo.json"
+    f.write_text("{}")
+    share.share_to_soarshelf(None, type="playbook", path=str(f), title="T", summary="S", use_cases=["utility"],
+                             rights_confirmed=True, solution_packs=PACK_FIELD, official_forks=FORK_FIELD,
+                             output_dir=str(tmp_path / "out"))
+    assert seen == {"solution_packs": PACK_FIELD, "official_fork": FORK_FIELD}
+
+
+def test_the_tool_schema_declares_both_fields():
+    spec = next(s for s in WORKFLOW_SPECS if s.name == "share_to_soarshelf")
+    props = spec.input_schema["properties"]
+    assert props["solution_packs"]["items"]["required"] == ["name", "min_version"]
+    assert props["official_forks"]["items"]["required"] == ["playbook", "of", "reason"]
+
+
+OFFICIAL = {"id": "provenance.official-structure", "severity": "block", "title": "Matches an official playbook",
+            "detail": "1 playbook(s) have the same steps as playbooks in 'fortiManagerZTPFlow'.",
+            "location": "00 - Policy Request Automation \u203a > get or create fmg policy package; "
+                        "00 - Policy Request Automation \u203a > get or create service"}
+UUID = {"id": "provenance.official-uuid", "severity": "block", "title": "Official Content Hub content",
+        "detail": "1 item(s) are copies of published vendor content.", "location": "c \u203a > p"}
+
+
+def test_a_structure_reject_names_the_fields_that_excuse_it():
+    hint = share._excuse([OFFICIAL])
+    assert hint["fields"] == ["official_forks"]
+    assert hint["playbooks"] == ["> get or create fmg policy package", "> get or create service"]
+    for word in ("official_forks", "playbook", "of", "reason", "solution_packs", "min_version"):
+        assert word in hint["message"]
+
+
+def test_an_official_uuid_copy_is_not_excusable():
+    assert share._excuse([UUID]) is None
+    assert share._excuse([]) is None
+
+
+def test_a_refused_tool_call_says_which_fields_would_excuse_it(tmp_path, monkeypatch, gh_signed_out):
+    monkeypatch.setattr(share, "precheck", lambda *a, **k: share.Precheck(
+        "reject", ["Matches an official playbook"], [OFFICIAL], None, "playbook", False, False, None, None))
+    f = tmp_path / "demo.json"
+    f.write_text("{}")
+    r = share.share_to_soarshelf(None, type="playbook", path=str(f), title="T", summary="S", use_cases=["utility"],
+                                 rights_confirmed=True, output_dir=str(tmp_path / "out"))
+    assert r["status"] == "blocked"
+    assert "official_forks" in r["data"]["refused"] and "submission" not in r["data"]
+    assert r["data"]["excuse"]["fields"] == ["official_forks"]
+    assert "> get or create service" in r["data"]["excuse"]["playbooks"]

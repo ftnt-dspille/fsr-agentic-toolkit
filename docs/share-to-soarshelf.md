@@ -25,6 +25,8 @@ opens a pull request to the public `ftnt-dspille/soarshelf` repository from the 
 
 3. Read every finding. A `BLOCK` (or a REJECT decision) stops the call. A `WARN` does not stop it, but
    it is a reason for a reviewer to hold the item, and the source should be fixed before submitting.
+   A REJECT for "Matches an official playbook" names the fields that would excuse it: pass `official_forks`
+   for the playbooks it lists (see "Declared packs and forks" below).
 
 4. Submit with `dry_run=false`. The tool opens a pull request from the user's fork with soarshelf's own
    PR body (the checks, the trust tier, the live test if one was run). The pull request is public.
@@ -41,7 +43,7 @@ payload at https://soarshelf.pages.dev/submit, signed in with the account that s
 ```
 share_to_soarshelf(type, name?, uuid?, path?, title?, summary?, description?, use_cases?, tags?,
                    version?, min_version?, changes?, source?, rights_confirmed?, dry_run=true,
-                   test=false, test_playbooks?, output_dir?)
+                   test=false, test_playbooks?, output_dir?, solution_packs?, official_forks?)
 ```
 
 Give exactly one source: `name` (or `uuid`) on the box, or `path` to a local file or folder. With several
@@ -66,9 +68,36 @@ Other arguments:
 - `output_dir` defaults to `~/.cache/fsr-agentic-toolkit/share-to-soarshelf/<time>-<name>`. The raw export is
   deleted after the check; the cleaned item and any zip stay there.
 
+- `solution_packs`: `[{name, min_version}]`, the official Content Hub packs the item calls into. Written to
+  meta.yaml as `solution_packs`. A reference to one of the pack's playbooks is then covered, and the item page
+  asks users to install that pack first at `min_version`.
+- `official_forks`: `[{playbook, of, reason}]`, the playbooks that deliberately copy an official playbook
+  (maintainers only). Written to meta.yaml as `official_fork`. Each named playbook is excused from the
+  "Matches an official playbook" REJECT and shows its reason on the Checks tab. `playbook` is this item's
+  playbook name, `of` the official playbook's name in the pack, and `reason` says what changed.
+
+Both fields are passed through unchanged: soarshelf decides what they excuse. soarshelf's upload form does not
+map them, so the tool adds them to the meta for its pre-check only (`_meta_fields` in `workflows/share.py`).
+A stale entry, a playbook the item does not contain, or a malformed entry is soarshelf's WARN or BLOCK.
+
+### Declared packs and forks
+
+When a playbook in the collection has the same steps as an official playbook, soarshelf REJECTs it unless it is
+declared. Declare it in the same call:
+
+```
+share_to_soarshelf({"type": "playbook", "name": "<collection>", ...,
+  "solution_packs": [{"name": "fortiManagerZTPFlow", "min_version": "1.2.0"}],
+  "official_forks": [{"playbook": "> my fixed copy", "of": "> the official playbook",
+                      "reason": "Fixes the OID condition in the package lookup."}]})
+```
+
+An official uuid copy (a playbook that is itself the published vendor content) is not excusable and gets no
+hint. Link to the Content Hub instead.
+
 Result: a `WorkflowResult`. `data` holds the decision, the reasons, every check, the slug, whether it updates
 an item already on the site, the route (`github-pull-request` or `zip-handoff`), `would_submit` (dry run) or
-`submission` (submitted or packaged), and `test`.
+`submission` (submitted or packaged), `test`, and `excuse` (the fields that would excuse a structure REJECT).
 
 ## What the checks are
 
