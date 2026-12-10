@@ -160,7 +160,7 @@ These keys can be added to any step:
   on_remote: pick_from_record                            # route to remote agent
   for_each: {item: "{{ vars.ips }}"}                   # loop over a list
   mock_result: {data: {score: 0}}                       # mock output for testing
-  set: {last_lookup_at: "{{ arrow.utcnow().format('YYYY-MM-DDTHH:mm:ss') }}"}  # stamp vars after step
+  set: {last_lookup_at: "{{ now() }}"}                  # stamp vars after step
   with:                                                  # alias deep Jinja paths
     info: "{{ vars.steps.Enrich.data.code_output }}"
   post_comment: "auto-added by triage"                   # post a comment on the record
@@ -293,12 +293,6 @@ How values arrive (all live-verified):
 | UI Execute dialog | works — the dialog puts the values in `vars.request.data`, and the emitted mapping copies them | n/a |
 | API, values as top-level trigger body keys (`pyfsr` `trigger(..., env={...})`) | works — the platform seeds `vars.input.params` directly | absent |
 | API, `pyfsr` `inputs={...}` | **null** — the key exists (from the declaration) but the value never arrives | works |
-| Runner with `inputs={...}` plus the same declared names as trigger values (what `run_playbook_yaml` sends since 0.4.9) | works | works |
-
-**Which name to read.** Compile `vars.input.params.<name>`. A reference to a declared
-`vars.inputs.<name>` is rewritten to the params form with a warning, because the `inputs=`
-route is the only one that fills `vars.inputs`. An undeclared `vars.inputs.<name>` is warned
-about: declare the name under `parameters:` and the start step's `inputVariables:`.
 
 Failure signature to recognize: a connector step reading an input param
 fails with `Invalid params provided :: Parameters <X> have either blank
@@ -311,20 +305,6 @@ value such as `"{{ '%Y%m%d' | strftime }}"` renders `20261203`, and later steps 
 as an int, not text. Comparing it with a string then fails at render
 (`'<' not supported between instances of 'str' and 'int'`, live-verified on 8.0).
 Cast both sides (`| int`, or `| string`) when you compare.
-
-**There is no `now()` on the box.** `{{ now() }}` is undefined: the step fails with
-`CS-WF-5`, and the compiler rejects it. Use the forms below (live-verified on 8.0.1):
-
-| Need | Form | Renders |
-|------|------|---------|
-| Current time, ISO text | `{{ arrow.utcnow().format('YYYY-MM-DDTHH:mm:ss') }}` | `<ISO time>` |
-| Window start, epoch int | `{{ arrow.utcnow().shift(hours=-1).int_timestamp }}` | `<epoch int>` |
-| Current epoch int | `{{ '%s' | strftime }}` | `<epoch int>` |
-| Compact date | `{{ '%Y%m%d' | strftime }}` | `<yyyymmdd int>` |
-
-`.timestamp()` (with parentheses) fails on the box with `'int' object is not callable`:
-the box's arrow exposes `timestamp` as an int property. The compiler rewrites it to
-`.int_timestamp` and warns.
 
 **Only stock Jinja2 tests exist on the box.** Ansible's tests (`match`, `search`,
 `regex`, ...) are not registered in the workflow engine; use the `regex_search` filter
@@ -385,7 +365,7 @@ converted to underscores (case preserved):
   params:
     since: "{{ vars.lastPullTime }}"
   set:
-    fetched_at: "{{ '%s' | strftime }}"
+    fetched_at: "{{ now() }}"
     pull_window: "{{ vars.lastPullTime }}"
 ```
 
