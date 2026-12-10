@@ -67,7 +67,10 @@ setup.
 ### 1.1 Turn on the OAuth service on the interface
 
 **System** > **Network** > **Interfaces** > edit the interface people and the MCP server reach (for example `port1`)
-> **Services**: tick **OAuth Service (/api/v1/oauth, /api/v1/pushpoll, /guests, /portal)** > **OK**.
+> **Access Rights** > **Services**: turn on **OAuth Service (/api/v1/oauth, /api/v1/pushpoll, /guests, /portal)** >
+**OK**.
+
+![The interface's Access Rights with OAuth Service turned on under Services](images/hosted/fac-interface-oauth-service.png)
 
 Without it, every `/api/v1/oauth/...` URL answers `403 Forbidden`. The CLI `set allowaccess` list does not include
 this service; it is GUI only.
@@ -87,19 +90,27 @@ MCP server reads.
 **Authentication** > **OAuth Service** > **Portals** > **Create New**: name `fsr_mcp`. Leave the rest at the
 defaults (no self-registration).
 
+![The OAuth Portals list with the fsr_mcp portal](images/hosted/fac-oauth-portals.png)
+
 ### 1.4 Policy
 
 **Authentication** > **OAuth Service** > **Policies** > **Create New**. It is a three-step wizard:
 
 1. **Policy type**: name `fsr_mcp`, **Portal** `fsr_mcp`. Wait for the page to finish loading after you pick the
    portal, then **Next**.
-2. **Identity sources**: realm **local** (or your LDAP realm). Tick **Groups** (filter) and pick `soc_l1`,
-   `soc_l2` and `mcp_admins`: only their members can sign in. **Next**.
+2. **Identity sources**: realm **local** (or your LDAP realm). In the realm's **Groups** column turn on **Filter**
+   and pick `soc_l1`, `soc_l2` and `mcp_admins`: only their members can sign in. **Next**.
 3. **Authentication factors**: pick what your company requires (**Mandatory password and OTP** for production;
    **Password-only** is enough for a lab). Optionally tick **Skip authorization consent form** so people do not see
    a consent page each time. **Save and exit**.
 
 The policy list then shows its URL, `https://fac.example.com/api/v1/oauth/authorize/`.
+
+![The OAuth policy list with the fsr_mcp policy and its URL](images/hosted/fac-oauth-policies.png)
+
+The **Identity sources** step of a finished policy (here a lab whose groups are `mcp_l1` and `mcp_l2`):
+
+![The policy wizard's Identity sources step: realm local with a group filter](images/hosted/fac-policy-identity-sources.png)
 
 ### 1.5 Relying party (the MCP server's client)
 
@@ -111,18 +122,20 @@ The policy list then shows its URL, `https://fac.example.com/api/v1/oauth/author
 | Policy | `fsr_mcp` |
 | Client type | **Public** (agents cannot keep a secret) |
 | Authorization grant types | **Authorization code with PKCE** |
-| Redirect URIs | one per line: the callback of each agent (see [step 6](#6-connect-the-agents)), for example `http://localhost:33418/callback` and `http://127.0.0.1:33418/callback`, and the admin page's `https://mcp.example.com/admin/callback` |
+| Authorized Successful Callback URLs | one per line: the callback of each agent (see [step 6](#6-connect-the-agents)), for example `http://localhost:33418/callback` and `http://127.0.0.1:33418/callback`, and the admin page's `https://mcp.example.com:8443/admin/callback` |
 | Relying Party Scopes | `openid`, `profile`, `email` |
 
 **Save**. Copy the **Client ID**: the agents and the server need it.
 
-Then edit the relying party again and, under **Claims**, **Add Claim** twice, both on scope **openid**:
+Then edit the relying party again and, under **Claims**, **Add Claim** for each of these, all on scope **openid**:
 
 | Name | User Attribute |
 |---|---|
 | `preferred_username` | Username |
 | `groups` | Group |
 | `email` | Email |
+
+![The fsr_mcp relying party: public client, PKCE, callback URLs, scopes and claims](images/hosted/fac-relying-party.png)
 
 Without these the sign-in says who it is only as a number (`sub`). The server matches `email` to the person's
 FortiSOAR user, and reads `groups` for the admin page and any optional limit.
@@ -158,7 +171,11 @@ On FortiAuthenticator:
 1. **Certificate Management** > **End Entities** > **Local Services** > **Import**: type **Certificate and Private
    Key**, name `fac_lab` (letters, digits, `.` and `_` only), certificate `fac-chain.crt`, key `fac.key`.
    (FortiAuthenticator rejected a PKCS#12 file made by LibreSSL; separate files work.)
-2. **System** > **Administration** > **System Access**: **HTTPS certificate** `fac_lab` > **OK**.
+2. **System** > **Administration** > **System Access** > **GUI Access**: **HTTPS Certificate** `fac_lab` > **OK**.
+
+![Local Services with the imported lab certificate](images/hosted/fac-local-services-certificates.png)
+
+![System Access with the imported certificate as the HTTPS certificate](images/hosted/fac-system-access-https-certificate.png)
 
 Then trust the CA:
 
@@ -193,15 +210,20 @@ Facts the configuration below relies on (FortiAuthenticator 6.6):
 ### 2.1 Roles for people (SSO users)
 
 If people sign in to FortiSOAR through FortiAuthenticator (SAML), FortiSOAR already gives them roles from their
-groups. In FortiSOAR's **SSO** settings, the **role mapping** maps each IdP role value (the group sent in the
-assertion's roles attribute) to FortiSOAR roles and teams, for example:
+groups. In FortiSOAR, **Settings** > **Identity & Access Management** > **Authentication** > **SSO** > **Team and Role
+Mapping** maps each SAML role (the group sent in the assertion's roles attribute) to FortiSOAR roles and teams, for
+example:
 
 | IdP role value | FortiSOAR roles | Teams |
 |---|---|---|
 | `soc_l1` | Read-Only User | SOC Team |
 | `soc_l2` | SOC Analyst | SOC Team |
 
-With **Sync SAML Roles** on, each FortiSOAR sign-in refreshes the user's roles from the mapping. The MCP server
+![FortiSOAR's SSO Team and Role Mapping: the SAML role mcp_l2 gives SOC Analyst and SOC Team](images/hosted/soar-sso-role-mapping.png)
+
+Pick a SAML role in the **SAML Roles** list to see what it gives (the list only shows; **Edit** changes it). With
+**IdP User Attribute Sync** on and set to **Sync SAML Roles Only** (or **Sync All Attributes**), each FortiSOAR
+sign-in refreshes the user's roles from the mapping. The MCP server
 reads the roles FortiSOAR has stored; it never reads the SAML assertion.
 
 FortiSOAR creates an SSO user at their first FortiSOAR sign-in. Until a person has signed in to FortiSOAR once (or
@@ -223,7 +245,11 @@ Create one FortiSOAR user for the server, for example `mcp-broker`, with a role 
 The server never runs people's tool calls on this login; it only issues their keys. Its own changes in FortiSOAR's
 audit log are key management.
 
-API keys named `mcp-<user>` appear on FortiSOAR's **API Keys** page. FortiSOAR can revoke a key but
+API keys named `mcp-<user>` appear in FortiSOAR under **Settings** > **Identity & Access Management** > **Access
+Keys** > **API Key**, with the person's roles and teams and a short expiry (`key_days`):
+
+![The API key the server issued for mcp-alice, named mcp-mcp-alice, with SOC Team](images/hosted/soar-broker-api-key.png)
+ FortiSOAR can revoke a key but
 not delete its user, so the server reuses one key per person rather than creating one per sign-in.
 
 ## 3. Configure the server
@@ -359,6 +385,10 @@ Without Docker the same server runs as
 `https://mcp.example.com:8443/admin`. It signs in through FortiAuthenticator like the agents do; only members of
 `[admin] groups` get in (others see "Not an administrator"). The session lasts 8 hours.
 
+![A signed-in person who is not in an admin group](images/hosted/admin-not-an-administrator.png)
+
+![The admin page signed in: setup checks, the people with a key and recent tool calls](images/hosted/admin-page.png)
+
 | Section | Shows |
 |---|---|
 | Setup checks | FortiAuthenticator reachable; tokens tied to this server's client; certificate checks on; the service login can read users and API keys; how permissions are decided; any extra limit |
@@ -384,8 +414,14 @@ claude mcp add --transport http --client-id <client ID> --callback-port 33418 fo
 ```
 
 Then in Claude Code: `/mcp` > **fortisoar** > **Authenticate**. The browser opens FortiAuthenticator; sign in (and
-**Authorize** on the consent page unless the policy skips it). `/mcp` then lists the server with its tools.
-Redirect URI to register: `http://localhost:33418/callback`.
+**Authorize** on the consent page unless the policy skips it). Claude Code then says **Signed in and connected to
+fortisoar**. Redirect URI to register: `http://localhost:33418/callback`.
+
+![Claude Code's /mcp: the fortisoar server needs sign-in, with Authenticate selected](images/hosted/claude-code-mcp-authenticate.png)
+
+![Claude Code after the sign-in: Signed in and connected to fortisoar](images/hosted/claude-code-signed-in.png)
+
+![A first question answered through the server](images/hosted/claude-code-first-answer.png)
 
 ### GitHub Copilot in VS Code (not yet tested with FortiAuthenticator)
 
@@ -413,7 +449,10 @@ Use two people whose FortiSOAR roles differ, for example L1 (Read-Only User) and
 2. From each one's agent, ask "how many alerts are there?": both answer.
 3. Ask each agent to create an alert: L2's works; L1's is refused by FortiSOAR ("create denied"). With a
    `[groups]` limit, L1 does not even see the write tools.
-4. In FortiSOAR, open L2's alert: **Created by** is `mcp-<l2 user>`.
+4. In FortiSOAR, open L2's alert: the header's **Last Modified ... by** and the **Audit Logs** tab's **Alert
+   Created By User** are `mcp-<l2 user>`, the key the server issued for that person.
+
+   ![An alert created through the server: Alert Created by the person's key](images/hosted/soar-alert-created-by-key.png)
 5. Someone with no FortiSOAR user (or not in the FortiAuthenticator policy's groups) sees no tools, or cannot sign
    in at all.
 6. On the admin page, as an `mcp_admins` member: both people are listed with their roles, and every call above is
