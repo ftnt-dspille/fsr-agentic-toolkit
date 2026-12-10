@@ -36,6 +36,10 @@ nav:
   - Use it in your agent: agents.md
   - Workflows and safety: workflows.md
   - Agent skills: skills.md
+  - Reference:
+      - Tools: reference/tools.md
+      - Skills:
+          - reference/skills.md
   - One server for a team: hosted-mode.md
   - Share to soarshelf: share-to-soarshelf.md
   - The workshop: workshop.md

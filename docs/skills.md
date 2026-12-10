@@ -1,8 +1,7 @@
 # Agent skills
 
-The toolkit ships skills that teach a coding agent how to use it well: playbook
-authoring, debug and repair, proving the work, connector secrets, alert
-investigation, box onboarding, use-case building, and connector building.
+The toolkit ships skills that teach a coding agent how to use it well. The full list, and each skill as the agent
+reads it, is in the [skills reference](reference/skills.md).
 
 ```
 fsr-agentic-toolkit skills                                  # list them

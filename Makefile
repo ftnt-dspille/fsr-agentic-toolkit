@@ -28,3 +28,10 @@ fix: install ## ruff check --fix (safe fixes only)
 
 clean: ## Remove the .venv and test/lint caches
 	rm -rf $(VENV) .pytest_cache .ruff_cache
+
+.PHONY: docs-reference docs
+docs-reference: ## regenerate docs/reference from the tool registry and skills
+	.venv/bin/python scripts/gen_reference.py
+
+docs: docs-reference ## build the docs site locally (strict)
+	uvx --with mkdocs-material mkdocs build --strict -d site
