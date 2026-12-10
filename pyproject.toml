@@ -25,6 +25,13 @@ render = ["playwright>=1.40"]
 # ruff is pinned so the lint gate is deterministic across contributors and CI.
 dev = ["pytest>=8", "ruff==0.17.2"]
 
+[project.urls]
+Documentation = "https://ftnt-dspille.github.io/fsr-agentic-toolkit/"
+Source = "https://github.com/ftnt-dspille/fsr-agentic-toolkit"
+Changelog = "https://github.com/ftnt-dspille/fsr-agentic-toolkit/blob/main/CHANGELOG.md"
+Issues = "https://github.com/ftnt-dspille/fsr-agentic-toolkit/issues"
+Workshop = "https://ftnt-dspille.github.io/fsr-agentic-workshop/"
+
 [project.scripts]
 fsr-agentic-toolkit = "fsr_agentic_toolkit.cli:main"
 
