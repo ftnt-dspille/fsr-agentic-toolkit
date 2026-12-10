@@ -21,6 +21,7 @@ for a low-level tool only when no workflow fits.
 | Configure a connector (credentials!) | `setup_connector` - give a **reference** to each secret, never its value; the operator sets `FSR_SECRET_<CONNECTOR>__<FIELD>` where the server runs (a key works only for its own connector; `FSR_SECRET_ALLOWED_HOSTS` pins where it may be sent); installing runs third-party code, so say so before you call with `install=true` |
 | Confirm a write actually landed | `verify_write` |
 | Gather an alert's evidence | `investigate_alert` |
+| Share a playbook, pack, connector or widget to soarshelf (the community site) | `share_to_soarshelf` (dry run first; `dry_run=false` opens a public PR) |
 
 **Do not hand-roll a workflow from primitives.** For example, creating a module is
 `provision_module` - not a hand-rolled create + `publish_only` + a role grant + a probe

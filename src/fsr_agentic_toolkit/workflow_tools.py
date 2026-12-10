@@ -33,6 +33,7 @@ WORKFLOW_TIERS: dict[str, int] = {
     "build_connector": 1,  # scaffolds+validates locally; deploy is a separate pyfsr call
     "run_playbook_yaml": 2,  # publishes and runs a playbook; deletes only what it created
     "setup_connector": 2,  # installs/configures a connector; secrets by reference only
+    "share_to_soarshelf": 2,  # exports from the box, pre-checks, and opens a PR to the public soarshelf repo
 }
 WORKFLOW_TOOLS: tuple[str, ...] = tuple(WORKFLOW_TIERS)
 
@@ -214,6 +215,12 @@ def _provision_module(*, module: str, label: str = "", plural: str = "",
                             picklists=picklists)
 
 
+def _share_to_soarshelf(client: Any, **kwargs: Any) -> dict[str, Any]:
+    from .workflows.share import share_to_soarshelf
+
+    return share_to_soarshelf(client, **kwargs)
+
+
 def _repair_playbook(*, follow_up: str, yaml_text: str):
     from .workflows.repair import repair_playbook
 
@@ -357,6 +364,7 @@ def _setup_connector_tool(client: Any, *, connector: str, get_default: bool = Fa
 
 
 _STR = {"type": "string"}
+TYPES_FOR_TOOL = ("playbook", "solution-pack", "connector", "widget")
 _STRS = {"type": "array", "items": {"type": "string"}}
 
 WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
@@ -468,6 +476,47 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
             "publish_module_changes": _legacy(publish_only=True),
             "publish": _legacy(publish_only=True),
         },
+    ),
+    ToolSpec(
+        "share_to_soarshelf",
+        "Share one item from a FortiSOAR box to soarshelf, the public community site, in one call. type is "
+        "playbook (a playbook collection), solution-pack, connector or widget. Give the item by name (or uuid) "
+        "on the box (the call's box; with several boxes, pass instance as for any tool), or by path to a local export or connector/widget source folder. "
+        "It pre-checks the item with soarshelf's own pipeline (the scrub for hosts, credentials and dates, the "
+        "official-copy and provenance checks, the meta rules and the trust tier) and reports every finding with "
+        "its evidence. A REJECT stops it. dry_run=true (the default) stops after the pre-check and shows the pull "
+        "request it would open. dry_run=false opens that pull request from the user's GitHub fork (gh must be "
+        "signed in); without gh it writes a zip with the cleaned item and the upload steps (the site's upload "
+        "page needs a GitHub sign-in in the browser). rights_confirmed=true is required: the user must confirm they "
+        "may share the item. test=true imports and runs the item on the box first (playbooks and packs) and "
+        "records the result in the item. Nothing is pushed to soarshelf's main.",
+        _obj({"type": {**_STR, "enum": list(TYPES_FOR_TOOL),
+                       "description": "playbook (a playbook collection) | solution-pack | connector | widget."},
+              "name": {**_STR, "description": "The item's name on the box (a collection name, pack name, connector "
+                       "machine name, or widget name)."},
+              "uuid": {**_STR, "description": "The item's uuid on the box (a collection or widget)."},
+              "path": {**_STR, "description": "A local file (playbook .json, pack .zip, connector/widget .tgz) or, for a "
+                       "connector or widget, its source folder. Instead of name/uuid."},
+              "title": {**_STR, "description": "Listing title (what it does, not a product name); default the item's name."},
+              "summary": {**_STR, "description": "One line, up to 160 characters."},
+              "description": {**_STR, "description": "Markdown: what it does, what to tune, where to get its connectors."},
+              "use_cases": {**_STRS, "description": "soarshelf use-case ids (triage, enrichment, phishing, containment, "
+                            "vulnerability, identity, case-management, ingestion, notification, reporting, utility)."},
+              "tags": _STRS,
+              "version": {**_STR, "description": "Version to publish; a re-upload of an item you own must go up."},
+              "min_version": {**_STR, "description": "Minimum FortiSOAR version, e.g. 7.6.0."},
+              "changes": {**_STR, "description": "What changed (for an update)."},
+              "source": {**_STR, "description": "Source repository URL (a connector's code)."},
+              "rights_confirmed": {"type": "boolean",
+                                   "description": "The user confirms they have the right to share this item. Required to submit."},
+              "dry_run": {"type": "boolean", "description": "Stop after the pre-check and show the pull request (default true)."},
+              "test": {"type": "boolean", "description": "Import and run the item on the box first (playbooks and packs)."},
+              "test_playbooks": {**_STRS, "description": "Playbooks to run to completion in the live test."},
+              "output_dir": {**_STR, "description": "Where the cleaned item and any zip are written (default under "
+                             "~/.cache/fsr-agentic-toolkit/share-to-soarshelf)."}}, ["type"]),
+        _share_to_soarshelf,
+        mutating=True,
+        workflow=True,
     ),
     ToolSpec(
         "repair_playbook",

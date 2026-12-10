@@ -1,0 +1,94 @@
+# Share to soarshelf
+
+`share_to_soarshelf` sends one item from a FortiSOAR box to [soarshelf](https://soarshelf.pages.dev),
+the community site, in one call. It exports the item, checks it with soarshelf's own pipeline, and
+opens a pull request to the public `ftnt-dspille/soarshelf` repository from the user's GitHub fork.
+
+## Guide
+
+1. Install the soarshelf pipeline once, next to the toolkit (it is not on PyPI):
+
+   ```
+   pip install "soarshelf @ git+https://github.com/ftnt-dspille/soarshelf.git#subdirectory=pipeline"
+   ```
+
+   Sign in to GitHub with `gh auth login`. Without it, the tool still checks the item and writes a zip.
+
+2. Dry run first. The default is `dry_run=true`: the item is exported, checked, and the pull request it
+   would open is shown. Nothing is pushed or opened.
+
+   ```
+   fsr-agentic-toolkit call share_to_soarshelf '{"type": "playbook", "name": "NOC Firewall Rule Change",
+     "title": "NOC Firewall Rule Change", "summary": "...", "use_cases": ["containment"],
+     "rights_confirmed": true}' --instance <box-alias>
+   ```
+
+3. Read every finding. A `BLOCK` (or a REJECT decision) stops the call. A `WARN` does not stop it, but
+   it is a reason for a reviewer to hold the item, and the source should be fixed before submitting.
+
+4. Submit with `dry_run=false`. The tool opens a pull request from the user's fork with soarshelf's own
+   PR body (the checks, the trust tier, the live test if one was run). The pull request is public.
+
+### Without a GitHub login
+
+The site's upload page needs a GitHub sign-in in the browser (and a Turnstile check), so the tool cannot
+upload for you. With no `gh` login it writes `<slug>-soarshelf-upload.zip` under the output folder: the
+cleaned item (`meta.yaml` and the payload file), `PR-BODY.md`, and `UPLOAD.txt` with the steps. Upload the
+payload at https://soarshelf.pages.dev/submit, signed in with the account that should be credited.
+
+## Reference
+
+```
+share_to_soarshelf(type, name?, uuid?, path?, title?, summary?, description?, use_cases?, tags?,
+                   version?, min_version?, changes?, source?, rights_confirmed?, dry_run=true,
+                   test=false, test_playbooks?, output_dir?)
+```
+
+Give exactly one source: `name` (or `uuid`) on the box, or `path` to a local file or folder. With several
+boxes configured, the call's `instance` selects the box, as for every tool.
+
+| `type` | From the box | From a local `path` |
+|---|---|---|
+| `playbook` | A playbook collection by `name` (or `uuid`). Exported as the `workflow_collections` JSON envelope from `client.workflow_collections.get(..., relationships=True)`. | A collection export `.json` |
+| `solution-pack` | An installed pack by `name`, exported with `client.solution_packs.export_pack` as a `.zip` | A solution pack `.zip` |
+| `connector` | An installed connector by machine `name`, exported with `client.connectors.export` as a `.tgz` | A connector `.tgz`, or the source folder that holds the connector folder (`<parent>/<connector>/info.json`) |
+| `widget` | An installed widget by `name` (or `uuid`), exported with `client.widgets.export` as a `.tgz` | A widget `.tgz`, or the folder that holds the widget folder (`<parent>/<widget>/info.json`) |
+
+Other arguments:
+
+- `title` defaults to the item's name. `summary` (160 characters at most) and `use_cases` are required by
+  soarshelf; the use cases are `triage`, `enrichment`, `phishing`, `containment`, `vulnerability`,
+  `identity`, `case-management`, `ingestion`, `notification`, `reporting`, `utility`.
+- `rights_confirmed=true` is required. It is the contributor's own statement that they may share the item.
+- `test=true` imports and runs the item on the box first. soarshelf's import-and-run does this for playbooks
+  and solution packs (`test_playbooks` names the playbooks to run to completion); the result is recorded in
+  the item's `tested` entry. For a connector or widget no live test runs yet: the result says so.
+- `output_dir` defaults to `~/.cache/fsr-agentic-toolkit/share-to-soarshelf/<time>-<name>`. The raw export is
+  deleted after the check; the cleaned item and any zip stay there.
+
+Result: a `WorkflowResult`. `data` holds the decision, the reasons, every check, the slug, whether it updates
+an item already on the site, the route (`github-pull-request` or `zip-handoff`), `would_submit` (dry run) or
+`submission` (submitted or packaged), and `test`.
+
+## What the checks are
+
+The pre-check is soarshelf's own code, imported from the pipeline package, not a copy:
+`soarshelf.submission.intake` runs the scrub (hosts, internal IPs, credentials, dates, customer names), the
+official-copy and provenance checks, the meta rules, and the trust tier that `soarshelf intake-submission`
+applies. The duplicate and update checks read a fresh shallow checkout of soarshelf `main`, and the live
+Content Hub catalogue is used (`SOARSHELF_HUB_LIVE=1`, as the submission Action does).
+
+Known gap: the YAML review views are generated with the `fsr-playbooks` installed here. soarshelf pins
+`fsr-playbooks==0.14.8`; when the installed version differs, the result says so and soarshelf's CI
+(`soarshelf yaml --check`) may ask for the views to be regenerated.
+
+## Submit routes
+
+Submission sits behind a small `Submitter` interface in `workflows/share.py`:
+
+- `GitHubPullRequest`: forks soarshelf, pushes a `share/<slug>-<time>` branch, and opens the pull request
+  with `gh`. This is the path `CONTRIBUTING.md` describes.
+- `ZipHandoff`: writes the upload zip when there is no GitHub login.
+
+A token-based submission endpoint, if soarshelf gains one, is one more `Submitter` class. The tool never
+calls the upload endpoint itself: it needs a GitHub browser session and a Turnstile check.
