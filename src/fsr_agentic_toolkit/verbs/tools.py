@@ -4062,6 +4062,7 @@ _TOOLS = _TOOLS + WORKFLOW_SPECS
 
 from ..appliance_tools import APPLIANCE_SPECS
 from ..dashboard_tools import DASHBOARD_SPECS
+from ..soarshelf_tools import SOARSHELF_SPECS
 from ..widget_tools import WIDGET_SPECS
 from .admin_tools import caller_roles, permission_error
 from .diagnosis_tools import DIAGNOSIS_SPECS
@@ -4129,7 +4130,7 @@ _MERGED_SPECS: tuple[ToolSpec, ...] = (
         },
     ),
 )
-_TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_SPECS + _MERGED_SPECS
+_TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_SPECS + SOARSHELF_SPECS + _MERGED_SPECS
 
 #: Registry keyed by tool name, plus hidden back-compat aliases (former names
 #: after a rename). Advertising iterates _TOOLS, never REGISTRY, so an alias

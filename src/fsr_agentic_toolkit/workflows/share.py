@@ -9,7 +9,9 @@ Pipeline, in one call:
    the trust tier that ``soarshelf intake-submission`` applies. A REJECT stops the call.
 3. Optionally run the item on the box first (``test=true``): soarshelf's own import-and-run (``verify.run``).
 4. Submit through soarshelf's existing path: a pull request from the user's fork, with soarshelf's own PR body.
-   Without a GitHub login the cleaned item is packaged as a zip with the upload steps.
+   Without a GitHub login the cleaned item is packaged as a zip with the upload steps. A soarshelf CLI token
+   (``soarshelf_login``, or ``soarshelf login``) uploads directly through the bearer-token API instead, and
+   ranks first: no fork, no browser step.
 
 Nothing is pushed to soarshelf's main, and no upload endpoint is called: the public upload page needs a
 GitHub browser session, so the zip is the hand-off when no ``gh`` login is available. The submit step sits
@@ -17,6 +19,7 @@ behind :class:`Submitter`, so a token-based submission endpoint can be added lat
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -24,11 +27,12 @@ import shutil
 import subprocess
 import time
 import zipfile
-from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
+
+from . import soarshelf_cli as cli
 
 SHELF_REPO = "ftnt-dspille/soarshelf"
 SHELF_SITE = "https://soarshelf.pages.dev"
@@ -154,46 +158,37 @@ class Precheck:
 
 
 def form_for(*, title: str, summary: str, description: str, use_cases: list[str], tags: list[str], version: str,
-             min_version: str, changes: str, source: str, rights_confirmed: bool) -> dict[str, Any]:
-    """The upload form soarshelf's intake reads (docs/api.md SubmissionMeta)."""
-    return {"title": title, "summary": summary, "description": description, "useCases": use_cases, "tags": tags,
-            "version": version, "minVersion": min_version or None, "changes": changes, "source": source,
-            "rightsConfirmed": bool(rights_confirmed)}
+             min_version: str, changes: str, source: str, rights_confirmed: bool,
+             solution_packs: list | None = None, official_forks: list | None = None) -> dict[str, Any]:
+    """The upload form soarshelf's intake reads (docs/api.md SubmissionMeta). The two declared lists are
+    optional and only present when given; soarshelf's to_meta maps them onto meta.yaml."""
+    form: dict[str, Any] = {"title": title, "summary": summary, "description": description, "useCases": use_cases,
+                            "tags": tags, "version": version, "minVersion": min_version or None, "changes": changes,
+                            "source": source, "rightsConfirmed": bool(rights_confirmed)}
+    packs = [{"name": str(p.get("name") or ""), "minVersion": str(p.get("min_version") or p.get("minVersion") or "")}
+             for p in (solution_packs or []) if isinstance(p, dict)]
+    forks = [{k: str(f.get(k) or "") for k in ("playbook", "of", "reason")} for f in (official_forks or []) if isinstance(f, dict)]
+    if packs:
+        form["solutionPacks"] = packs
+    if forks:
+        form["officialFork"] = forks
+    return form
 
 
-@contextmanager
-def _meta_fields(sub: Any, extra: dict[str, Any]):
-    """Add meta.yaml fields that soarshelf's upload form does not map, for the length of one intake.
-
-    soarshelf's ``to_meta`` maps only the form onto meta.yaml, so ``solution_packs`` and ``official_fork``
-    would never reach its checks. This passes them through unchanged, after ``to_meta`` has run; what they
-    mean (an excused REJECT, a covered reference) is soarshelf's decision. Restored when the call ends.
-    """
-    if not extra:
-        yield
-        return
-    orig = sub.to_meta
-
-    def to_meta(form: dict[str, Any], author: str) -> dict[str, Any]:
-        meta = orig(form, author)
-        meta.update(extra)
-        return meta
-
-    sub.to_meta = to_meta
-    try:
-        yield
-    finally:
-        sub.to_meta = orig
+def maps_declared_fields(sub: Any = None) -> bool:
+    """Whether the soarshelf pipeline's to_meta carries solution_packs and official_fork into meta.yaml."""
+    sub = sub if sub is not None else _pipeline()["submission"]
+    probe = sub.to_meta({"solutionPacks": [{"name": "x"}], "officialFork": [{"playbook": "a", "of": "b", "reason": "c"}]}, "probe")
+    return "solution_packs" in probe and "official_fork" in probe
 
 
 def precheck(payload: Path, form: dict[str, Any], *, kind: str, login: str, uid: int | None,
-             target: Path, extra_meta: dict[str, Any] | None = None) -> Precheck:
+             target: Path) -> Precheck:
     """Run soarshelf's intake (scrub, provenance, meta, trust tier) on ``payload``.
 
     ``target`` is a content/ directory the intake may write into: the checkout's own content/ (so the
     duplicate, update and trust checks see the live catalogue, and an accepted item lands where the PR
-    needs it), or an empty tree when there is no checkout. ``extra_meta`` is merged into the meta.yaml
-    fields as given (see :func:`_meta_fields`).
+    needs it), or an empty tree when there is no checkout.
     """
     sub = _pipeline()["submission"]
     for d in TYPE_DIRS.values():
@@ -201,8 +196,7 @@ def precheck(payload: Path, form: dict[str, Any], *, kind: str, login: str, uid:
     prev_live = os.environ.get("SOARSHELF_HUB_LIVE")
     os.environ["SOARSHELF_HUB_LIVE"] = "1"       # check against the live Content Hub, as the Action does
     try:
-        with _meta_fields(sub, extra_meta or {}):
-            res = sub.intake(payload, form, login, target, author_id=uid)
+        res = sub.intake(payload, form, login, target, author_id=uid)
     finally:
         if prev_live is None:
             os.environ.pop("SOARSHELF_HUB_LIVE", None)
@@ -224,6 +218,7 @@ class SubmitItem:
     pr_body: str
     login: str
     checkout: Path | None         # soarshelf checkout the item was written into (for the PR)
+    form: dict[str, Any] = field(default_factory=dict)   # the SubmissionMeta the upload API takes
 
 
 @dataclass
@@ -281,6 +276,57 @@ class GitHubPullRequest:
             return SubmitOutcome("failed", detail=(exc.stderr or str(exc)).strip()[:500])
 
 
+def upload_payload(item: SubmitItem) -> tuple[str, bytes]:
+    """The file the upload API takes for this item: playbook.json, pack.zip, a zip of a connector or widget
+    source tree, or the packaged connector/widget bytes (stored as info.json by the pre-check)."""
+    folder = item.folder
+    if item.kind in ("playbook", "solution-pack"):
+        p = folder / PAYLOAD[item.kind]
+        if not p.is_file():
+            raise ValueError(f"the cleaned {p.name} is missing from {folder}")
+        return p.name, p.read_bytes()
+    if (folder / "package").is_dir():
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(folder.rglob("*")):
+                if p.is_file():
+                    zf.write(p, f"{item.slug}/{p.relative_to(folder).as_posix()}")
+        return f"{item.slug}.zip", buf.getvalue()
+    p = folder / PAYLOAD[item.kind]
+    if not p.is_file():
+        raise ValueError(f"the cleaned package is missing from {folder}")
+    return f"{item.slug}.tgz", p.read_bytes()
+
+
+class TokenUpload:
+    """A soarshelf CLI token: the item is uploaded with ``Authorization: Bearer`` to the site's upload API.
+
+    The site applies the same rules as the browser form (account age, strikes, daily limit, duplicates); the
+    account is the one the token was issued to. No GitHub fork and no browser step."""
+
+    name = "token-upload"
+
+    def __init__(self, token: str, site: str) -> None:
+        self._token = token
+        self.site = site
+
+    def available(self) -> tuple[bool, str]:
+        return (True, "") if self._token else (False, "no soarshelf CLI token")
+
+    def submit(self, item: SubmitItem) -> SubmitOutcome:
+        try:
+            filename, data = upload_payload(item)
+            meta = {**item.form, "source": item.form.get("source") or None}
+            status, body = cli.submit(self.site, self._token, filename, data, meta)
+        except (cli.CliError, ValueError) as exc:
+            return SubmitOutcome("failed", detail=str(exc)[:500])
+        if status == 201 and isinstance(body.get("id"), str):
+            return SubmitOutcome("submitted", url=f"{self.site}/me/{body['id']}", detail="uploaded with a CLI token")
+        if status == 401:
+            return SubmitOutcome("failed", detail="the CLI token was rejected: call soarshelf_login with action=start")
+        return SubmitOutcome("failed", detail=str(body.get("error") or f"upload failed (HTTP {status})")[:500])
+
+
 def _git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True, timeout=180)
 
@@ -316,8 +362,12 @@ class ZipHandoff:
                              detail=f"upload at {SHELF_SUBMIT_URL} (needs a GitHub sign-in in the browser)")
 
 
-def choose_submitter(login: str, out_dir: Path) -> Submitter:
-    """A pull request when there is a GitHub login and a checkout to commit from; otherwise the zip."""
+def choose_submitter(login: str, out_dir: Path, token: cli.Stored | None = None) -> Submitter:
+    """A CLI token first; then a pull request when there is a GitHub login and a checkout; otherwise the zip."""
+    if token is not None:
+        tu = TokenUpload(token.token, token.site)
+        if tu.available()[0]:
+            return tu
     gh = GitHubPullRequest(login)
     ok, _ = gh.available()
     return gh if ok else ZipHandoff(out_dir)
@@ -370,14 +420,20 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
         export_note = f"exported from the box ({payload.name})"
     run.finding(f"{kind} '{label}' {export_note}", [ev], "high")
 
-    # 2. identity and the checkout soarshelf's own rules are read from
-    login, uid = gh_identity()
+    # 2. identity (a CLI token names the account; else gh) and the checkout soarshelf's own rules are read from
+    unknowns: list[str] = []
+    stored = _cli_identity(unknowns)
+    if stored is not None:
+        login, uid = stored.login or "", None
+    else:
+        login, uid = gh_identity()
     checkout_root = out / "checkout"
     checkout_root.mkdir(exist_ok=True)
     checkout = clone_main(checkout_root)
-    unknowns: list[str] = []
-    if not login:
-        unknowns.append("gh is not signed in: the checks assume a new contributor, and the submission would be a zip")
+    if stored is None and not login:
+        unknowns.append("gh is not signed in and there is no CLI token: the checks assume a new contributor, and the submission would be a zip")
+        run.next("soarshelf_login (action=start, then action=finish)",
+                 "sign in once to upload without gh: the user approves a code in the browser", tier=2)
     if checkout is None:
         unknowns.append(f"could not fetch {SHELF_REPO} main: duplicate, update and trust checks ran against an empty catalogue")
         target = checkout_root / "empty" / "content"
@@ -389,14 +445,13 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
 
     form = form_for(title=title or label, summary=summary, description=description, use_cases=list(use_cases or []),
                     tags=list(tags or []), version=version, min_version=min_version, changes=changes, source=source,
-                    rights_confirmed=rights_confirmed)
-    # 3. soarshelf's own pre-check. The meta.yaml fields the form does not carry are passed through as given.
-    extra_meta: dict[str, Any] = {}
-    if solution_packs:
-        extra_meta["solution_packs"] = list(solution_packs)
-    if official_forks:
-        extra_meta["official_fork"] = list(official_forks)
-    pc = precheck(payload, form, kind=kind, login=login or "", uid=uid, target=target, extra_meta=extra_meta)
+                    rights_confirmed=rights_confirmed, solution_packs=list(solution_packs or []),
+                    official_forks=list(official_forks or []))
+    if (solution_packs or official_forks) and not maps_declared_fields():
+        unknowns.append("the installed soarshelf pipeline does not map solution_packs or official_fork yet: "
+                        "reinstall it from soarshelf main, or the declared lists are ignored by the checks")
+    # 3. soarshelf's own pre-check
+    pc = precheck(payload, form, kind=kind, login=login or "", uid=uid, target=target)
     shutil.rmtree(out / "export", ignore_errors=True)   # the raw export never leaves the pre-check
     checks_ev: list[str] = []
     for c in pc.checks:
@@ -470,9 +525,15 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
         body += (f"\n**Live test:** {data['test'].get('result')} on platform {data['test'].get('platform')} "
                  "(run by the contributor's test box before submission).\n")
     item = SubmitItem(slug=pc.slug or "", kind=kind, folder=item_folder, action=action, title=title or label,
-                      pr_body=body, login=login, checkout=checkout)
-    submitter = choose_submitter(login if checkout is not None else "", out / "package")
+                      pr_body=body, login=login, checkout=checkout, form=form)
+    submitter = choose_submitter(login if checkout is not None else "", out / "package", token=stored)
     data["submit_route"] = submitter.name
+    if dry_run and submitter.name == TokenUpload.name:
+        data["would_submit"] = {"route": submitter.name, "endpoint": f"{submitter.site}/api/submissions",
+                                "as": login, "action": action, "file": upload_payload(item)[0], "meta": form}
+        run.next("share_to_soarshelf(..., dry_run=false)",
+                 "after the user approves the submission above (it is public once checked)", tier=2)
+        return _finish(run, data, unknowns, status="answered" if not unknowns else "partial")
     if dry_run:
         data["would_submit"] = {
             "route": submitter.name,
@@ -499,8 +560,11 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
         run.finding(f"submission failed: {outcome.detail}", [ev], "high")
         return _finish(run, data, unknowns, status="blocked")
     ev = run.evidence("op", f"submit via {submitter.name}", outcome.url or outcome.path)
-    run.finding(f"{'pull request opened' if outcome.status == 'submitted' else 'zip written for upload'}: "
-                f"{outcome.url or outcome.path}", [ev], "high")
+    if outcome.status == "submitted":
+        claim = "pull request opened" if submitter.name == GitHubPullRequest.name else "submitted to soarshelf"
+    else:
+        claim = "zip written for upload"
+    run.finding(f"{claim}: {outcome.url or outcome.path}", [ev], "high")
     if outcome.status == "packaged":
         unknowns.append(f"not submitted: {outcome.detail}")
     return _finish(run, data, unknowns, status="answered" if outcome.status == "submitted" and not unknowns else "partial")
@@ -527,6 +591,22 @@ def _excuse(checks: list[dict[str, Any]]) -> dict[str, Any] | None:
                "reason: <what changed and why>}]. If the item also calls into an official solution pack, pass "
                "solution_packs: [{name, min_version}] for that pack.")
     return {"fields": ["official_forks"], "playbooks": list(dict.fromkeys(names)), "message": message}
+
+
+def _cli_identity(unknowns: list[str]) -> cli.Stored | None:
+    """The stored CLI token when the site accepts it, else None (with the reason in unknowns)."""
+    stored = cli.load()
+    if stored is None:
+        return None
+    try:
+        who = cli.who(stored)
+    except cli.CliError as exc:
+        unknowns.append(f"could not check the CLI token: {exc}")
+        return None
+    if who is None or not isinstance(who.get("login"), str):
+        unknowns.append("the CLI token is expired or was revoked: call soarshelf_login with action=start to sign in again")
+        return None
+    return cli.Stored(stored.token, stored.site, who["login"])
 
 
 def _installed(dist: str) -> str:

@@ -69,6 +69,14 @@ COLLECTION = {"uuid": "11111111-2222-3333-4444-555555555555", "name": "NOC Firew
               "description": "demo", "workflows": []}
 
 
+@pytest.fixture(autouse=True)
+def _no_cli_token(tmp_path, monkeypatch):
+    """Never read a real soarshelf CLI token from the developer's machine."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("SOARSHELF_TOKEN", raising=False)
+    monkeypatch.delenv("SOARSHELF_SITE", raising=False)
+
+
 @pytest.fixture
 def gh_signed_out(monkeypatch):
     monkeypatch.setattr(share, "gh_identity", lambda: ("", None))
@@ -393,17 +401,40 @@ def _form():
                           min_version="", changes="", source="", rights_confirmed=True)
 
 
-def test_solution_packs_and_official_forks_reach_soarshelf_meta(tmp_path, monkeypatch):
-    captured = []
-    sub = _fake_submission(captured)
+def test_solution_packs_and_official_forks_ride_the_form(tmp_path):
+    form = share.form_for(title="T", summary="S", description="d", use_cases=["utility"], tags=[], version="",
+                          min_version="", changes="", source="", rights_confirmed=True,
+                          solution_packs=PACK_FIELD, official_forks=FORK_FIELD)
+    assert form["solutionPacks"] == [{"name": "fortiManagerZTPFlow", "minVersion": "1.2.0"}]
+    assert form["officialFork"] == FORK_FIELD
+    plain = share.form_for(title="T", summary="S", description="d", use_cases=["utility"], tags=[], version="",
+                           min_version="", changes="", source="", rights_confirmed=True)
+    assert "solutionPacks" not in plain and "officialFork" not in plain
+
+
+def test_the_precheck_hands_the_declared_fields_to_soarshelf_intake(tmp_path, monkeypatch):
+    seen = {}
+    sub = SimpleNamespace()
+
+    def intake(payload, form, login, target, author_id=None):
+        seen["form"] = form
+        return SimpleNamespace(decision="review", reasons=[], checks=[], slug=None, kind="playbook", strike=False,
+                               written=None, update=False, previous_version=None)
+
+    sub.intake = intake
     monkeypatch.setattr(share, "_pipeline", lambda: {"submission": sub})
-    orig = sub.to_meta
-    share.precheck(tmp_path / "x.json", _form(), kind="playbook", login="dylan-test", uid=42, target=tmp_path,
-                   extra_meta={"solution_packs": PACK_FIELD, "official_fork": FORK_FIELD})
-    assert captured[0]["solution_packs"] == PACK_FIELD
-    assert captured[0]["official_fork"] == FORK_FIELD
-    assert captured[0]["version"] == "1.0.1"           # the form's own mapping is unchanged
-    assert sub.to_meta is orig                          # restored after the intake
+    form = share.form_for(title="T", summary="S", description="d", use_cases=["utility"], tags=[], version="",
+                          min_version="", changes="", source="", rights_confirmed=True,
+                          solution_packs=PACK_FIELD, official_forks=FORK_FIELD)
+    share.precheck(tmp_path / "x.json", form, kind="playbook", login="dylan-test", uid=42, target=tmp_path)
+    assert seen["form"]["solutionPacks"] == [{"name": "fortiManagerZTPFlow", "minVersion": "1.2.0"}]
+
+
+def test_an_old_pipeline_that_does_not_map_the_fields_is_reported(tmp_path, monkeypatch):
+    old = SimpleNamespace(to_meta=lambda form, author: {"title": "x"})
+    assert share.maps_declared_fields(old) is False
+    assert share.maps_declared_fields(SimpleNamespace(to_meta=lambda form, author: {
+        "solution_packs": [], "official_fork": []})) is True
 
 
 def test_no_declared_fields_leaves_the_meta_as_soarshelf_builds_it(tmp_path, monkeypatch):
@@ -414,30 +445,21 @@ def test_no_declared_fields_leaves_the_meta_as_soarshelf_builds_it(tmp_path, mon
     assert "solution_packs" not in captured[0] and "official_fork" not in captured[0]
 
 
-def test_meta_fields_are_restored_when_the_intake_fails(tmp_path, monkeypatch):
-    sub = _fake_submission([], error=RuntimeError("box down"))
-    monkeypatch.setattr(share, "_pipeline", lambda: {"submission": sub})
-    orig = sub.to_meta
-    with pytest.raises(RuntimeError, match="box down"):
-        share.precheck(tmp_path / "x.json", _form(), kind="playbook", login="", uid=None, target=tmp_path,
-                       extra_meta={"solution_packs": PACK_FIELD})
-    assert sub.to_meta is orig
-
-
 def test_tool_passes_the_two_fields_to_the_precheck_unchanged(tmp_path, monkeypatch, gh_signed_out):
     seen = {}
 
-    def fake(payload, form, *, kind, login, uid, target, extra_meta=None):
-        seen.update(extra_meta or {})
+    def fake(payload, form, *, kind, login, uid, target):
+        seen.update({k: form[k] for k in ("solutionPacks", "officialFork") if k in form})
         return share.Precheck("reject", ["Blocked"], [], None, kind, False, False, None, None)
 
     monkeypatch.setattr(share, "precheck", fake)
+    monkeypatch.setattr(share, "maps_declared_fields", lambda sub=None: True)   # the pipeline is faked here, not installed
     f = tmp_path / "demo.json"
     f.write_text("{}")
     share.share_to_soarshelf(None, type="playbook", path=str(f), title="T", summary="S", use_cases=["utility"],
                              rights_confirmed=True, solution_packs=PACK_FIELD, official_forks=FORK_FIELD,
                              output_dir=str(tmp_path / "out"))
-    assert seen == {"solution_packs": PACK_FIELD, "official_fork": FORK_FIELD}
+    assert seen == {"solutionPacks": [{"name": "fortiManagerZTPFlow", "minVersion": "1.2.0"}], "officialFork": FORK_FIELD}
 
 
 def test_the_tool_schema_declares_both_fields():
