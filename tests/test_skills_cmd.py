@@ -5,7 +5,7 @@ from fsr_agentic_toolkit import skills_cmd as S
 
 EXPECTED = {"investigation", "box-onboarding", "connector-building", "connector-secrets",
             "debug-and-repair", "module-building", "playbook-authoring", "prove-the-work", "use-case-building",
-            "widget-building"}
+            "widget-building", "widget-angularjs", "fsr-widget-design"}
 
 
 def test_every_skill_ships_with_a_description():
@@ -21,7 +21,11 @@ def test_skills_name_only_tools_the_toolkit_has():
     from fsr_agentic_toolkit.verbs.tools import REGISTRY
 
     # Python names the connector skill shows in code, not tool calls.
-    code_names = {"execute", "check_health", "deploy_connector", "quote", "print"}
+    code_names = {"execute", "check_health", "deploy_connector", "quote", "print",
+                      # CSS functions the widget design skill writes in its style examples
+                      "rgba", "rgb", "hsl", "hsla", "color-mix", "var", "calc",
+                      # JS calls the AngularJS widget skill shows in code
+                      "define"}
     for name, src in S.bundled().items():
         text = (src / "SKILL.md").read_text()
         for call in re.findall(r"`([a-z_]+)\(", text):
