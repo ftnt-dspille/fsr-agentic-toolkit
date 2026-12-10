@@ -31,6 +31,18 @@ opens a pull request to the public `ftnt-dspille/soarshelf` repository from the 
 4. Submit with `dry_run=false`. The tool opens a pull request from the user's fork with soarshelf's own
    PR body (the checks, the trust tier, the live test if one was run). The pull request is public.
 
+### Upload with a soarshelf CLI token (no gh, no browser step per upload)
+
+Sign in once. Call `soarshelf_login` with `action=start`: it returns a link and a code. Show both to the
+user, who opens the link, signs in with GitHub, checks the code and approves. Then call `soarshelf_login`
+with `action=finish` and the `user_code`; it waits for the approval and stores the token (if it reports
+`pending`, call it again). `soarshelf login` in a terminal does the same thing and writes the same file.
+
+With a token, `share_to_soarshelf` uploads through the site's bearer-token API and ranks first: no fork and no
+zip. The site applies the same account, strike and daily-limit rules as the browser form. `soarshelf_login`
+with `action=status` says whether the token still works; `action=logout` revokes it on the site and forgets it
+here. Tokens expire after 90 days, and the site lists and revokes them too.
+
 ### Without a GitHub login
 
 The site's upload page needs a GitHub sign-in in the browser (and a Turnstile check), so the tool cannot
@@ -118,6 +130,9 @@ Submission sits behind a small `Submitter` interface in `workflows/share.py`:
 - `GitHubPullRequest`: forks soarshelf, pushes a `share/<slug>-<time>` branch, and opens the pull request
   with `gh`. This is the path `CONTRIBUTING.md` describes.
 - `ZipHandoff`: writes the upload zip when there is no GitHub login.
+- `TokenUpload`: uploads with a soarshelf CLI token (`POST /api/submissions`, `Authorization: Bearer`). It is
+  used when a token is stored, and ranks before the two above. The token is read from `SOARSHELF_TOKEN` or the
+  file `soarshelf login` writes, and is never put in a result or a log.
 
-A token-based submission endpoint, if soarshelf gains one, is one more `Submitter` class. The tool never
-calls the upload endpoint itself: it needs a GitHub browser session and a Turnstile check.
+The browser upload page still needs a GitHub sign-in and a Turnstile check; the token route skips only those,
+because the token is the sign-in.
