@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import time
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -160,13 +161,39 @@ def form_for(*, title: str, summary: str, description: str, use_cases: list[str]
             "rightsConfirmed": bool(rights_confirmed)}
 
 
+@contextmanager
+def _meta_fields(sub: Any, extra: dict[str, Any]):
+    """Add meta.yaml fields that soarshelf's upload form does not map, for the length of one intake.
+
+    soarshelf's ``to_meta`` maps only the form onto meta.yaml, so ``solution_packs`` and ``official_fork``
+    would never reach its checks. This passes them through unchanged, after ``to_meta`` has run; what they
+    mean (an excused REJECT, a covered reference) is soarshelf's decision. Restored when the call ends.
+    """
+    if not extra:
+        yield
+        return
+    orig = sub.to_meta
+
+    def to_meta(form: dict[str, Any], author: str) -> dict[str, Any]:
+        meta = orig(form, author)
+        meta.update(extra)
+        return meta
+
+    sub.to_meta = to_meta
+    try:
+        yield
+    finally:
+        sub.to_meta = orig
+
+
 def precheck(payload: Path, form: dict[str, Any], *, kind: str, login: str, uid: int | None,
-             target: Path) -> Precheck:
+             target: Path, extra_meta: dict[str, Any] | None = None) -> Precheck:
     """Run soarshelf's intake (scrub, provenance, meta, trust tier) on ``payload``.
 
     ``target`` is a content/ directory the intake may write into: the checkout's own content/ (so the
     duplicate, update and trust checks see the live catalogue, and an accepted item lands where the PR
-    needs it), or an empty tree when there is no checkout.
+    needs it), or an empty tree when there is no checkout. ``extra_meta`` is merged into the meta.yaml
+    fields as given (see :func:`_meta_fields`).
     """
     sub = _pipeline()["submission"]
     for d in TYPE_DIRS.values():
@@ -174,7 +201,8 @@ def precheck(payload: Path, form: dict[str, Any], *, kind: str, login: str, uid:
     prev_live = os.environ.get("SOARSHELF_HUB_LIVE")
     os.environ["SOARSHELF_HUB_LIVE"] = "1"       # check against the live Content Hub, as the Action does
     try:
-        res = sub.intake(payload, form, login, target, author_id=uid)
+        with _meta_fields(sub, extra_meta or {}):
+            res = sub.intake(payload, form, login, target, author_id=uid)
     finally:
         if prev_live is None:
             os.environ.pop("SOARSHELF_HUB_LIVE", None)
@@ -309,7 +337,8 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
                        use_cases: list | None = None, tags: list | None = None, version: str = "",
                        min_version: str = "", changes: str = "", source: str = "",
                        rights_confirmed: bool = False, dry_run: bool = True, test: bool = False,
-                       test_playbooks: list | None = None, output_dir: str = "") -> dict[str, Any]:
+                       test_playbooks: list | None = None, output_dir: str = "",
+                       solution_packs: list | None = None, official_forks: list | None = None) -> dict[str, Any]:
     from ..workflows.result import WorkflowRun
 
     kind = str(type or "").strip().lower()
@@ -361,8 +390,13 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
     form = form_for(title=title or label, summary=summary, description=description, use_cases=list(use_cases or []),
                     tags=list(tags or []), version=version, min_version=min_version, changes=changes, source=source,
                     rights_confirmed=rights_confirmed)
-    # 3. soarshelf's own pre-check
-    pc = precheck(payload, form, kind=kind, login=login or "", uid=uid, target=target)
+    # 3. soarshelf's own pre-check. The meta.yaml fields the form does not carry are passed through as given.
+    extra_meta: dict[str, Any] = {}
+    if solution_packs:
+        extra_meta["solution_packs"] = list(solution_packs)
+    if official_forks:
+        extra_meta["official_fork"] = list(official_forks)
+    pc = precheck(payload, form, kind=kind, login=login or "", uid=uid, target=target, extra_meta=extra_meta)
     shutil.rmtree(out / "export", ignore_errors=True)   # the raw export never leaves the pre-check
     checks_ev: list[str] = []
     for c in pc.checks:
@@ -391,6 +425,10 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
                             "output_dir": str(out), "author": login or None}
     if pc.decision == "reject" or pc.written is None:
         data["refused"] = "soarshelf rejects this item; nothing is submitted"
+        excuse = _excuse(pc.checks)
+        if excuse:
+            data["refused"] += " " + excuse["message"]
+            data["excuse"] = {k: v for k, v in excuse.items() if k != "message"}
         return _finish(run, data, unknowns, status="blocked")
 
     item_folder = pc.written
@@ -466,6 +504,29 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
     if outcome.status == "packaged":
         unknowns.append(f"not submitted: {outcome.detail}")
     return _finish(run, data, unknowns, status="answered" if outcome.status == "submitted" and not unknowns else "partial")
+
+
+def _excuse(checks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The meta.yaml fields that would excuse a REJECT soarshelf gave, named for the caller.
+
+    Only the official-copy REJECT ("Matches an official playbook") can be excused, by ``official_forks`` for
+    the playbooks it names. An official uuid copy is not excusable and gets no hint.
+    """
+    names: list[str] = []
+    for c in checks:
+        if c.get("id") == "provenance.official-structure" and c.get("severity") == "block":
+            for part in str(c.get("location") or "").split("; "):
+                if part and not part.startswith("and ") and " › " in part:
+                    names.append(part.split(" › ", 1)[1])
+    if not names:
+        return None
+    listed = ", ".join(f"'{n}'" for n in dict.fromkeys(names))
+    message = (f"Excusable: {listed} {'is a' if len(names) == 1 else 'are'} a deliberate copy of an official "
+               "playbook. Pass official_forks with one entry per playbook: "
+               "[{playbook: <this item's playbook name>, of: <the official playbook's name>, "
+               "reason: <what changed and why>}]. If the item also calls into an official solution pack, pass "
+               "solution_packs: [{name, min_version}] for that pack.")
+    return {"fields": ["official_forks"], "playbooks": list(dict.fromkeys(names)), "message": message}
 
 
 def _installed(dist: str) -> str:

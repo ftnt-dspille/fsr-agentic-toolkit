@@ -513,7 +513,22 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "test": {"type": "boolean", "description": "Import and run the item on the box first (playbooks and packs)."},
               "test_playbooks": {**_STRS, "description": "Playbooks to run to completion in the live test."},
               "output_dir": {**_STR, "description": "Where the cleaned item and any zip are written (default under "
-                             "~/.cache/fsr-agentic-toolkit/share-to-soarshelf)."}}, ["type"]),
+                             "~/.cache/fsr-agentic-toolkit/share-to-soarshelf)."},
+              "solution_packs": {"type": "array", "description": "Official Content Hub solution packs the item calls "
+                                 "into, written as meta.yaml solution_packs. soarshelf covers a reference to one of "
+                                 "their playbooks and asks users to install the pack first.",
+                                 "items": {"type": "object", "properties": {
+                                     "name": {**_STR, "description": "The pack's name on the Content Hub."},
+                                     "min_version": {**_STR, "description": "The lowest pack version, e.g. 1.2.0."}},
+                                     "required": ["name", "min_version"]}},
+              "official_forks": {"type": "array", "description": "Playbooks that deliberately copy an official playbook, "
+                                 "written as meta.yaml official_fork. Each excuses that playbook from the 'Matches an "
+                                 "official playbook' REJECT; soarshelf shows the reason. Maintainers use this.",
+                                 "items": {"type": "object", "properties": {
+                                     "playbook": {**_STR, "description": "This item's playbook name."},
+                                     "of": {**_STR, "description": "The official playbook's name in the pack."},
+                                     "reason": {**_STR, "description": "What changed and why."}},
+                                     "required": ["playbook", "of", "reason"]}}}, ["type"]),
         _share_to_soarshelf,
         mutating=True,
         workflow=True,
