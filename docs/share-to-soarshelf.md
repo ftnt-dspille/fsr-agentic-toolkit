@@ -1,6 +1,6 @@
 # Share to soarshelf
 
-`share_to_soarshelf` sends one item from a FortiSOAR box to [soarshelf](https://soarshelf.pages.dev),
+`share_to_soarshelf` sends one item from a FortiSOAR box to [soarshelf](https://soarshelf.cse-fortisoar.com),
 the community site, in one call. It exports the item, checks it with soarshelf's own pipeline, and
 opens a pull request to the public `ftnt-dspille/soarshelf` repository from the user's GitHub fork.
 
@@ -48,7 +48,7 @@ here. Tokens expire after 90 days, and the site lists and revokes them too.
 The site's upload page needs a GitHub sign-in in the browser (and a Turnstile check), so the tool cannot
 upload for you. With no `gh` login it writes `<slug>-soarshelf-upload.zip` under the output folder: the
 cleaned item (`meta.yaml` and the payload file), `PR-BODY.md`, and `UPLOAD.txt` with the steps. Upload the
-payload at https://soarshelf.pages.dev/submit, signed in with the account that should be credited.
+payload at https://soarshelf.cse-fortisoar.com/submit, signed in with the account that should be credited.
 
 ## Reference
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.39
+
+- `share_to_soarshelf` points at the live soarshelf site (https://soarshelf.cse-fortisoar.com) for uploads,
+  the CLI sign-in and the zip hand-off link.
+
 ## 0.4.38
 
 - New CLI token upload. `share_to_soarshelf` uploads with a soarshelf CLI token when one is stored (ranked before
