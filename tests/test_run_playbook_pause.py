@@ -37,10 +37,10 @@ class _Box:
         return SimpleNamespace(pk="11", status="finished", error_message="")
 
     # manual inputs
-    def list(self, *, assigned_to, limit):
+    def list(self, *, assigned_to, limit, **kw):
         return [] if self.answered else [self.gate]
 
-    def retrieve(self, input_id):
+    def retrieve(self, input_id, **kw):
         return self.detail
 
     def pending_for_pk(self, pk):

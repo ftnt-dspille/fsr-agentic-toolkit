@@ -23,7 +23,7 @@ class _ManualInput:
     def list(self, *, assigned_to="all", limit=None, **kw):
         return list(self._rows)
 
-    def retrieve(self, input_id):
+    def retrieve(self, input_id, **kw):
         return self._details[int(input_id)]
 
     def pending_for_pk(self, pk):
@@ -68,6 +68,44 @@ def test_pending_inputs_for_a_playbook_match_the_run_template():
     pb = _Playbooks({"900": _TPL, "901": "/api/3/workflows/other"})
     out = dispatch(_client(mi, pb), "list_pending_inputs", {"playbook": "Block"})
     assert [r["input_id"] for r in out["inputs"]] == [1]
+
+
+class _InboxByFlag:
+    """The box's inbox: a plain row is listed only with unauthenticated_input off, a record-linked
+    unassigned prompt only with it on (the listing a run-scoped read already uses)."""
+
+    def __init__(self, plain, linked, details):
+        self._plain, self._linked, self._details = plain, linked, details
+
+    def list(self, *, assigned_to="all", limit=None, unauthenticated_input=False, **kw):
+        return list(self._linked if unauthenticated_input else self._plain)
+
+    def retrieve(self, input_id, *, unauthenticated_input=False, **kw):
+        if int(input_id) in {r.id for r in self._linked} and not unauthenticated_input:
+            raise LookupError("record-linked prompt is not readable without the flag")
+        return self._details[int(input_id)]
+
+    def pending_for_pk(self, pk):
+        return []
+
+
+def test_unfiltered_pending_list_includes_record_linked_unassigned_prompts():
+    # The box lists a record-linked prompt (e.g. an external email recipient's approval) only with
+    # unauthenticated_input on; the unfiltered list must read both inbox listings.
+    plain = [_mi_row(13, title="Review Pending Items")]
+    linked = [_mi_row(26, title="Keep the block?")]
+    mi = _InboxByFlag(plain, linked, details={13: _detail(4471), 26: _detail(5166)})
+    out = dispatch(_client(mi), "list_pending_inputs", {})
+    assert sorted(r["input_id"] for r in out["inputs"]) == [13, 26]
+    assert out["count"] == 2
+
+
+def test_run_filter_finds_record_linked_prompt_of_that_run():
+    plain = [_mi_row(13, title="Review Pending Items")]
+    linked = [_mi_row(26, title="Keep the block?")]
+    mi = _InboxByFlag(plain, linked, details={13: _detail(4471), 26: _detail(5166)})
+    out = dispatch(_client(mi), "list_pending_inputs", {"run": "5166"})
+    assert [r["input_id"] for r in out["inputs"]] == [26]
 
 
 def test_a_run_scoped_listing_also_reads_the_run_listing():
