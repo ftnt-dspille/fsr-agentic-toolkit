@@ -175,8 +175,9 @@ def form_for(*, title: str, summary: str, description: str, use_cases: list[str]
     return form
 
 
-def maps_declared_fields(sub: Any) -> bool:
-    """Whether this soarshelf pipeline's to_meta carries solution_packs and official_fork into meta.yaml."""
+def maps_declared_fields(sub: Any = None) -> bool:
+    """Whether the soarshelf pipeline's to_meta carries solution_packs and official_fork into meta.yaml."""
+    sub = sub if sub is not None else _pipeline()["submission"]
     probe = sub.to_meta({"solutionPacks": [{"name": "x"}], "officialFork": [{"playbook": "a", "of": "b", "reason": "c"}]}, "probe")
     return "solution_packs" in probe and "official_fork" in probe
 
@@ -446,7 +447,7 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
                     tags=list(tags or []), version=version, min_version=min_version, changes=changes, source=source,
                     rights_confirmed=rights_confirmed, solution_packs=list(solution_packs or []),
                     official_forks=list(official_forks or []))
-    if (solution_packs or official_forks) and not maps_declared_fields(_pipeline()["submission"]):
+    if (solution_packs or official_forks) and not maps_declared_fields():
         unknowns.append("the installed soarshelf pipeline does not map solution_packs or official_fork yet: "
                         "reinstall it from soarshelf main, or the declared lists are ignored by the checks")
     # 3. soarshelf's own pre-check

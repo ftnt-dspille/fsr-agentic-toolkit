@@ -453,7 +453,7 @@ def test_tool_passes_the_two_fields_to_the_precheck_unchanged(tmp_path, monkeypa
         return share.Precheck("reject", ["Blocked"], [], None, kind, False, False, None, None)
 
     monkeypatch.setattr(share, "precheck", fake)
-    monkeypatch.setattr(share, "maps_declared_fields", lambda sub: True)   # the pipeline is faked here, not installed
+    monkeypatch.setattr(share, "maps_declared_fields", lambda sub=None: True)   # the pipeline is faked here, not installed
     f = tmp_path / "demo.json"
     f.write_text("{}")
     share.share_to_soarshelf(None, type="playbook", path=str(f), title="T", summary="S", use_cases=["utility"],
