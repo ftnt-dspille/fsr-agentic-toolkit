@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
   "pyfsr>=0.38.9",
-  "fsr-playbooks>=0.14.7",
+  "fsr-playbooks>=0.14.8",
   "mcp>=2.3,<3",
   "pydantic>=2",
   "pyyaml>=6",

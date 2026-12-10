@@ -8,3 +8,5 @@
   `test=true` runs playbooks and packs on the box first. The soarshelf pipeline is installed separately
   (`pip install "soarshelf @ git+https://github.com/ftnt-dspille/soarshelf.git#subdirectory=pipeline"`).
   See `docs/share-to-soarshelf.md`.
+- `fsr-playbooks` is now `>=0.14.8`, the release soarshelf pins. Its connector lint no longer reports a missing
+  publisher as `INFO001`; the broken-connector test now asserts the `IMP002` and `PKG010` findings.

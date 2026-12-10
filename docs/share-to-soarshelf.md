@@ -78,8 +78,8 @@ official-copy and provenance checks, the meta rules, and the trust tier that `so
 applies. The duplicate and update checks read a fresh shallow checkout of soarshelf `main`, and the live
 Content Hub catalogue is used (`SOARSHELF_HUB_LIVE=1`, as the submission Action does).
 
-Known gap: the YAML review views are generated with the `fsr-playbooks` installed here. soarshelf pins
-`fsr-playbooks==0.14.8`; when the installed version differs, the result says so and soarshelf's CI
+The YAML review views are generated with the installed `fsr-playbooks`. This toolkit requires the same
+release soarshelf pins (`fsr-playbooks==0.14.8`); if they ever differ, the result says so and soarshelf's CI
 (`soarshelf yaml --check`) may ask for the views to be regenerated.
 
 ## Submit routes
