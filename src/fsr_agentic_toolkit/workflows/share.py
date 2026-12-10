@@ -35,7 +35,7 @@ from typing import Any, Protocol
 from . import soarshelf_cli as cli
 
 SHELF_REPO = "ftnt-dspille/soarshelf"
-SHELF_SITE = "https://soarshelf.pages.dev"
+SHELF_SITE = "https://soarshelf.cse-fortisoar.com"
 SHELF_SUBMIT_URL = f"{SHELF_SITE}/submit"
 SHELF_INSTALL = 'pip install "soarshelf @ git+https://github.com/ftnt-dspille/soarshelf.git#subdirectory=pipeline"'
 TYPES = ("playbook", "solution-pack", "connector", "widget")
