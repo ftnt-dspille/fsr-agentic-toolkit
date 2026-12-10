@@ -11,14 +11,27 @@ description: >-
 
 ## The loop
 
-1. `survey_box(goal=..., modules=[...])`: the real field names, picklist values and
+1. Find a pattern before writing from a blank file. `find_recipe(query="<the goal in
+   plain words>")` ranks the library's canonical playbooks (enrichment, containment,
+   HITL approval, decision branch, parent-child, ingestion, ...), each with `when_to_use`
+   and a worked example to copy. `plan_use_case(use_case="<what you want>")` classifies
+   the goal to a FortiSOAR archetype and its parameter slots. Start from the closest match.
+2. `survey_box(goal=..., modules=[...])`: the real field names, picklist values and
    your access. Never guess a field name. To find one field in a big module, filter instead of
    paging: `describe_module(module="alerts", match="ip", compact=true)` lists every IP-like field in one call.
-2. `playbook_yaml_reference(topic=<step type>)` for any step you have not written before.
-3. Write the YAML, then `compile_playbook_yaml`. Fix every `errors`, `required_fixes`
-   entry, read every warning, and compile again until `ok` is true.
-4. `publish_playbook` (or `run_playbook_yaml` for a one-off test run that cleans up).
-5. Prove it: create a test record that should trigger it, `get_playbook_run(wait=true)`,
+3. `get_step_type(name=<step type>)` for any step you have not written before: its
+   accepted YAML keys, with examples. For a trigger or `manual_input` it returns the
+   complete input-field catalog — every `kind:` value, the data-source key each needs,
+   and the `visible_when:` operators — so you don't guess the shapes; an unknown name
+   comes back with suggestions. Use `playbook_yaml_reference(topic=...)` for the broader
+   topics (variables and Jinja, routing, looping). Ask per step/topic — no call returns
+   the whole catalog.
+4. Write the YAML, then `compile_playbook_yaml`. Fix every `errors`, `required_fixes`
+   entry, read every warning, and compile again until `ok` is true. The errors name the
+   fix: an unknown `kind:`, `formType` or `visible_when:` operator comes back with the
+   allowed set and the nearest match — iterate against the error.
+5. `publish_playbook` (or `run_playbook_yaml` for a one-off test run that cleans up).
+6. Prove it: create a test record that should trigger it, `get_playbook_run(wait=true)`,
    then read the record back. The read-back is the proof, not the run status. A
    scheduled playbook has no test record: `schedule_playbook`, then
    `debug_playbook_run(schedule=..., wait_for_fire=true)` and read its last run.
@@ -67,10 +80,10 @@ playbooks:
 - `vars.input.records[0]` is the record that triggered the run; an earlier step's
   output is `vars.steps.<Step_Name>` (spaces become underscores).
 - Every step but the last names its `next`; a step with no path to it never runs.
-- Look up only what this example lacks, by exact topic: `playbook_yaml_reference(topic=
-  "<step type>")` for a step type you have not used (create_record, find_record,
-  code_snippet, connector, decision, set_variable, manual_input...), "Variables and
-  Jinja" for expressions. Do not read the whole reference first.
+- Look up only what this example lacks: `get_step_type(name="<step type>")` for a step
+  you have not used (create_record, find_record, code_snippet, connector, decision,
+  set_variable, manual_input...), and `playbook_yaml_reference(topic="Variables and
+  Jinja")` for expressions and the broader topics. Do not read the whole reference first.
 
 ## Traps that compile clean and fail on the box
 
@@ -182,6 +195,10 @@ Facts from the live runs:
 - An option-only gate's result does not record which option was picked (its `input` is empty). If the
   decision must survive the run, give the gate a select field under `inputs:` and read
   `vars.steps.<Gate>.input.<field>` in a later step; prove it with a run before you rely on it.
+- A gate's `inputs:` form takes the full friendly field surface — text sub-types, `select`,
+  `picklist`, `multiselectpicklist`, `lookup`, `checkbox`, `datetime`, `email`, `file` and more,
+  each via `kind:`, plus conditional fields with `visible_when:`. Don't guess the shapes:
+  `playbook_yaml_reference(topic="manual_input")` returns the full field surface (kinds, data-source keys, operators).
 - `get_playbook_run` returns a large record. Narrow it: `steps=["<step name>"]` returns that step's full
   output, `fields=["status", "step_digest"]` returns only the named top-level keys. For a run list use
   `list_playbook_runs`.
