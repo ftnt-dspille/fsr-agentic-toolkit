@@ -39,7 +39,7 @@ class _Mi:
     def list(self, **kw):
         return [] if 31 in getattr(self, "deleted", []) else [SimpleNamespace(id=31)]
 
-    def retrieve(self, input_id):
+    def retrieve(self, input_id, **kw):
         return self.prompt
 
     def pending_for_pk(self, pk):

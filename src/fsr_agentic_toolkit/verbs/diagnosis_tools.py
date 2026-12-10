@@ -138,8 +138,11 @@ def pending_inputs(client: Any, *, run_pk: str | None = None, playbook: str | No
 
     The inbox (``list_wfinput``, POST) is the source. Its rows carry an encrypted run token, so a
     row is matched to a run through its detail (``retrieve``: the numeric run pk and the options).
-    The run-scoped GET is added as a second source for a run, since either listing alone has
-    under-reported a waiting input on some builds.
+    The inbox is read twice, with ``unauthenticated_input`` off and on: a record-linked prompt
+    (a Manual Input step with ``record:``, e.g. an external email recipient's approval) is listed
+    only by the ``True`` read, so the ``False`` read alone drops it. Each row is opened with the
+    same flag it was listed under. The run-scoped GET is added as a second source for a run, since
+    either listing alone has under-reported a waiting input on some builds.
     """
     mi = client.manual_input
     template = None
@@ -161,9 +164,17 @@ def pending_inputs(client: Any, *, run_pk: str | None = None, playbook: str | No
                 run_cache[run_id] = None
         return run_cache[run_id]
 
-    for item in mi.list(assigned_to=assigned_to, limit=None)[:limit]:
+    listed: list[tuple[Any, bool]] = []
+    seen: set[Any] = set()
+    for unauthenticated in (False, True):
+        for item in mi.list(assigned_to=assigned_to, limit=None, unauthenticated_input=unauthenticated):
+            if _get(item, "id") not in seen:
+                seen.add(_get(item, "id"))
+                listed.append((item, unauthenticated))
+
+    for item, unauthenticated in listed[:limit]:
         try:
-            detail = mi.retrieve(_get(item, "id"))
+            detail = mi.retrieve(_get(item, "id"), unauthenticated_input=unauthenticated)
         except Exception:  # noqa: BLE001 -- keep the row; it still shows as pending
             detail = item
         row = _input_row(item, detail)
