@@ -15,17 +15,17 @@ matches nothing. This skill is the behaviour and correctness guide. The rules th
 see are enforced by the linter, and this guide tells you how to read what it says.
 
 **Scope.** Behaviour and correctness only. How a widget should look (layout, buttons, theme-safe
-styling) is `fsr-widget-design`. The toolkit's dashboard workflow (find, scaffold, deploy, place,
+styling) is `widget-design`. The toolkit's dashboard workflow (find, scaffold, deploy, place,
 read back) is `widget-building`. Use those alongside this one.
 
 ## Tools first: lint before you ship
 
-**Run the lint after every change, and always before you deploy or hand a widget back.**
+**Run the lint after every change, and always before you deploy or hand a widget back.** `lint_widget` is
+always listed and needs no setup: it is offline and read-only.
 
 - MCP: `lint_widget` with `path` = the widget folder (or a packaged `.tgz`).
-- CLI, offline (no box needed): `FSR_MCP_TOOL_GROUPS=widgets fsr-agentic-toolkit call lint_widget '{"path": "<widget folder>"}'`
-  (install with `pip install fsr-agentic-toolkit`). The widget tools are hidden unless that group is on, so
-  set `FSR_MCP_TOOL_GROUPS=widgets` (or `all`) first; a `ToolDisabled` error means you forgot it.
+- CLI, offline (no box needed): `fsr-agentic-toolkit call lint_widget '{"path": "<widget folder>"}'`
+  (install with `pip install fsr-agentic-toolkit`).
 
 The result is `{ok, errors[], warnings[]}`. Each finding has `rule`, `file`, `line`, `message` and
 `kb` (the knowledgebase section the footgun comes from). How to act on it:
@@ -79,6 +79,8 @@ step.
   in `view.html` (which the platform ignores). A controller must not assume another file's global exists at
   construction time. Either keep the shared code in the same controller file, or wait for the global
   explicitly before use (footguns A, "asset loads in arrival order").
+  This comes from the devkit's knowledgebase (observed on a FortiSOAR 7.6.5 box). It was not re-checked here:
+  this change deployed nothing.
 - The edit modal needs `modal-header`, `modal-body` and `modal-footer` regions (rule `edit-modal-shell`).
   Keep the form classes inside them.
 

@@ -1,11 +1,13 @@
 """The packaged agent skills install where coding agents read them."""
 from __future__ import annotations
 
+import pytest
+
 from fsr_agentic_toolkit import skills_cmd as S
 
 EXPECTED = {"investigation", "box-onboarding", "connector-building", "connector-secrets",
             "debug-and-repair", "module-building", "playbook-authoring", "prove-the-work", "use-case-building",
-            "widget-building", "widget-angularjs", "fsr-widget-design"}
+            "widget-building", "widget-angularjs", "widget-design"}
 
 
 def test_every_skill_ships_with_a_description():
@@ -200,3 +202,53 @@ def test_skills_name_merged_tools_not_their_retired_aliases():
             calls |= set(re.findall(r"(?<![\w.])([a-z_]+)\(", doc.read_text()))
             stale = calls & retired
             assert not stale, f"{name}/{doc.name} calls retired alias(es) {sorted(stale)}"
+
+
+def test_fortiagent_import_ships_the_whole_skill_folder_as_an_archive_with_its_references(monkeypatch, tmp_path):
+    import base64
+    import io
+    import json
+    import tarfile
+
+    from fsr_agentic_toolkit import skills_cmd
+
+    rt = tmp_path / "runtime.json"
+    rt.write_text(json.dumps({"host": "127.0.0.1", "port": 1, "token": "t"}))
+    monkeypatch.setenv("FORTIAGENT_RUNTIME", str(rt))
+    bodies = {}
+
+    def fake(_rt, method, path, body=None):
+        if path == "/skills":
+            return {"skills": []}
+        if path == "/skills/import":
+            bodies[body.get("archiveBase64", "skillMd")] = body
+            return {"proposalId": "p", "status": "pending", "revision": 1}
+        return {}
+
+    monkeypatch.setattr(skills_cmd, "_engine", fake)
+    skills_cmd.install_fortiagent()
+    assert all("skillMd" not in body for body in bodies.values()), "every import is an archive now"
+    archives = {}
+    for b64 in bodies:
+        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(b64)), mode="r:gz") as tar:
+            archives[b64] = tar.getnames()
+    mine = next(n for n in archives.values() if any(x.startswith("widget-angularjs/") for x in n))
+    assert "widget-angularjs/SKILL.md" in mine
+    assert "widget-angularjs/references/footguns.md" in mine
+    assert "widget-angularjs/references/rules.md" in mine
+    b64 = next(k for k, n in archives.items() if n is mine)
+    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(b64)), mode="r:gz") as tar:
+        manifest = tar.extractfile("widget-angularjs/SKILL.md").read().decode()
+    wa = skills_cmd.bundled()["widget-angularjs"]
+    assert manifest.startswith("---\n") and "ftnt-ai-agent:" in manifest and "    - fortisoar" in manifest
+    assert manifest.count("\n---\n") >= 1 and "autoLoad: true" in manifest
+    assert (wa / "references" / "footguns.md").is_file()
+
+
+def test_the_manifest_helper_keeps_the_frontmatter_closed_and_rejects_a_file_without_one():
+    from fsr_agentic_toolkit.skills_cmd import _fortiagent_manifest
+
+    out = _fortiagent_manifest("---\nname: x\ndescription: y\n---\nbody\n", ["fortisoar"])
+    assert out.index("ftnt-ai-agent:") < out.index("\n---\n") + 4 and out.endswith("body\n")
+    with pytest.raises(ValueError):
+        _fortiagent_manifest("no frontmatter here", ["fortisoar"])

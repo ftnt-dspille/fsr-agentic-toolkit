@@ -1,5 +1,5 @@
 ---
-name: fsr-widget-design
+name: widget-design
 description: House design style for FortiSOAR AngularJS widgets (fsr_all_widgets devkit, soarshelf catalogue). Use whenever building, restyling or reviewing the look of any FortiSOAR widget view.html or edit.html: layout, card and header structure, buttons, tables, tabs, forms, badges and pills, empty/loading/error states, toasts, relative times, theme handling and CSS scoping. Trigger even when the user only says "make it look good" or "match the other widgets" or "not stock FortiSOAR".
 ---
 

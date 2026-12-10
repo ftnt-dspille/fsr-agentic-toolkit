@@ -21,7 +21,7 @@ is either harness-only (for the devkit's own tooling) or not a widget-author con
 | §7.2 Frame skeleton | footguns G; rule `widget-root-height-100vh`, `html-tag-imbalance` | |
 | §7.3 Inline record field | not covered | read the KB |
 | §7.4 Grid | not covered | read the KB (csGrid paints pagedCollection.list, not hydra:member) |
-| §7.5 Widget CSS | footguns G; rule `unscoped-generic-css` | the look is `fsr-widget-design` |
+| §7.5 Widget CSS | footguns G; rule `unscoped-generic-css` | the look is `widget-design` |
 | §7.6 Chart, SVG, infdig, graph libraries, key order | footguns D and F | skill-only |
 | §8 Services catalog | services.md | the full catalogue is devkit-only |
 | §9 Directives, §10 Filters | not covered | read the KB |

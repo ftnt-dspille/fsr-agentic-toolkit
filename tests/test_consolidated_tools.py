@@ -14,7 +14,7 @@ from fsr_agentic_toolkit.workflows import MemoryResultStore, set_result_store
 from fsr_agentic_toolkit.workflows import connector_setup as CS
 
 OPTIONAL_ENV = ("FSR_MCP_TOOL_GROUPS", "FSR_MCP_ALLOW_TOOLS", "FSR_MCP_DENY_TOOLS", "FSR_MCP_READONLY")
-DEFAULT_VISIBLE = 66  # 83 registered tools, less the 17 dashboard and widget tools hidden by default
+DEFAULT_VISIBLE = 67  # 83 registered tools, less the 16 dashboard and widget tools hidden by default (lint_widget is always listed)
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +25,7 @@ def _clean_policy(monkeypatch):
 
 
 # -- the surface -------------------------------------------------------------
-def test_default_surface_is_66_tools_with_the_optional_groups_hidden():
+def test_default_surface_is_the_base_set_with_the_optional_groups_hidden():
     visible = tools.enabled_tools({})
     assert len(visible) == DEFAULT_VISIBLE
     assert len(tools.list_tools()) == 83
@@ -37,7 +37,7 @@ def test_default_surface_is_66_tools_with_the_optional_groups_hidden():
 
 def test_the_widget_group_switch_surfaces_only_widgets():
     names = {t.name for t in tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "widgets"})}
-    assert len(names) == DEFAULT_VISIBLE + 8
+    assert len(names) == DEFAULT_VISIBLE + 7  # lint_widget is always listed, so the group adds seven more
     assert "find_widgets" in names and "create_dashboard" not in names
 
 

@@ -9,11 +9,14 @@ filed through the engine's skill import (the route its Skills dialog uses) and a
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
 import os
 import re
 import shutil
 import sys
+import tarfile
 import time
 import urllib.error
 import urllib.request
@@ -136,6 +139,32 @@ def _engine(rt: dict, method: str, path: str, body: dict | None = None) -> dict:
     return json.loads(text) if text else {}
 
 
+def _fortiagent_manifest(md: str, tags: list[str]) -> str:
+    """SKILL.md with FortiAgent's extension block added to its frontmatter: autoLoad on, and the toolkit's tags."""
+    lines = md.split("\n")
+    if not lines or lines[0].strip() != "---" or "---" not in lines[1:]:
+        raise ValueError("SKILL.md has no frontmatter")
+    end = lines.index("---", 1)
+    block = [f"{_FORTIAGENT_EXTENSION}:", "  autoLoad: true", "  tags:"] + [f"    - {t}" for t in tags]
+    return "\n".join(lines[:end] + block + lines[end:])
+
+
+def _skill_archive(name: str, folder: Path, manifest: str) -> str:
+    """The skill folder as a base64 .tar.gz whose top-level directory is the skill id, the layout the engine imports."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for f in sorted(folder.rglob("*")):
+            rel = f.relative_to(folder)
+            if not f.is_file() or any(part.startswith(".") or part == "__pycache__" for part in rel.parts):
+                continue
+            data = manifest.encode("utf-8") if rel.as_posix() == "SKILL.md" else f.read_bytes()
+            info = tarfile.TarInfo(f"{name}/{rel.as_posix()}")
+            info.size = len(data)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def install_fortiagent(*, force: bool = False) -> list[str]:
     """File and apply every bundled skill in the running FortiAgent engine.
 
@@ -167,11 +196,12 @@ def install_fortiagent(*, force: bool = False) -> list[str]:
         if cur is not None and mine not in tags and not force:
             out.append(f"kept       {name} (not installed by this toolkit; --force to replace)")
             continue
-        meta = {"id": name, "name": name, "description": _description(src / "SKILL.md"),
-                "autoLoad": True, "requires": {"devices": [], "mcpServers": []},
-                "tags": ["fortisoar", mine, this]}
+        # The whole folder goes as one archive, so the references/ files travel with SKILL.md. The toolkit's
+        # tags ride in SKILL.md's FortiAgent extension block, which is how a later install finds its own copy.
+        tags = ["fortisoar", mine, this]
         try:
-            res = _engine(rt, "POST", "/skills/import", {"skillMd": md, "metadata": meta})
+            manifest = _fortiagent_manifest(md, tags)
+            res = _engine(rt, "POST", "/skills/import", {"archiveBase64": _skill_archive(name, src, manifest)})
             if res.get("status") == "pending":
                 _engine(rt, "POST", f"/skills/proposals/{res['proposalId']}/apply",
                         {"expectedRevision": res["revision"]})
@@ -180,6 +210,8 @@ def install_fortiagent(*, force: bool = False) -> list[str]:
             out.append(f"failed     {name}: {str(exc)[:160]}")
     return out
 
+
+_FORTIAGENT_EXTENSION = "ftnt-ai-agent"  # FortiAgent's frontmatter key for its own skill fields (autoLoad, tags)
 
 _CLIENT_DIRS = {"claude": ".claude/skills", "codex": ".agents/skills", "opencode": ".agents/skills"}
 

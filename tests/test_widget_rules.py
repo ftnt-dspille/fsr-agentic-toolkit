@@ -49,20 +49,13 @@ def test_each_catalogue_severity_matches_what_the_linter_emits():
 
 
 # Automated rules with no test that names them yet. Shrink this list when you add a fixture; a NEW rule must not be added here.
-KNOWN_UNTESTED = {
-    "file-missing", "info-json", "info-name", "info-title", "published-date-iso", "view-views-typo",
-    "enablefor-entry-not-string", "enablefor-bare-state", "edit-cancel-missing", "edit-save-missing",
-    "widget-root-height-100vh", "connector-null-configid", "websocket-no-destroy-cleanup",
-    "filter-builder-no-field-event", "cs-directive-needs-data-prefix", "absolute-host-url", "stale-version-ref",
-    "analyst-text-chars",
-}
+KNOWN_UNTESTED: set[str] = set()
 
 
 def test_every_automated_rule_has_a_test_that_names_it():
     corpus = "".join(p.read_text(encoding="utf-8") for p in TESTS.glob("test_*.py"))
     untested = {r["id"] for r in RULES if r["kind"] == "automated" and f'"{r["id"]}"' not in corpus}
     assert untested <= KNOWN_UNTESTED, f"new automated rules need a test: {sorted(untested - KNOWN_UNTESTED)}"
-    assert KNOWN_UNTESTED - untested == set() or True  # stale allowlist entries are harmless; prune them when seen
 
 
 def test_findings_carry_their_knowledgebase_section():

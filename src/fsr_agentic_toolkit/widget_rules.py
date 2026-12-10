@@ -111,12 +111,12 @@ RULES: list[Rule] = [
     _s("skill:playbook-save-replaces", "§28.26", "a playbook save is a full replace: anything absent from the body is deleted, with no error. Read back with the same relationship flags and diff before saving."),
     _s("skill:asset-load-order", "§32.3.1", "SOAR loads widgetAssets JS in arrival order and ignores the script tags in view.html. Do not assume another file's global exists at construction time."),
     _s("skill:permissions-are-per-role", "§21", "a widget can be visible to a role that cannot read the module it queries. Check the role's access before reporting a bug."),
-    # --- devkit lint-angular.js only (fortisoar-widget-harness/scripts); not yet in the toolkit linter (follow-up port)
-    _s("config-defaults-missing", "devkit lint-angular", "(not yet in the toolkit linter) the controller reads $scope.config.X and never guards $scope.config = $scope.config || {}. An unguarded read crashes whenever it runs."),
-    _s("config-access-before-defaults", "devkit lint-angular", "(not yet in the toolkit linter) the controller reads $scope.config during construction, before the defaults guard runs."),
-    _s("composer-not-sticky", "devkit lint-angular", "(not yet in the toolkit linter) a composer or input row has no position sticky at the bottom, so it falls below the viewport when the host adds chrome."),
-    _s("dead-scope-fn", "devkit lint-angular", "(not yet in the toolkit linter) a $scope method is defined and nothing calls it, or only tests do. Delete it or wire it up."),
-    _s("edit-modal-instance-missing", "devkit lint-angular", "(not yet in the toolkit linter) edit.controller.js never references $uibModalInstance, so save and cancel do not close the modal."),
+    # --- devkit lint-angular.js rules not yet ported (none left: the five above are ported)
+    _r("config-defaults-missing", "warning", "§5.2", "reads $scope.config.X without a defaults guard: the widget crashes on a cold mount when the config is still empty. Devkit lint-angular rule, ported."),
+    _r("config-access-before-defaults", "warning", "§5.2", "reads $scope.config during construction, before the defaults guard runs. Devkit lint-angular rule, ported."),
+    _r("composer-not-sticky", "warning", "§7.2", "the composer or input row is not sticky at the bottom, so it falls below the viewport when the host adds chrome. Devkit lint-angular rule, ported."),
+    _r("dead-scope-fn", "warning", "§16", "a $scope method is defined and nothing in the widget calls it. Devkit lint-angular rule, ported."),
+    _r("edit-modal-instance-missing", "warning", "§6", "edit.controller.js never references $uibModalInstance, so save and cancel do not close the modal. Devkit lint-angular rule, ported."),
 ]
 
 BY_ID: dict[str, Rule] = {r["id"]: r for r in RULES}

@@ -738,6 +738,91 @@ def _lint_footguns(root: Path, rep: _Report) -> None:
                     "users save empty configs.")
 
 
+_SCOPE_FN_DEF = re.compile(r"\$scope\.(\w+)\s*=\s*(?:function\b|\([^)]*\)\s*=>|[\w$]+\s*=>)")
+_COMPOSER_RULE = re.compile(r"\.(?:composer|chat-input-row|input-row)\s*\{[^}]*\}")
+_SCOPE_CONFIG_READ = re.compile(r"(?<![\w$.])\$scope\.config\.[A-Za-z_$]")
+_SCOPE_CONFIG_GUARD = re.compile(r"(?<![\w$.])\$scope\.config\s*=(?!=)")
+
+
+def _function_scopes(code: str) -> list[int]:
+    """For each character, the id of the innermost function body around it (0 at top level). Braces only, so a
+    brace inside a string or a regex literal can skew it; that is accepted for this check."""
+    ids = [0] * len(code)
+    stack = [0]
+    next_id = 0
+    for i, ch in enumerate(code):
+        if ch == "{":
+            tail = code[max(0, i - 160):i]
+            if re.search(r"(?:\bfunction\b[^;{}]*|=>\s*)$", tail):
+                next_id += 1
+                stack.append(next_id)
+            else:
+                stack.append(stack[-1])
+        elif ch == "}" and len(stack) > 1:
+            stack.pop()
+        ids[i] = stack[-1]
+    return ids
+
+
+def _lint_ported(root: Path, rep: _Report) -> None:
+    """Rules ported from the devkit's lint-angular.js, so the toolkit linter catches them on any machine."""
+    for p in _js_files(root):
+        rel = str(p.relative_to(root))
+        code = _strip_js_comments(_read(p) or "")
+        reads = [m.start() for m in _SCOPE_CONFIG_READ.finditer(code)]
+        guards = [m.start() for m in _SCOPE_CONFIG_GUARD.finditer(code)]
+        if reads and not guards:
+            rep.add("warning", "config-defaults-missing", rel,
+                    "reads $scope.config.X but never guards $scope.config = $scope.config || {}. The widget crashes "
+                    "on a cold mount (a drawer, or the first open) when the config is still empty.",
+                    code[:reads[0]].count("\n") + 1)
+        elif reads and guards:
+            ids = _function_scopes(code)
+            g = guards[0]
+            guard_line = code[:g].count("\n") + 1
+            reported = set()
+            for r in reads:
+                line = code[:r].count("\n") + 1
+                # Only a synchronous read in the same function body as the guard runs before it. A read in a later
+                # callback runs after the guard.
+                if r < g and ids[r] == ids[g] and line not in reported:
+                    reported.add(line)
+                    rep.add("warning", "config-access-before-defaults", rel,
+                            f"reads $scope.config before the defaults guard on line {guard_line}. Move the guard "
+                            "above the first read.", line)
+    html = _read(root / "view.html")
+    if html:
+        m = _COMPOSER_RULE.search(html)
+        if m and not re.search(r"position\s*:\s*sticky", m.group(0)):
+            rep.add("warning", "composer-not-sticky", "view.html",
+                    "the composer or input row has no position: sticky; bottom: 0, so the input falls below the "
+                    "viewport when the host adds chrome.", html[:m.start()].count("\n") + 1)
+    texts = {p: (_read(p) or "") for p in _js_files(root)}
+    for name in ("view.html", "edit.html"):
+        if (root / name).is_file():
+            texts[root / name] = _read(root / name) or ""
+    for p in _js_files(root):
+        rel = str(p.relative_to(root))
+        for i, line in enumerate(texts[p].split("\n")):
+            m = _SCOPE_FN_DEF.search(line)
+            if not m:
+                continue
+            word = re.compile(rf"\b{re.escape(m.group(1))}\b")
+            used = any(word.search(other)
+                       for f, t in texts.items()
+                       for j, other in enumerate(t.split("\n"))
+                       if not (f == p and j == i))
+            if not used:
+                rep.add("warning", "dead-scope-fn", rel,
+                        f"$scope.{m.group(1)} is defined but no template or script in this widget references it. "
+                        "Delete it or wire it up.", i + 1)
+    ec = root / "edit.controller.js"
+    if ec.is_file() and "$uibModalInstance" not in (_read(ec) or ""):
+        rep.add("warning", "edit-modal-instance-missing", "edit.controller.js",
+                "edit.controller.js does not reference $uibModalInstance. Opened as a $uibModal by the platform, "
+                "save and cancel will not close the modal.")
+
+
 def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     """Lint a widget folder (or the repo that holds ``widget/``) or a packaged ``.tgz``.
 
@@ -776,6 +861,7 @@ def lint_widget_dir(path: str | Path) -> dict[str, Any]:
     _lint_theme_surfaces(root, rep)
     _lint_text(root, rep)
     _lint_footguns(root, rep)
+    _lint_ported(root, rep)
     return {"ok": not rep.errors, "errors": rep.errors, "warnings": rep.warnings, "root": str(root)}
 
 
