@@ -10,6 +10,8 @@ from typing import Any
 
 from pyfsr.projection import to_jsonable
 
+from .filters import typed_body
+
 _MODULE = {"type": "string", "description": "Module type, e.g. 'alerts' or 'incidents'. Use list_modules to discover."}
 _GROUP_LIMIT = 5000  # the platform truncates a group-by result here, silently
 
@@ -28,7 +30,7 @@ def _h_count_by(client, *, module: str, field: str, where: str = "", top: int = 
     f = _field(client, module, field)
     picklist = str(f.get("form_type") or "").lower() == "picklist" or str(f.get("type") or "").lower().startswith("picklist")
     key = f"{field}.itemValue" if picklist else field
-    body = dict(client.records(module).where_body(where)) if where else {"logic": "AND", "filters": []}
+    body = typed_body(dict(client.records(module).where_body(where))) if where else {"logic": "AND", "filters": []}
     body["aggregates"] = [{"operator": "countdistinct", "field": "*", "alias": "total"},
                           {"operator": "groupby", "field": key, "alias": "grp"}]
     # The platform returns only the first 30 groups of a group-by unless the URL asks for more, and the

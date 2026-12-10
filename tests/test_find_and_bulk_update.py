@@ -66,8 +66,8 @@ def test_find_records_lowers_predicate_with_itemvalue_and_wildcards():
     out = tools.dispatch(c, "find_records", {"module": "alerts", "where": 'status=Open and name~"web"'})
     body = c.store["query_body"]
     assert body["logic"] == "AND"
-    assert {"field": "status.itemValue", "operator": "eq", "value": "Open"} in body["filters"]
-    assert {"field": "name", "operator": "like", "value": "%web%"} in body["filters"]
+    assert {"field": "status.itemValue", "operator": "eq", "value": "Open", "type": "primitive"} in body["filters"]
+    assert {"field": "name", "operator": "like", "value": "%web%", "type": "primitive"} in body["filters"]
     assert out["total"] == 1
 
 
@@ -94,7 +94,7 @@ def test_bulk_update_where_set_builds_rows_from_matches():
         "set": {"status": "Investigating"},
     })
     # It queried with the lowered predicate (picklist -> itemValue).
-    assert {"field": "status.itemValue", "operator": "eq", "value": "Open"} in c.store["query_body"]["filters"]
+    assert {"field": "status.itemValue", "operator": "eq", "value": "Open", "type": "primitive"} in c.store["query_body"]["filters"]
     # One partial update per match: update(uuid, set-fields), the match key excluded.
     assert c.store["updates"] == [
         ("11111111-1111-1111-1111-111111111111", {"status": "Investigating"}),

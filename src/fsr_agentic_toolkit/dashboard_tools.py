@@ -14,6 +14,7 @@ from typing import Any
 
 from pyfsr.layout import Layout
 
+from .filters import resolve_rows, resolve_set_widget_actions
 from .spec import ToolSpec, _obj
 
 _KINDS = {"dashboard": "dashboards", "report": "reporting"}
@@ -82,12 +83,14 @@ def _h_create_dashboard(client, *, name: str, rows: list[dict[str, Any]] | None 
     api = _api(client, kind)
     if not rows and not tiles:
         raise ValueError("give tiles (the easy way: copy each tile from its own dashboard) or rows (a full layout)")
-    all_rows = list(rows or []) + (_tiles_as_rows(api, tiles) if tiles else [])
+    # Typed rows: a picklist label in a tile's count query is saved as its IRI (refused when unknown, before any write).
+    all_rows = resolve_rows(client, list(rows or [])) + (_tiles_as_rows(api, tiles) if tiles else [])
     return {**_summary(api.create(name, all_rows)), "created": True}
 
 
 def _h_update_dashboard(client, *, dashboard: str, actions: list[dict[str, Any]], kind: str = "dashboard") -> Any:
     api = _api(client, kind)
+    actions = resolve_set_widget_actions(client, actions)
     change = api.update(dashboard, actions)
     out = {**_summary(change.record), "changed": change.changed, "done": change.done}
     # Every set_widget_config is read back: a key the box did not keep, or a wid it does not know, is named.
@@ -105,6 +108,7 @@ def _h_delete_dashboard(client, *, dashboard: str, kind: str = "dashboard") -> A
 
 
 def _h_update_view_layout(client, *, template: str, actions: list[dict[str, Any]], module: str = "", view: str = "") -> Any:
+    actions = resolve_set_widget_actions(client, actions)
     change = client.view_templates.update_layout(template, actions, module=module or None, view=view or None)
     cfg = change.record.config if isinstance(change.record.config, dict) else {}
     return {"uuid": change.record.uuid, "name": change.record.name, "module": change.record.module,

@@ -11,6 +11,7 @@ from typing import Any
 
 from pyfsr.projection import to_jsonable
 
+from ..filters import typed_body
 from ..spec import ToolSpec, _obj
 
 _STR = {"type": "string"}
@@ -454,7 +455,7 @@ def _h_find_duplicates(client, *, module, key, where=None, limit=50, min_count=2
     field = _field(client, module, key)
     picklist = str(field.get("form_type") or "").lower() == "picklist" or str(field.get("type") or "").lower().startswith("picklist")
     group_key = f"{key}.itemValue" if picklist else key
-    body = dict(client.records(module).where_body(where)) if where else {"logic": "AND", "filters": []}
+    body = typed_body(dict(client.records(module).where_body(where))) if where else {"logic": "AND", "filters": []}
     agg = dict(body, aggregates=[{"operator": "count", "field": "uuid", "alias": "n"},
                                  {"operator": "groupby", "field": group_key, "alias": "grp"}])
     resp = client.post(f"/api/query/{module}?$limit={_GROUP_LIMIT}", agg)
@@ -469,8 +470,7 @@ def _h_find_duplicates(client, *, module, key, where=None, limit=50, min_count=2
     for value, count in dups[:limit]:
         flt = {"field": group_key, "operator": "eq", "value": value}
         rows = client.post(f"/api/query/{module}?$limit={_SHOWN}",
-                           dict(body, filters=[*(body.get("filters") or []), flt]) if body.get("filters") else
-                           {"logic": "AND", "filters": [flt]})
+                           typed_body({**body, "filters": [*(body.get("filters") or []), flt]}))
         members = (rows or {}).get("hydra:member") or []
         out_groups.append({"value": value, "count": count,
                            "records": [{"uuid": m.get("uuid"), "@id": m.get("@id"), "createDate": m.get("createDate")}

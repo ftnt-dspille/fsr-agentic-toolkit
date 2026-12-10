@@ -333,7 +333,7 @@ def test_dispatch_query_builds_body(client):
     )
     body = client.store["query_body"]
     assert body["logic"] == "AND"
-    assert body["filters"] == [{"field": "x", "operator": "eq", "value": 1}]
+    assert body["filters"] == [{"field": "x", "operator": "eq", "value": 1, "type": "primitive"}]
     assert body["limit"] == 5
     assert out["total"] == 1
 
