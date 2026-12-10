@@ -21,7 +21,7 @@
 
 # Changelog
 
-## 0.4.37
+## 0.4.38
 
 - New CLI token upload. `share_to_soarshelf` uploads with a soarshelf CLI token when one is stored (ranked before
   the GitHub pull request and the zip): no fork, no browser step. The site applies the same account, strike and
