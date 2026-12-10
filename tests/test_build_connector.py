@@ -50,7 +50,8 @@ def test_broken_connector_is_partial_with_blocking_findings():
     r = build_connector(str(d))
     assert r.status == "partial"
     codes = {e["code"] for e in r.data["errors"]}
-    assert "INFO001" in codes  # missing publisher
+    # fsr-playbooks 0.14.8: no class inheriting Connector and an import other than connectors.core
+    assert {"IMP002", "PKG010"} <= codes
     assert r.findings and any(n.action.startswith("edit") for n in r.next)
 
 

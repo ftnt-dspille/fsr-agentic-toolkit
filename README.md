@@ -17,7 +17,7 @@ register the workflows into its own dispatch with
 `fsr_agentic_toolkit.workflow_tools.register_into_framework()`. They stay
 hidden from its model until the host opts in.
 
-## The eleven workflows
+## The workflows
 
 | Workflow | Tier | What it returns |
 |---|---|---|
@@ -29,6 +29,7 @@ hidden from its model until the host opts in.
 | `verify_write` | read | What actually changed on a record versus what was expected |
 | `investigate_alert` | read | Alert evidence, indicators, and the enrichment lookups available |
 | `run_playbook_yaml` | write | Gate, publish, trigger, wait and read back a playbook from its YAML in one call; a failed run returns with its diagnosis; `cleanup=true` removes only what the call created |
+| `share_to_soarshelf` | write | Export a playbook collection, solution pack, connector or widget from the box (or read a local item), pre-check it with soarshelf's own rules, and open a pull request to soarshelf (a zip when there is no GitHub login). `dry_run` defaults to true. See [docs/share-to-soarshelf.md](docs/share-to-soarshelf.md) |
 | `setup_connector` | write | Install, configure and healthcheck a connector. Secrets are passed as references (`{"env": "FSR_SECRET_<CONNECTOR>__<FIELD>"}`, usable only for that connector), never as values, and the result never contains one. `delete=true` is destructive-hinted |
 | `provision_module` | write (`publish_only` is destructive-hinted) | Create, publish, grant roles, then prove read and create work (`stage_only` and `publish_only` are its two smaller modes) |
 
