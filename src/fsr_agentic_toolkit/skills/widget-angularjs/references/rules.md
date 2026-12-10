@@ -8,7 +8,7 @@ Generated from `fsr_agentic_toolkit/widget_rules.py`; `tests/test_widget_rules.p
 `kb` is the FortiSOAR widget knowledgebase section (devkit `KNOWLEDGEBASE.md`). `why` is the reason it breaks on a box.
 
 
-58 automated, 28 skill-only.
+63 automated, 23 skill-only.
 
 ## automated
 
@@ -72,6 +72,11 @@ Generated from `fsr_agentic_toolkit/widget_rules.py`; `tests/test_widget_rules.p
 | `analyst-text-chars` | warning | repo hygiene | a dash or emoji in analyst-facing text; the house style is plain text. |
 | `copyright-header-missing` | warning | §28.3, §25.8 | no MIT copyright block. Content Hub's submission linter rejects files without one. |
 | `file-not-world-readable` | error | §28.14 | a file is not readable by other users, so Content Hub rejects the package. Run chmod -R a+r. |
+| `config-defaults-missing` | warning | §5.2 | reads $scope.config.X without a defaults guard: the widget crashes on a cold mount when the config is still empty. Devkit lint-angular rule, ported. |
+| `config-access-before-defaults` | warning | §5.2 | reads $scope.config during construction, before the defaults guard runs. Devkit lint-angular rule, ported. |
+| `composer-not-sticky` | warning | §7.2 | the composer or input row is not sticky at the bottom, so it falls below the viewport when the host adds chrome. Devkit lint-angular rule, ported. |
+| `dead-scope-fn` | warning | §16 | a $scope method is defined and nothing in the widget calls it. Devkit lint-angular rule, ported. |
+| `edit-modal-instance-missing` | warning | §6 | edit.controller.js never references $uibModalInstance, so save and cancel do not close the modal. Devkit lint-angular rule, ported. |
 
 ## skill-only
 
@@ -100,8 +105,3 @@ Generated from `fsr_agentic_toolkit/widget_rules.py`; `tests/test_widget_rules.p
 | `skill:playbook-save-replaces` | - | §28.26 | a playbook save is a full replace: anything absent from the body is deleted, with no error. Read back with the same relationship flags and diff before saving. |
 | `skill:asset-load-order` | - | §32.3.1 | SOAR loads widgetAssets JS in arrival order and ignores the script tags in view.html. Do not assume another file's global exists at construction time. |
 | `skill:permissions-are-per-role` | - | §21 | a widget can be visible to a role that cannot read the module it queries. Check the role's access before reporting a bug. |
-| `config-defaults-missing` | - | devkit lint-angular | (not yet in the toolkit linter) the controller reads $scope.config.X and never guards $scope.config = $scope.config \|\| {}. An unguarded read crashes whenever it runs. |
-| `config-access-before-defaults` | - | devkit lint-angular | (not yet in the toolkit linter) the controller reads $scope.config during construction, before the defaults guard runs. |
-| `composer-not-sticky` | - | devkit lint-angular | (not yet in the toolkit linter) a composer or input row has no position sticky at the bottom, so it falls below the viewport when the host adds chrome. |
-| `dead-scope-fn` | - | devkit lint-angular | (not yet in the toolkit linter) a $scope method is defined and nothing calls it, or only tests do. Delete it or wire it up. |
-| `edit-modal-instance-missing` | - | devkit lint-angular | (not yet in the toolkit linter) edit.controller.js never references $uibModalInstance, so save and cancel do not close the modal. |

@@ -8,7 +8,7 @@ from fsr_agentic_toolkit.widget_rules import BY_ID
 
 SKILL = Path(__file__).parent.parent / "src/fsr_agentic_toolkit/skills/widget-angularjs"
 # hyphenated code-like words in backticks that are not lint rule ids (tool options, file names, product words)
-NOT_RULES = {"read-back", "lint-angular", "lint-testids", "widget-building", "fsr-widget-design", "widget-angularjs",
+NOT_RULES = {"read-back", "lint-angular", "lint-testids", "widget-building", "widget-design", "widget-angularjs",
              "expect-version", "pip-install", "content-hub", "skill-only", "skill-only,", "chmod-r", "cs-field",
              "data-ng-controller", "ng-controller", "modal-header", "modal-body", "modal-footer"}
 # AngularJS directives, HTML attributes and events that are written in backticks, not rule ids
@@ -39,4 +39,4 @@ def test_every_rule_id_the_skill_names_is_in_the_catalogue():
 def test_the_skill_frontmatter_matches_its_folder_name():
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     assert re.search(r"^name:\s*widget-angularjs\s*$", text, re.MULTILINE)
-    assert "lint_widget" in text and "fsr-widget-design" in text
+    assert "lint_widget" in text and "widget-design" in text

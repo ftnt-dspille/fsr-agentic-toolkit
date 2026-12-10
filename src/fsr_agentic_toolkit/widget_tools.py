@@ -252,8 +252,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "modal. {ok, errors[], warnings[]}; every finding has a rule, file, line and the fix. "
         "deploy_widget will not upload a widget that has errors.",
         _obj({"path": {"type": "string", "description": "Widget folder, repo root, or .tgz."}}, ["path"]),
-        _h_lint_widget,
-        group="widgets",
+        _h_lint_widget,  # offline and read-only, so it is always listed (no widgets group needed)
     ),
     ToolSpec(
         "bump_widget",

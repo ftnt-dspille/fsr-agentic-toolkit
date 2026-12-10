@@ -1,3 +1,13 @@
+## 0.4.37
+
+- `lint_widget` is always listed: it is offline and read-only, so the widgets group no longer gates it
+  (`FSR_MCP_TOOL_GROUPS=widgets` is not needed for it). Scaffold, bump, deploy and the other widget tools stay gated.
+- Lint ports five devkit rules: `config-defaults-missing`, `config-access-before-defaults`, `composer-not-sticky`,
+  `dead-scope-fn`, `edit-modal-instance-missing`. Each has a failing and a passing fixture.
+- FortiAgent install ships each skill folder as one archive, so the `references/` files travel with SKILL.md. The
+  toolkit's version tags move into SKILL.md's FortiAgent extension block so a later install still finds its own copy.
+- The shipped design skill is named `widget-design` (was `fsr-widget-design`), matching the toolkit's naming.
+
 ## 0.4.36
 
 - Widget footgun catalogue: `lint_widget` now checks 58 rules (was 52) and attaches the knowledgebase section (`kb`)

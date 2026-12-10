@@ -49,9 +49,10 @@ A pure logic file cannot use the `Query` service. Build the plain object by hand
   aggregates: [{ operator: 'countdistinct', field: '*', alias: 'total' }] }
 ```
 
-The picklist filter above is NOT verified against a box: the KB shows `nin` for plain values (it keeps empty
-values, KB 11.7) and `.itemValue` for group-by, but not a `nin` on a picklist. Before you rely on it, check the
-count on a box with `find_records` (`where`, `count_only`) and against a manual count.
+Verified read-only on a FortiSOAR test box: `status.itemValue` with `operator: nin` and `type: "string"`
+excluded the given value (2 of 8 incidents were In Progress; `nin` returned 6, and the status groups summed to the
+total). The count is read as `hydra:member[0].total`, also verified there. Still unproven: how `nin` treats records
+with an empty status. That box had none, so check it on a box that has empty-status records before you rely on it.
 
 ```js
 const q = new Query({
