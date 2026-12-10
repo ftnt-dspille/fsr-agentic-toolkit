@@ -28,14 +28,37 @@ def _modname(p: Any) -> str:
     return str(getattr(p, "module", None) or (p.get("module") if isinstance(p, dict) else p))
 
 
-def _default_probe(fields: list[dict] | None) -> dict:
+def _item(row: Any, key: str) -> Any:
+    return row.get(key) if isinstance(row, dict) else getattr(row, key, None)
+
+
+def _picklist_iri(client: Any, picklist: str | None) -> str | None:
+    """The IRI of the first live option of ``picklist``, or None when it has none or cannot be read."""
+    if client is None or not picklist:
+        return None
+    try:
+        items = client.picklists.values(picklist) or []
+    except Exception:  # noqa: BLE001 - no option to send; the probe reports the field instead
+        return None
+    for item in items:
+        iri = _item(item, "iri")
+        if iri:
+            return str(iri)
+    return None
+
+
+def _default_probe(fields: list[dict] | None, client: Any = None, module: str | None = None) -> dict:
     """A create-probe record that satisfies the module's required fields.
 
     The verify step creates and removes one record to prove write access. A fixed
     ``{"name": ...}`` fails with HTTP 400 on a module whose required field is
     something else (e.g. ``hostname``), making a fully-provisioned module report
-    "partial". Fill each required field with a typed placeholder instead; a
-    required picklist is left out (no safe value to guess) and falls back to name."""
+    "partial". Fill each required field with a typed placeholder instead.
+
+    A required picklist cannot take a placeholder: FortiSOAR refuses an empty value
+    ("<field> field is required to have a value"). It is filled with the IRI of the
+    list's first live option, read from ``client``; with no option to read it is left
+    out and the probe reports the refusal."""
     probe: dict[str, Any] = {}
     for f in fields or []:
         if not f.get("required"):
@@ -47,11 +70,27 @@ def _default_probe(fields: list[dict] | None) -> dict:
             probe[name] = 1
         elif ftype in ("boolean", "checkbox"):
             probe[name] = False
-        elif ftype in ("picklist", "multiselectpicklist", "lookup", "manytomany", "onetomany"):
-            continue  # no safe value to guess for a constrained field
+        elif ftype in ("picklist", "multiselectpicklist"):
+            pl = f.get("picklist")
+            if not isinstance(pl, str):  # a spec's list of values is created as "<module> <field>"
+                pl = f"{module} {name}" if module and isinstance(pl, (list, tuple)) else None
+            iri = _picklist_iri(client, pl)
+            if iri is not None:
+                probe[name] = [iri] if ftype == "multiselectpicklist" else iri
+        elif ftype in ("lookup", "manytomany", "onetomany"):
+            continue  # no safe value to guess for a relationship
         else:
             probe[name] = "provision-probe"
     return probe or {"name": "provision probe"}
+
+
+def _list_name(data_source: Any) -> str | None:
+    """The picklist list name a published field reads from (its ``listName__name`` filter), or None."""
+    query = (data_source or {}).get("query") if isinstance(data_source, dict) else None
+    for flt in (query or {}).get("filters") or []:
+        if isinstance(flt, dict) and flt.get("field") == "listName__name":
+            return flt.get("value")
+    return None
 
 
 def _schema_fields(client: Any, module: str) -> list[dict] | None:
@@ -67,7 +106,7 @@ def _schema_fields(client: Any, module: str) -> list[dict] | None:
     for f in rows:
         get = (lambda k, f=f: f.get(k)) if isinstance(f, dict) else (lambda k, f=f: getattr(f, k, None))
         out.append({"name": get("name"), "type": get("form_type") or get("type"),
-                    "required": bool(get("required"))})
+                    "required": bool(get("required")), "picklist": _list_name(get("dataSource"))})
     return out
 
 
@@ -237,7 +276,7 @@ def provision_module(module: str, label: str = "", plural: str = "",
     else:
         run.finding(f"the caller still cannot read {module}: {acc}. Fix: {A.fix_for(acc)}",
                     [rev], "high")
-    record = probe_record or _default_probe(fields if fields else _schema_fields(client, module))
+    record = probe_record or _default_probe(fields if fields else _schema_fields(client, module), client, module)
     cacc, ccode, cexcerpt = A.probe_create(module, record, client)
     cev = run.evidence("permission", f"create /api/3/{module}", f"HTTP {ccode}: {cexcerpt[:120]}")
     if cacc == "ok":
