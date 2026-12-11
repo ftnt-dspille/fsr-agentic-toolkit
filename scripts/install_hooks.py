@@ -14,7 +14,9 @@ root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], tex
 common = Path(subprocess.check_output(["git", "rev-parse", "--git-common-dir"], text=True, cwd=root).strip())
 hooks = (root / common).resolve() / "hooks" if not common.is_absolute() else common / "hooks"
 # Never write into the machine's global hooks dir (core.hooksPath): refuse instead.
-global_hooks = subprocess.run(["git", "config", "--global", "--get", "core.hooksPath"], capture_output=True, text=True).stdout.strip()
+global_hooks = subprocess.run(
+    ["git", "config", "--global", "--get", "core.hooksPath"], capture_output=True, text=True, check=False
+).stdout.strip()
 if global_hooks and Path(global_hooks).expanduser().resolve() == hooks.resolve():
     raise SystemExit(f"hooks: refusing: {hooks} is the global core.hooksPath ({global_hooks}); this target never writes there")
 hooks.mkdir(parents=True, exist_ok=True)
