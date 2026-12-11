@@ -395,7 +395,7 @@ def _iso_system_dates(filters):
             v = float(v)
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             secs = v / 1000 if v > 1e11 else v
-            return _dt.datetime.fromtimestamp(secs, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            return _dt.datetime.fromtimestamp(secs, _dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         return v
 
     out = []
