@@ -409,6 +409,24 @@ def _iso_system_dates(filters):
     return out
 
 
+def _picklist_sort(client, module, sort):
+    """Sort a picklist field by its rank (``<field>.orderIndex``). Live (8.0.1): a sort on a bare picklist field
+    (severity) was an HTTP 500 "Internal Server Error"; ``severity.orderIndex`` sorts by the picklist's own order."""
+    if not isinstance(sort, list) or not sort:
+        return sort
+    names = None
+    out = []
+    for c in sort:
+        field = c.get("field") if isinstance(c, dict) else None
+        if field and "." not in field:
+            if names is None:
+                names = _picklist_fields(client, module)
+            if field in names:
+                c = {**c, "field": f"{field}.orderIndex"}
+        out.append(c)
+    return out
+
+
 def _friendly_picklist_filters(client, module, filters):
     """Point a picklist filter with a label value ("Open", ["High", "Critical"]) at
     ``<field>.itemValue``. Live-verified: ``criticality in [High, Critical]`` matched 0
@@ -445,7 +463,7 @@ def _h_query_records(
         {"logic": logic, "filters": _friendly_picklist_filters(client, module, filters or [])}
     )
     if sort:
-        body["sort"] = sort
+        body["sort"] = _picklist_sort(client, module, sort)
     if limit:
         body["limit"] = limit
     page = client.records(module).query(body)
@@ -531,6 +549,8 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
         body["sort"] = sort
     _check_filter_fields(client, module, body.get("filters") or [])
     body = typed_body({**body, "filters": _friendly_picklist_filters(client, module, body.get("filters") or [])})
+    if body.get("sort"):
+        body["sort"] = _picklist_sort(client, module, body["sort"])
     offset = max(0, int(offset or 0))
     if limit:
         # Paging: fetch through offset+limit and skip the first `offset` on the box's own order, so offset past the
