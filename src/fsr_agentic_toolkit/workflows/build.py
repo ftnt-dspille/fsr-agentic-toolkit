@@ -45,8 +45,10 @@ def build_playbook(goal: str, yaml_text: str = "", modules: list[str] | None = N
     except Exception:  # noqa: BLE001 - no box reachable: the packaged catalog, said below
         client = None
     v = verify_playbook(yaml_text, db_path=_catalog_for(yaml_text, client))
-    ready = bool(v.get("ready_to_push"))
-    fixes = v.get("required_fixes") or []
+    from .picklist_idiom import reversed_picklists
+
+    fixes = list(v.get("required_fixes") or []) + [{"message": m} for m in reversed_picklists(yaml_text, client)]
+    ready = bool(v.get("ready_to_push")) and not fixes
     vev = run.evidence("playbook", "verify_playbook(playbook YAML)",
                        f"ready_to_push={ready}; required_fixes={len(fixes)}; "
                        f"warnings={len(v.get('warnings') or [])}")
