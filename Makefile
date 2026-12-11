@@ -4,7 +4,7 @@ VENV ?= .venv
 PY   := $(VENV)/bin/python
 PIP  := $(VENV)/bin/pip
 
-.PHONY: help install test lint fix clean
+.PHONY: help install hooks ci test lint fix clean
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | sort | \
 	  awk 'BEGIN{FS=":.*?## "}{printf "  %-10s %s\n",$$1,$$2}'
@@ -16,6 +16,15 @@ $(VENV):
 install: $(VENV) ## Editable install with dev deps (pytest + ruff) into .venv, plus the pre-push hook
 	$(PIP) install --quiet -e ".[dev]"
 	@python3 scripts/install_hooks.py
+
+hooks: $(VENV) ## Install only the pre-push hook (ruff + floor check + pytest), no pip install
+	@python3 scripts/install_hooks.py
+
+ci: install ## Everything tests.yml runs, in the locked-ruff .venv: ruff check, floor check, pytest
+	$(PY) -m ruff --version | grep -q '^ruff 0.17.2$$' || { echo "ci: ruff must be 0.17.2 (the dev extra pin)" >&2; exit 1; }
+	$(PY) -m ruff check .
+	$(PY) scripts/check_floors.py
+	$(PY) -m pytest -q
 
 test: install ## Run the full test suite (what CI runs)
 	$(PY) -m pytest -q
