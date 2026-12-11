@@ -23,3 +23,9 @@ def test_epoch_dates_become_iso(value):
 def test_iso_and_other_fields_untouched():
     f = [{"field": "modifyDate", "value": "2026-12-10T00:00:00.000Z"}, {"field": "severity", "value": 5}]
     assert T._iso_system_dates(f) == f
+
+
+def test_picklist_sort_uses_order_index(monkeypatch):
+    monkeypatch.setattr(T, "_picklist_fields", lambda c, m: {"severity"})
+    out = T._picklist_sort(None, "alerts", [{"field": "severity", "direction": "ASC"}, {"field": "createDate", "direction": "DESC"}])
+    assert out == [{"field": "severity.orderIndex", "direction": "ASC"}, {"field": "createDate", "direction": "DESC"}]
