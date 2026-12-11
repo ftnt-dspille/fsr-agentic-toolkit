@@ -496,6 +496,7 @@ def _h_find_records_raw(
     """
     if filters is not None and where:
         raise ValueError("give either where (the terse predicate) or filters (the JSON form), not both")
+    where = _word_operators(where)
     if count_only:
         if filters is not None:
             # Counting used to drop `filters` and report the whole module's total.
@@ -537,6 +538,22 @@ def _h_find_records_raw(
     )
 
 
+_WORD_OPS = {"neq": "!=", "ne": "!=", "eq": "=", "gte": ">=", "ge": ">=", "lte": "<=", "le": "<=", "gt": ">", "lt": "<",
+             "contains": "~", "like": "~"}
+
+
+def _word_operators(where: str) -> str:
+    """``status neq Resolved`` as ``status != Resolved``: the word operators agents write from SQL/OData habit
+    (live: "no operator in clause: 'status neq Resolved'"). Text inside quotes is left alone."""
+    import re
+
+    if not where:
+        return where
+    parts = re.split(r"""("[^"]*"|'[^']*')""", where)
+    pat = re.compile(r"(?<=[\w\]])\s+(" + "|".join(_WORD_OPS) + r")\s+", re.IGNORECASE)
+    return "".join(p if i % 2 else pat.sub(lambda m: f" {_WORD_OPS[m.group(1).lower()]} ", p) for i, p in enumerate(parts))
+
+
 def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, summary=True, offset=0) -> Any:
     """Query a module with a terse predicate instead of filter JSON.
 
@@ -544,6 +561,7 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
     picklist ``.itemValue`` quirks), so the agent never writes operator JSON or
     knows the Hydra schema. Empty ``where`` lists the module.
     """
+    where = _word_operators(where)
     body = client.records(module).where_body(where, sort=sort if isinstance(sort, str) else None)
     if isinstance(sort, list):  # the filter form's sort clauses, [{field, direction}]
         body["sort"] = sort
@@ -852,7 +870,7 @@ def _h_count_records(client, *, module, where="") -> Any:
     body = None
     if where:
         # The same lowering as the row listing, so a count and its rows never disagree on one predicate.
-        body = client.records(module).where_body(where)
+        body = client.records(module).where_body(_word_operators(where))
         _check_filter_fields(client, module, body.get("filters") or [])
         body = typed_body({**body, "filters": _friendly_picklist_filters(client, module, body.get("filters") or [])})
     return {"module": module, "where": where or None, "count": client.records(module).count(body)}
@@ -1498,11 +1516,17 @@ def _h_get_investigation_result(client, *, task_id, wait=False, timeout=600) -> 
 
 
 def _h_list_ai_config(client) -> Any:
-    return {
-        "features_enabled": client.ai.features_enabled(),
-        "llm_configs": client.ai.list_llm_configs(),
-        "mcp_servers": client.ai.list_mcp_servers(),
-    }
+    try:
+        return {
+            "available": True,
+            "features_enabled": client.ai.features_enabled(),
+            "llm_configs": client.ai.list_llm_configs(),
+            "mcp_servers": client.ai.list_mcp_servers(),
+        }
+    except Exception as exc:  # a FortiSOC tenant / pre-8.0 box has no /api/ai routes (live: a 404 "No route found")
+        if "No route found" in str(exc) or type(exc).__name__ == "ResourceNotFoundError":
+            return {"available": False, "note": "this box has no AI configuration API (a FortiSOC tenant or a box before 8.0)"}
+        raise
 
 
 def _h_list_registered_mcp_tools(client, *, server, token=None) -> Any:
@@ -2226,6 +2250,11 @@ def _h_compile_playbook_yaml(client, *, yaml_text) -> Any:
         f" It has {len(warnings)} warning(s) in errors[]; read them before publish_playbook." if warnings else ""
     )
     fixes = _grounded_required_fixes(yaml_text, client)
+    from ..workflows.picklist_idiom import reversed_picklists
+
+    reversed_ = [{"message": m} for m in reversed_picklists(yaml_text, client)]
+    if reversed_:
+        fixes = (fixes or []) + reversed_
     if fixes is None:
         out["note"] = (
             "Compiled. The grounded reference check is unavailable in this "
@@ -2274,6 +2303,38 @@ def _restore_soft_deleted(client, fsr_json) -> list[str]:
     return restored
 
 
+def _reclaim_orphan_steps(client, fsr_json) -> list[str]:
+    """Delete live workflow_steps rows this deploy reuses whose playbook no longer exists.
+
+    Live (FortiSOC): deleting a playbook's collection left its steps behind with no workflow; the next publish of the
+    same YAML (same deterministic uuids) failed with "Foreign key violation on field 'uuid' ... conflicts with entity
+    'workflows'". Only a step with no live parent playbook is removed."""
+    out: list[str] = []
+    try:
+        uuids = [x.get("uuid") for coll in (fsr_json or {}).get("data") or [] for wf in coll.get("workflows") or []
+                 for x in wf.get("steps") or []]
+    except AttributeError:
+        return out
+    for uuid in filter(None, uuids):
+        try:
+            step = client.get(f"/api/3/workflow_steps/{uuid}")
+        except Exception:  # noqa: BLE001, S112 - no such live step
+            continue
+        parent = step.get("workflow") if isinstance(step, dict) else None
+        if parent:
+            try:
+                client.get(parent if str(parent).startswith("/api/") else f"/api/3/workflows/{parent}")
+                continue  # a live playbook owns it: never touched
+            except Exception:  # noqa: BLE001, S110 - the parent is gone: an orphan
+                pass
+        try:
+            client.delete(f"/api/3/workflow_steps/{uuid}")
+            out.append(f"workflow_steps/{uuid}")
+        except Exception:  # noqa: BLE001, S112 - deploy reports the conflict for real
+            continue
+    return out
+
+
 def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
     result = _compile_playbook_yaml(yaml_text, client)
     if not result.ok:
@@ -2291,6 +2352,17 @@ def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
             "errors": errors,
             "note": "Fix the error(s) and publish again. Nothing was changed on the box.",
         }
+    from ..workflows.picklist_idiom import reversed_picklists
+
+    reversed_ = reversed_picklists(yaml_text, client)
+    if reversed_:
+        return {
+            "ok": False,
+            "published": False,
+            "error": reversed_[0],
+            "errors": [{"message": m} for m in reversed_],
+            "note": "Fix the picklist call(s) and publish again. Nothing was changed on the box.",
+        }
     # deploy() (not a bare upsert_playbooks) so the playbooks land in a VISIBLE
     # named collection: upserting the workflow rows alone creates playbooks
     # that run but appear in no collection (live-verified on 8.0.0). deploy
@@ -2304,7 +2376,7 @@ def _h_publish_playbook(client, *, yaml_text, overwrite_changed=False) -> Any:
     try:
         report = client.workflow_collections.deploy(result.fsr_json, overwrite_changed=bool(overwrite_changed))
     except Exception:
-        again = _restore_soft_deleted(client, result.fsr_json)
+        again = _restore_soft_deleted(client, result.fsr_json) + _reclaim_orphan_steps(client, result.fsr_json)
         if not again:
             raise
         restored += again
