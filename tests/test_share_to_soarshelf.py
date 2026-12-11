@@ -454,6 +454,8 @@ def test_tool_passes_the_two_fields_to_the_precheck_unchanged(tmp_path, monkeypa
 
     monkeypatch.setattr(share, "precheck", fake)
     monkeypatch.setattr(share, "maps_declared_fields", lambda sub=None: True)   # the pipeline is faked here, not installed
+    pipeline = SimpleNamespace(pr_body=lambda *a, **k: "body")   # the reject path still builds a PR body
+    monkeypatch.setattr(share, "_pipeline", lambda: {"submission": pipeline, "review_yaml": SimpleNamespace(sync_item=lambda folder: None), "verify": None})
     f = tmp_path / "demo.json"
     f.write_text("{}")
     share.share_to_soarshelf(None, type="playbook", path=str(f), title="T", summary="S", use_cases=["utility"],

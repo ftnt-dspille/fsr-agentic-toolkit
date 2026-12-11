@@ -6,6 +6,8 @@ root="$(git rev-parse --show-toplevel)"
 py="$root/.venv/bin/python"
 [ -x "$py" ] || { echo "pre-push: no .venv in this checkout; run 'make install' first" >&2; exit 1; }
 "$py" -c "import ruff, pytest" 2>/dev/null || { echo "pre-push: ruff or pytest is not installed in .venv; run 'make install'" >&2; exit 1; }
+echo "pre-push: floors on our own packages exist on PyPI" >&2
+"$py" "$root/scripts/check_floors.py" || { echo "pre-push: a floor is not on PyPI (CI would fail to install)" >&2; exit 1; }
 echo "pre-push: ruff check" >&2
 "$py" -m ruff check "$root" -q || { echo "pre-push: ruff failed (CI's lint job would too). Try: make fix" >&2; exit 1; }
 echo "pre-push: pytest" >&2
