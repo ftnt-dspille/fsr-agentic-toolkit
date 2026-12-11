@@ -358,10 +358,14 @@ def _filter_fields(filters) -> list[str]:
     return out
 
 
+# Every record carries these, but describe_module lists only the module's own attributes.
+_SYSTEM_FIELDS = ("@id", "uuid", "id", "createDate", "modifyDate", "createUser", "modifyUser")
+
+
 def _check_filter_fields(client, module, filters) -> None:
     """Refuse a filter on a field the module does not have, with the closest real names. Live (8.0.1): a query on
     alerts.hostIPAddress came back as an opaque "Internal Server Error" (HTTP 400), and the agent could not tell why."""
-    used = [f for f in _filter_fields(filters) if f not in ("@id", "uuid", "id")]
+    used = [f for f in _filter_fields(filters) if f not in _SYSTEM_FIELDS]
     if not used:
         return
     names = _module_field_names(client, module)
@@ -381,6 +385,30 @@ def _check_filter_fields(client, module, filters) -> None:
         )
 
 
+def _iso_system_dates(filters):
+    """An epoch number on createDate/modifyDate as ISO-8601 UTC. Live (8.0.1): epoch seconds matched 0 rows with no
+    error, epoch milliseconds were an HTTP 500; only the ISO string matched."""
+    import datetime as _dt
+
+    def iso(v):
+        if isinstance(v, str) and v.strip().lstrip("-").replace(".", "", 1).isdigit():
+            v = float(v)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            secs = v / 1000 if v > 1e11 else v
+            return _dt.datetime.fromtimestamp(secs, _dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        return v
+
+    out = []
+    for f in filters or []:
+        if isinstance(f, dict) and isinstance(f.get("filters"), list):
+            f = {**f, "filters": _iso_system_dates(f["filters"])}
+        elif isinstance(f, dict) and f.get("field") in ("createDate", "modifyDate"):
+            v = f.get("value")
+            f = {**f, "value": [iso(x) for x in v] if isinstance(v, list) else iso(v)}
+        out.append(f)
+    return out
+
+
 def _friendly_picklist_filters(client, module, filters):
     """Point a picklist filter with a label value ("Open", ["High", "Critical"]) at
     ``<field>.itemValue``. Live-verified: ``criticality in [High, Critical]`` matched 0
@@ -388,6 +416,7 @@ def _friendly_picklist_filters(client, module, filters):
     value (/api/3/picklists/...) is left on the field itself."""
     if not filters:
         return filters
+    filters = _iso_system_dates(filters)
     names = None
     out = []
     for f in filters:
@@ -800,7 +829,12 @@ def _h_count_records(client, *, module, where="") -> Any:
     criticals" is a cheap decision input, not a full query that risks the output
     cap. Empty ``where`` counts the whole module.
     """
-    body = typed_body(client.records(module).where_body(where)) if where else None
+    body = None
+    if where:
+        # The same lowering as the row listing, so a count and its rows never disagree on one predicate.
+        body = client.records(module).where_body(where)
+        _check_filter_fields(client, module, body.get("filters") or [])
+        body = typed_body({**body, "filters": _friendly_picklist_filters(client, module, body.get("filters") or [])})
     return {"module": module, "where": where or None, "count": client.records(module).count(body)}
 
 
