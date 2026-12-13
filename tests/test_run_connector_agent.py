@@ -44,9 +44,9 @@ def _agent_result(removed=True):
         "message": "",
         "operation": None,
         "data": {"result": [{"name": "banned", "results": []}]},
-        "agent": "svc01-dm-edge",
-        "agent_id": "52cef3816be95649d046c351269a599c",
-        "via_playbook": "pyfsr-agent-exec-8e28048d9278",
+        "agent": "edge-agent-1",
+        "agent_id": "0123456789abcdef0123456789abcdef",
+        "via_playbook": "pyfsr-agent-exec-0a1b2c3d4e5f",
         "run_pk": "1898885",
         "playbook_removed": removed,
     }
@@ -63,37 +63,37 @@ def test_run_passes_agent_through_and_reports_where_it_ran():
         connector="fortigate-firewall",
         operation="get_blocked_ip",
         params={"vdom": "", "method": "Quarantine Based"},
-        config="FGT_DunderMifflin",
-        agent="svc01-dm-edge",
+        config="FGT_Example",
+        agent="edge-agent-1",
     )
-    assert conn.calls[0]["agent"] == "svc01-dm-edge"
-    assert conn.calls[0]["config"] == "FGT_DunderMifflin"
+    assert conn.calls[0]["agent"] == "edge-agent-1"
+    assert conn.calls[0]["config"] == "FGT_Example"
     assert out["data"] == {"result": [{"name": "banned", "results": []}]}
-    assert out["agent"] == "svc01-dm-edge"
-    assert out["via_playbook"] == "pyfsr-agent-exec-8e28048d9278"
+    assert out["agent"] == "edge-agent-1"
+    assert out["via_playbook"] == "pyfsr-agent-exec-0a1b2c3d4e5f"
     assert out["playbook_removed"] is True
-    assert "svc01-dm-edge" in out["note"]
-    assert "pyfsr-agent-exec-8e28048d9278" in out["note"]
+    assert "edge-agent-1" in out["note"]
+    assert "pyfsr-agent-exec-0a1b2c3d4e5f" in out["note"]
     assert "removed" in out["note"]
 
 
 def test_run_warns_when_the_temporary_playbook_could_not_be_confirmed_removed():
     conn = _Connectors(_agent_result(removed=False))
     out = tools.REGISTRY["run_connector_operation"].handler(
-        _client(conn), connector="fortigate-firewall", operation="get_blocked_ip", agent="svc01-dm-edge"
+        _client(conn), connector="fortigate-firewall", operation="get_blocked_ip", agent="edge-agent-1"
     )
     assert "WARNING" in out["note"]
-    assert "pyfsr-agent-exec-8e28048d9278" in out["note"]
+    assert "pyfsr-agent-exec-0a1b2c3d4e5f" in out["note"]
 
 
 def test_agent_bound_config_without_agent_arg_still_runs_through_the_playbook_path():
     # config alone is enough: pyfsr detects the agent-bound configuration; the tool passes config through
     conn = _Connectors(_agent_result())
     out = tools.REGISTRY["run_connector_operation"].handler(
-        _client(conn), connector="fortigate-firewall", operation="get_blocked_ip", config="FGT_DunderMifflin"
+        _client(conn), connector="fortigate-firewall", operation="get_blocked_ip", config="FGT_Example"
     )
     assert conn.calls[0]["agent"] is None
-    assert out["via_playbook"] == "pyfsr-agent-exec-8e28048d9278"
+    assert out["via_playbook"] == "pyfsr-agent-exec-0a1b2c3d4e5f"
 
 
 def test_hub_run_keeps_the_direct_result_and_adds_no_note():
@@ -117,7 +117,7 @@ def test_legacy_execute_with_agent_would_fail_loudly_not_silently():
     conn = _LegacyConnectors()
     with pytest.raises(TypeError):
         tools.REGISTRY["run_connector_operation"].handler(
-            _client(conn), connector="virustotal", operation="get_blocked_ip", agent="svc01-dm-edge"
+            _client(conn), connector="virustotal", operation="get_blocked_ip", agent="edge-agent-1"
         )
 
 
@@ -127,18 +127,18 @@ def test_lookup_passes_agent_through_for_a_read_only_operation():
         _client(conn),
         connector="fortigate-firewall",
         operation="get_blocked_ip",
-        config="FGT_DunderMifflin",
-        agent="svc01-dm-edge",
+        config="FGT_Example",
+        agent="edge-agent-1",
     )
-    assert conn.calls[0]["agent"] == "svc01-dm-edge"
-    assert out["agent"] == "svc01-dm-edge"
+    assert conn.calls[0]["agent"] == "edge-agent-1"
+    assert out["agent"] == "edge-agent-1"
     assert "note" in out
 
 
 def test_lookup_still_refuses_a_write_on_an_agent():
     conn = _Connectors(_agent_result())
     out = tools.REGISTRY["lookup_connector_operation"].handler(
-        _client(conn), connector="fortigate-firewall", operation="block_ip_new", agent="svc01-dm-edge"
+        _client(conn), connector="fortigate-firewall", operation="block_ip_new", agent="edge-agent-1"
     )
     assert out["error"]["type"] == "not_a_lookup"
     assert conn.calls == []
