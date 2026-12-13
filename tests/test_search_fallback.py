@@ -46,15 +46,16 @@ def test_term_search_finds_record_the_index_misses():
     assert body["logic"] == "OR"
     assert {f["field"] for f in body["filters"]} == {"name", "owner"}
     assert all(f["operator"] == "like" and f["value"] == "%web%" for f in body["filters"])
-    assert out["search"]["index_search"]["total"] == 0
-    assert out["search"]["field_match"]["total"] == 1
+    assert out["match_count"] == 1
+    assert out["search"] == {"strategy": "index+field_match", "index_total": 0,
+                             "field_match": {"searched_fields": ["name", "owner"], "total": 1}}
 
 
 def test_zero_result_reports_the_queries_it_ran():
     c = _Client()
     out = tools.dispatch(c, "search_records", {"module": "agentlab_assets", "term": "nomatch"})
     assert out["total"] == 0
-    assert out["search"]["field_match"]["query"]["filters"]
+    assert out["search"]["field_match"]["searched_fields"] == ["name", "owner"]
 
 
 def test_no_text_fields_says_fallback_skipped():

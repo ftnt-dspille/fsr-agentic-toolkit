@@ -284,7 +284,7 @@ Fetch a single record by reference. module may be omitted when ref is a full IRI
 **read**
 
 
-Free-text search a module. Returns a compact identity+triage summary of each record by default (summary=true); pass summary=false for full records, or fields=[...] to pick exact keys.
+Free-text search a module. Returns a compact identity+triage summary of each record by default (summary=true); pass summary=false for full records, or fields=[...] to pick exact keys. match_count is the number of matches (same as total). The output does not repeat the search term; search.strategy says what ran (index, or index+field_match when the index missed). To prove a record is ABSENT, use find_records with count_only=true (or match_count/total == 0 here) on an exact predicate, never a substring check on this JSON.
 
 
 | Argument | Type | Description |
@@ -301,7 +301,7 @@ Free-text search a module. Returns a compact identity+triage summary of each rec
 **read** · former names: `query_records`, `count_records`, `count_by`, `find_duplicates`
 
 
-Query a module with a terse predicate instead of filter JSON: where="status=Open and severity=High". Operators: = != > >= < <= , ~ for contains (name~"Agent Lab"), and 'in' for a set (status in Open,Investigating). Combine clauses with 'and' OR 'or' (not both). Quote values with spaces. The tool owns the FortiSOAR quirks for you -- contains adds SQL wildcards, and a picklist field (like status/severity) is matched by its display value -- so you never write operator JSON or .itemValue. Empty where lists the module. Returns a compact summary per record (summary=true default; fields=[...] for exact keys). Sort with sort="createDate desc". The same call answers the counting questions: count_only=true returns just the count; group_by=<field> returns the counts per value (a picklist by its value; top=N keeps the largest N); group_by=<key field> with duplicates_only=true lists the key values held by more than one record (min_count, default 2) with their record uuids. filters=[{field, operator, value}] (+ logic) is the JSON form for a condition the terse predicate cannot say.
+Query a module with a terse predicate instead of filter JSON: where="status=Open and severity=High". Operators: = != > >= < <= , ~ for contains (name~"Agent Lab"), and 'in' for a set (status in Open,Investigating). Combine clauses with 'and' OR 'or' (not both). Quote values with spaces. The tool owns the FortiSOAR quirks for you -- contains adds SQL wildcards, and a picklist field (like status/severity) is matched by its display value -- so you never write operator JSON or .itemValue. Empty where lists the module. Returns a compact summary per record (summary=true default; fields=[...] for exact keys). Sort with sort="createDate desc". The same call answers the counting questions: count_only=true returns just the count; group_by=<field> returns the counts per value (a picklist by its value; top=N keeps the largest N); group_by=<key field> with duplicates_only=true lists the key values held by more than one record (min_count, default 2) with their record uuids. filters=[{field, operator, value}] (+ logic) is the JSON form for a condition the terse predicate cannot say. To prove a record is absent or gone, use count_only=true with an exact predicate (e.g. where="uuid=<uuid>" or name="<exact name>") and check count == 0; the count response puts the predicate under query and never a substring check on the JSON.
 
 
 | Argument | Type | Description |
