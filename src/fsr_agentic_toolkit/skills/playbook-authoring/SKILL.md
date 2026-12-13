@@ -139,6 +139,14 @@ The compile check flags these; know why so you fix them right:
   then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
   them as reads; a write-named operation goes through `run_connector_operation`.
 
+## Leave a trail: comment what the playbook did
+
+A playbook that changes a record adds a comment to it saying what it changed and
+why (`create_record` on `comments`, linked to the record), as its last step.
+The record's Comments and Audit Log are where analysts and auditors see automated
+work; a status that flips with no comment reads as unexplained. Running a
+playbook on a record for someone: say what changed and quote the comment.
+
 ## Error paths: a failed step must not be silent
 
 A step that fails halts the playbook unless you say otherwise. Decide each step that can fail

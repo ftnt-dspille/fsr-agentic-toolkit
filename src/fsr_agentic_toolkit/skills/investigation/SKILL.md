@@ -114,7 +114,9 @@ after execution, check persistence and lateral movement).
   from reference.md (disposition, confidence, severity rationale, timeline,
   ATT&CK mapping, evidence, gaps, recommendations). Say in your answer that you
   posted it and give the comment's reference. Skip the comment only when the
-  analyst asked for a read-only answer.
+  analyst asked for a read-only answer. The comment is how the work is seen: the
+  record's Comments and Audit Log are what the next analyst, a manager and an
+  auditor read, not your chat.
 - Change a field with `update_record` only for what the analyst asked (for
   example, severity after their agreement). Never close or resolve the alert
   unless asked.
