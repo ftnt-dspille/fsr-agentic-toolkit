@@ -518,7 +518,7 @@ Recycle the integrations workers onto a connector's installed code. Use after a 
 **write**
 
 
-Execute one connector operation. Tell the user what will change before a write (block, isolate, create, update ...); a read-only lookup (get_, search_, lookup_, list_ ... with no write verb) needs no such step. For agent-bound connectors the call is fire-and-forget and returns empty data (not a failure).
+Execute one connector operation. Tell the user what will change before a write (block, isolate, create, update ...); a read-only lookup (get_, search_, lookup_, list_ ... with no write verb) needs no such step. An operation on an agent-bound configuration (or with agent=) runs on that agent through a temporary playbook, so its result is real, and the result names the agent and confirms the playbook was removed.
 
 
 | Argument | Type | Description |
@@ -527,6 +527,7 @@ Execute one connector operation. Tell the user what will change before a write (
 | `operation` (required) | string | Operation name, e.g. 'get_reputation_ip'. |
 | `params` | object | The operation's own parameters as a flat inline object, e.g. {"ip": "8.8.8.8"} -- not wrapped in another key. Inspect the connector's operation schema for the exact field names. |
 | `config` | string | Configuration UUID or display name; omit for the default config. |
+| `agent` | string | Optional: the automation agent's name or agentId to run on. Omit for the hub; a configuration that lives on an agent is detected from config alone. |
 | `fields` | array of string | Optional: keep only these keys on each record of the result's main list (e.g. log rows), so more records fit in one response. |
 
 
@@ -549,7 +550,7 @@ Find the pyfsr method for a FortiSOAR task in plain words (e.g. 'create an api k
 **read**
 
 
-Run one READ-ONLY connector lookup (an enrichment or query operation such as get_reputation_ip or search_events). Refuses any operation that changes something: use run_connector_operation for those. Use it for enrichment and correlation.
+Run one READ-ONLY connector lookup (an enrichment or query operation such as get_reputation_ip or search_events). Refuses any operation that changes something: use run_connector_operation for those. Use it for enrichment and correlation. A lookup on an agent-bound configuration (or with agent=) runs on that agent through a temporary playbook, and the result names the agent and confirms the cleanup.
 
 
 | Argument | Type | Description |
@@ -558,6 +559,7 @@ Run one READ-ONLY connector lookup (an enrichment or query operation such as get
 | `operation` (required) | string | A read-only operation name, e.g. 'get_reputation_ip'. |
 | `params` | object | The operation's own parameters as a flat object, e.g. {"ip": "8.8.8.8"}. |
 | `config` | string | Configuration UUID or display name; omit for the default config. |
+| `agent` | string | Optional: the automation agent's name or agentId to look up on. A lookup on an agent-bound configuration runs through a temporary playbook, and the result says so. |
 | `fields` | array of string | Optional: keep only these keys on each record of the result's main list. |
 
 
