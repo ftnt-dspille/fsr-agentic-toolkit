@@ -84,14 +84,14 @@ def test_count_lowers_predicate_and_returns_total():
     out = tools.dispatch(c, "count_records", {"module": "alerts", "where": "status=Open and severity=Critical"})
     body = c.store["count_body"]
     assert {"field": "status.itemValue", "operator": "eq", "value": "Open", "type": "primitive"} in body["filters"]
-    assert out == {"module": "alerts", "where": "status=Open and severity=Critical", "count": 7}
+    assert out == {"module": "alerts", "query": {"where": "status=Open and severity=Critical"}, "count": 7}
 
 
 def test_count_empty_where_counts_the_whole_module():
     c = _Client(count=42)
     out = tools.dispatch(c, "count_records", {"module": "alerts"})
     assert c.store["count_body"] is None  # no filter body -> count all
-    assert out["count"] == 42 and out["where"] is None
+    assert out["count"] == 42 and out["query"] == {"where": None}
 
 
 # -- link / unlink -------------------------------------------------------------

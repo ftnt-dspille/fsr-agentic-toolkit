@@ -303,14 +303,17 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 
 def _h_search_records_raw(client, *, module, term="", limit=30, fields=None, summary=True) -> Any:
+    """Free-text search. The output never repeats ``term``: a caller that checks a record is gone by looking for the
+    term in this JSON would match its own echo, so the proof of absence is ``match_count`` / ``total`` (or
+    find_records count_only), never a substring check."""
     page = client.records(module).search(term, limit=limit)
     out = project(page, fields=fields, summary=summary)  # a typed pyfsr Projection
     if not term or out.total:
-        return out
+        return to_jsonable(out) | {"match_count": out.total or 0, "search": {"strategy": "index"}}
     # $search uses the box's search index, which can miss records (a new or
     # custom module that is not indexed yet). Retry as a substring match on the
-    # module's text fields, and say which queries ran so a 0 is never silent.
-    ran: dict[str, Any] = {"index_search": {"$search": term, "total": 0}}
+    # module's text fields, and say which strategy ran so a 0 is never silent.
+    ran: dict[str, Any] = {"strategy": "index+field_match", "index_total": 0}
     names = _text_fields(client, module)
     if names:
         body = typed_body({
@@ -319,10 +322,10 @@ def _h_search_records_raw(client, *, module, term="", limit=30, fields=None, sum
             "filters": [{"field": n, "operator": "like", "value": f"%{term}%"} for n in names],
         })
         out = project(client.records(module).query(body), fields=fields, summary=summary)
-        ran["field_match"] = {"query": body, "total": out.total or 0}
+        ran["field_match"] = {"searched_fields": names, "total": out.total or 0}
     else:
         ran["field_match"] = "skipped: no text fields found for this module"
-    return to_jsonable(out) | {"search": ran}
+    return to_jsonable(out) | {"match_count": out.total or 0, "search": ran}
 
 
 def _picklist_fields(client, module) -> set[str]:
@@ -508,7 +511,7 @@ def _h_find_records_raw(
                 total = res.get("total", res.get("hydra:totalItems"))
             if total is None:
                 raise ValueError("the box did not return a total for these filters")
-            return {"module": module, "filters": filters, "count": total}
+            return {"module": module, "query": {"filters": filters}, "count": total}
         return _h_count_records(client, module=module, where=where)
     if filters is not None and (group_by or duplicates_only):
         raise ValueError(
@@ -873,7 +876,7 @@ def _h_count_records(client, *, module, where="") -> Any:
         body = client.records(module).where_body(_word_operators(where))
         _check_filter_fields(client, module, body.get("filters") or [])
         body = typed_body({**body, "filters": _friendly_picklist_filters(client, module, body.get("filters") or [])})
-    return {"module": module, "where": where or None, "count": client.records(module).count(body)}
+    return {"module": module, "query": {"where": where or None}, "count": client.records(module).count(body)}
 
 
 def _related_refs(related, related_module) -> list[str]:
@@ -3082,7 +3085,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "search_records",
         "Free-text search a module. Returns a compact identity+triage summary of each "
         "record by default (summary=true); pass summary=false for full records, or "
-        "fields=[...] to pick exact keys.",
+        "fields=[...] to pick exact keys. match_count is the number of matches (same as total). "
+        "The output does not repeat the search term; search.strategy says what ran (index, or "
+        "index+field_match when the index missed). To prove a record is ABSENT, use "
+        "find_records with count_only=true (or match_count/total == 0 here) on an exact predicate, "
+        "never a substring check on this JSON.",
         _obj(
             {
                 "module": _MODULE,
@@ -3109,7 +3116,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "group_by=<field> returns the counts per value (a picklist by its value; top=N keeps the largest N); "
         "group_by=<key field> with duplicates_only=true lists the key values held by more than one record "
         "(min_count, default 2) with their record uuids. filters=[{field, operator, value}] (+ logic) is the "
-        "JSON form for a condition the terse predicate cannot say.",
+        "JSON form for a condition the terse predicate cannot say. "
+        "To prove a record is absent or gone, use count_only=true with an exact predicate "
+        '(e.g. where="uuid=<uuid>" or name="<exact name>") and check count == 0; the count '
+        "response puts the predicate under query and never a substring check on the JSON.",
         _obj(
             {
                 "module": _MODULE,
