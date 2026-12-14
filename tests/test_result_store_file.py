@@ -72,3 +72,20 @@ def test_empty_follow_up_is_blocked_not_attribute_error(tmp_path):
     out = repair.repair_playbook("", "playbooks: []\n")
     assert out.status == "blocked"
     assert any("follow_up is required" in u for u in out.unknowns)
+
+
+def test_newest_survives_prune_when_the_clock_ties(tmp_path, monkeypatch):
+    """A coarse clock gives every write the same tick; the newest result must still be kept."""
+    import time
+
+    monkeypatch.setattr(time, "time_ns", lambda: 1_770_000_000_000_000_000)
+    store = FileResultStore(tmp_path / "r", keep=3)
+    ids = []
+    for i in range(6):
+        r = WorkflowRun(f"w{i}").result("blocked")
+        store.put(r)
+        ids.append(r.id)
+    assert store.get(ids[-1]) is not None
+    assert store.get(ids[0]) is None
+    assert sorted(p.name for p in (tmp_path / "r").glob("*.json")) == sorted(
+        f"{i}.json" for i in ids[-3:])
