@@ -15,6 +15,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -197,6 +198,7 @@ class FileResultStore:
         self._keep = keep
         self._dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._last_stamp = 0  # ns of this process's last write, see put()
 
     def _path(self, result_id: str) -> Path | None:
         # The id arrives from a caller: refuse anything that could leave the directory.
@@ -210,7 +212,13 @@ class FileResultStore:
             return
         tmp = path.with_suffix(".json.tmp")
         with self._lock:
+            # Stamp the write in ns, strictly after this process's previous write: a
+            # coarse clock must not give two results the same mtime, or prune cannot
+            # tell which one is newer.
+            stamp = max(time.time_ns(), self._last_stamp + 1)
+            self._last_stamp = stamp
             tmp.write_text(result.model_dump_json(), encoding="utf-8")
+            os.utime(tmp, ns=(stamp, stamp))
             tmp.replace(path)  # atomic: a reader never sees a half-written result
             self._prune()
 
@@ -224,7 +232,10 @@ class FileResultStore:
             return None
 
     def _prune(self) -> None:
-        files = sorted(self._dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        # Newest write first. The file name breaks any remaining tie, so the order
+        # never depends on directory listing order.
+        files = sorted(self._dir.glob("*.json"),
+                       key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
         for old in files[self._keep:]:
             try:
                 old.unlink()
