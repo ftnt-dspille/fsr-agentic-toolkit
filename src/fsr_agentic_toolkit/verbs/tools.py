@@ -1189,7 +1189,7 @@ def _connector_ops(client, connector) -> list[dict[str, Any]]:
         return []
 
 
-def _h_run_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
+def _h_run_connector_operation(client, *, connector, operation, params=None, config=None, agent=None, fields=None) -> Any:
     # A guessed operation name reaches the box as an opaque failure; refuse it here with the real names.
     ops = _connector_ops(client, connector)
     known = [o["operation"] for o in ops if o.get("operation")]
@@ -1205,8 +1205,28 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     _refuse_missing_required(meta, connector, operation, params)
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
     _drop_live_read_caches(client)  # a configuration made or removed since the last call must not resolve to a stale id
-    out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
+    out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
     return _project_fields(out, fields) if fields else out
+
+
+def _execute_connector(client, connector, operation, *, params=None, config=None, agent=None) -> Any:
+    """Run one operation through pyfsr and return it as JSON-safe data.
+
+    A configuration that lives on an agent (or an ``agent`` name) is run by pyfsr through a temporary playbook, so
+    the result is the operation's real output. The result then says where it ran and that the playbook was removed.
+    ``agent`` is passed only when given: a client without that keyword keeps the hub call it always made.
+    """
+    kwargs = {"agent": agent} if agent else {}
+    result = client.connectors.execute(connector, operation, params=params or {}, config=config, **kwargs)
+    out = to_jsonable(result)
+    if isinstance(out, dict) and out.get("via_playbook"):
+        removed = bool(out.get("playbook_removed"))
+        out["note"] = (
+            f"Ran on agent {out.get('agent')!r} through the temporary playbook {out['via_playbook']!r}; "
+            + ("the playbook and its collection were removed." if removed else
+               "WARNING: the temporary playbook could not be confirmed removed; delete it by name.")
+        )
+    return out
 
 
 def _refuse_missing_required(meta: dict, connector: str, operation: str, params) -> None:
@@ -1244,7 +1264,7 @@ def _h_find_pyfsr_method(client, *, task, limit=8) -> Any:
     }
 
 
-def _h_lookup_connector_operation(client, *, connector, operation, params=None, config=None, fields=None) -> Any:
+def _h_lookup_connector_operation(client, *, connector, operation, params=None, config=None, agent=None, fields=None) -> Any:
     """A read-only connector operation, advertised read-only so the client does not ask for approval.
 
     Refuses anything that is not a lookup; run_connector_operation runs those."""
@@ -1271,7 +1291,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
         }
     _refuse_missing_required(meta, connector, operation, params)
     _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
-    out = to_jsonable(client.connectors.execute(connector, operation, params=params or {}, config=config))
+    out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
     return _project_fields(out, fields) if fields else out
 
 
@@ -3463,8 +3483,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "run_connector_operation",
         "Execute one connector operation. Tell the user what will change before a write (block, isolate, "
         "create, update ...); a read-only lookup (get_, search_, lookup_, list_ ... with no write verb) needs "
-        "no such step. For agent-bound connectors the call is fire-and-forget and returns empty data "
-        "(not a failure).",
+        "no such step. An operation on an agent-bound configuration (or with agent=) runs on that agent through a "
+        "temporary playbook, so its result is real, and the result names the agent and confirms the playbook was removed.",
         _obj(
             {
                 "connector": {
@@ -3486,6 +3506,13 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "config": {
                     "type": "string",
                     "description": "Configuration UUID or display name; omit for the default config.",
+                },
+                "agent": {
+                    "type": "string",
+                    "description": (
+                        "Optional: the automation agent's name or agentId to run on. Omit for the hub; a "
+                        "configuration that lives on an agent is detected from config alone."
+                    ),
                 },
                 "fields": {
                     "type": "array",
@@ -3519,7 +3546,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "lookup_connector_operation",
         "Run one READ-ONLY connector lookup (an enrichment or query operation such as get_reputation_ip "
         "or search_events). Refuses any operation that changes something: use run_connector_operation "
-        "for those. Use it for enrichment and correlation.",
+        "for those. Use it for enrichment and correlation. A lookup on an agent-bound configuration (or with agent=) "
+        "runs on that agent through a temporary playbook, and the result names the agent and confirms the cleanup.",
         _obj(
             {
                 "connector": {"type": "string", "description": "Connector name, e.g. 'virustotal'."},
@@ -3531,6 +3559,13 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "config": {
                     "type": "string",
                     "description": "Configuration UUID or display name; omit for the default config.",
+                },
+                "agent": {
+                    "type": "string",
+                    "description": (
+                        "Optional: the automation agent's name or agentId to look up on. A lookup on an agent-bound "
+                        "configuration runs through a temporary playbook, and the result says so."
+                    ),
                 },
                 "fields": {
                     "type": "array",

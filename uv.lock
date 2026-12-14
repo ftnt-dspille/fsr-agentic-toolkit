@@ -409,7 +409,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "playwright", marker = "extra == 'render'", specifier = ">=1.40" },
     { name = "pydantic", specifier = ">=2" },
-    { name = "pyfsr", specifier = ">=0.38.9" },
+    { name = "pyfsr", specifier = ">=0.38.12" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
     { name = "pyyaml", specifier = ">=6" },
@@ -987,16 +987,16 @@ wheels = [
 
 [[package]]
 name = "pyfsr"
-version = "0.38.9"
+version = "0.38.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2b/0a/1863c1ea518bf3a0fa19af3bb11c5af7381aab13e507ab1b23de678d6afa/pyfsr-0.38.9.tar.gz", hash = "sha256:ce1dc6d4396ddd56d31b06734830effc5d2123f2d9d864607e381af02bc21b54", size = 2534698, upload-time = "2026-12-09T17:10:03.847Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/76/9df16346bccb26d53f42c707d15d15fc49ed7146378bda44db29b9698cdb/pyfsr-0.38.12.tar.gz", hash = "sha256:f3bb9092886495564487ad965e24a3f4f9f23f9e252758fbc93006b2c5519c0c", size = 2608270, upload-time = "2026-12-14T05:09:05.257Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/a8/d5c8a5bfe44b29cd94f846b6bdf38c49d031301a1e738a464b4dab49321b/pyfsr-0.38.9-py3-none-any.whl", hash = "sha256:8bd66777a0e1aed898a560b5c794e41eac17b61b3fbb88dbc35f092d4ea4c49e", size = 1222249, upload-time = "2026-12-09T17:10:02.07Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/c1/f360158e7ca9d0c93d7428bc93d0412821c81858bd0304a0c273db8350c0/pyfsr-0.38.12-py3-none-any.whl", hash = "sha256:6ed23a725e7b4796b4f9a6f6127897dc9d2ab41f4b182b530c67ad0c11e31f1f", size = 1267352, upload-time = "2026-12-14T05:09:03.33Z" },
 ]
 
 [[package]]
