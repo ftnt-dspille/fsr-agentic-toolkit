@@ -100,7 +100,9 @@ def _box_context(client: Any, run: WorkflowRun) -> None:
     except Exception as exc:  # noqa: BLE001 - FortiAI may not be installed
         run.unknown(f"FortiAI configuration could not be read: {exc}")
     if box:
-        ev = run.evidence("op", "box context", ", ".join(f"{k}={v}" for k, v in box.items())[:500])
+        # The finding below already names the servers; the evidence keeps only what it does not repeat.
+        ev = run.evidence("op", "box context", ", ".join(f"{k}={v}" for k, v in box.items() if k != "mcp_servers")
+                          + (f", mcp_servers={len(box['mcp_servers'])}" if box.get("mcp_servers") else ""))
         parts = []
         if "version" in box:
             parts.append(f"FortiSOAR {box['version']}")
@@ -158,7 +160,7 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
         # times). Send the fields the goal or a required flag points at; a big module points at describe_module(match=...).
         shown = _relevant_fields(attrs, goal, module) if len(fields) > _ALL_FIELDS_UP_TO else fields
         schema_ev = run.evidence("schema", module,
-                                 f"{len(fields)} fields; " + ", ".join(f"{k}:{v}" for k, v in list(shown.items())[:15]))
+                                 f"{len(fields)} fields, {len(shown)} shown (names and types are in the finding and data)")
         info: dict[str, Any] = {"field_count": len(fields), "fields": shown, "picklists": {}}
         if len(shown) < len(fields):
             info["fields_note"] = (f"{len(shown)} of {len(fields)} fields: the ones the goal names, plus required ones. "
@@ -182,7 +184,7 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
                 f"{k}={v}" for k, v in info["picklists"].items()), [schema_ev], "high")
 
         acc, code, excerpt = A.probe_read(module, client)
-        acc_ev = run.evidence("permission", f"/api/3/{module}", f"HTTP {code}: {excerpt[:120]}")
+        acc_ev = run.evidence("permission", f"/api/3/{module}", f"HTTP {code}")
         info["access"] = {"read": acc}
         if acc == "ok":
             run.finding(f"the caller can read {module}", [acc_ev], "high")
@@ -213,11 +215,12 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
             out = _connectors(client, goal)
             rows = out["connectors"]
             names = [r["name"] for r in rows]
-            ev = run.evidence("op", "configured connectors", ", ".join(map(str, names))[:500])
+            ev = run.evidence("op", "configured connectors", f"{len(names)} configured; first: " + ", ".join(map(str, names[:6])))
             run.finding(f"{len(names)} connectors have a saved configuration on this box "
                         "(health not probed)", [ev], "high")
             if goal and out["matches"]:
-                mev = run.evidence("op", f"connectors matching {goal!r}", ", ".join(out["matches"]))
+                out["matches"] = list(dict.fromkeys(out["matches"]))  # one name per connector, not per configuration
+                mev = run.evidence("op", "connectors matching the goal", f"{len(out['matches'])} matched")
                 run.finding(f"configured connectors whose name or label matches the goal: "
                             f"{', '.join(out['matches'])}", [mev], "medium")
                 run.next(f"healthcheck_connector(connector='{out['matches'][0]}')",

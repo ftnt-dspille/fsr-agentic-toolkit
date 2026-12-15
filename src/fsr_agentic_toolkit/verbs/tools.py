@@ -1403,7 +1403,31 @@ def _latest_run(result: Any) -> Any:
     return rows[0] if rows else {"run": None}
 
 
-def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False) -> Any:
+def _playbook_in_collection(client, playbook, playbook_uuid, collection, *, strict=False):
+    """``(playbook, playbook_uuid)`` with a name plus collection turned into the one playbook's uuid.
+
+    A name can sit in several collections; a run list or a wait scoped by bare name mixes them. ``strict`` (a write,
+    such as a schedule) also refuses a bare name that is not unique.
+    """
+    if playbook_uuid or not playbook or not (collection or strict):
+        return playbook, playbook_uuid
+    from .diagnosis_tools import _collection_name, _resolve_playbook
+
+    if collection:
+        return None, str(_resolve_playbook(client, playbook, collection).get("uuid") or "") or None
+    finder = getattr(client.playbooks, "find", None)
+    rows = list(finder(name=playbook, limit=20)) if finder else []
+    if len(rows) > 1:
+        where = sorted({_collection_name(client, (r.get("collection") if isinstance(r, dict) else getattr(r, "collection", None)))
+                        for r in rows})
+        raise ValueError(f"{len(rows)} playbooks are named {playbook!r} (collections: {', '.join(where)}): "
+                         "pass collection=<name> to pick one")
+    return playbook, None
+
+
+def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False,
+                          collection=None) -> Any:
+    playbook, playbook_uuid = _playbook_in_collection(client, playbook, playbook_uuid, collection)
     scope = {"playbook_uuid": playbook_uuid} if playbook_uuid else {}
     runs = to_jsonable(client.playbooks.execution_history(playbook=playbook, limit=limit, **scope))
     rows = (
@@ -1441,6 +1465,7 @@ def _h_get_playbook_run(
     fields=None,
     steps=None,
     record=None,
+    collection=None,
 ) -> Any:
     """One run by pk. With wait=true: block until that run is terminal (run_pk), or until the playbook's
     newest run (optionally one newer than ``since``) is (playbook / playbook_uuid).
@@ -1450,6 +1475,7 @@ def _h_get_playbook_run(
     the box's host, client addresses) are removed from every path."""
     from ..output_scrub import narrow, scrub
 
+    playbook, playbook_uuid = _playbook_in_collection(client, playbook, playbook_uuid, collection)
     if record and not run_pk:
         if not (playbook or playbook_uuid):
             raise ValueError("record needs playbook (or playbook_uuid): the run of that playbook the record started")
@@ -2690,7 +2716,9 @@ def _h_schedule_playbook(
     timezone="UTC",
     enabled=True,
     exit_if_running=True,
+    collection=None,
 ) -> Any:
+    playbook, playbook_uuid = _playbook_in_collection(client, playbook, playbook_uuid, collection, strict=True)
     if playbook_uuid is not None:
         workflow_iri = f"/api/3/workflows/{playbook_uuid}"
     elif playbook is not None:
@@ -3736,6 +3764,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _obj(
             {
                 "playbook": {"type": "string", "description": "Playbook name to scope to (optional)."},
+                "collection": {"type": "string", "description": "Collection name, to pick the playbook when its name "
+                               "is in more than one collection."},
                 "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
                 "status": {
                     "description": "Keep runs with this status (e.g. failed, finished, active), or a list.",
@@ -3761,6 +3791,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
             {
                 "run_pk": {"type": "string", "description": "The run's primary key."},
                 "playbook": _PLAYBOOK,
+                "collection": {"type": "string", "description": "Collection name, to pick the playbook when its name "
+                               "is in more than one collection."},
                 "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
                 "wait": {"type": "boolean", "description": "Block until the run finishes (default false)."},
                 "since": {
@@ -3985,6 +4017,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
             {
                 "name": {"type": "string", "description": "Schedule display name."},
                 "playbook": _PLAYBOOK,
+                "collection": {"type": "string", "description": "Collection name, to pick the playbook when its name "
+                               "is in more than one collection."},
                 "playbook_uuid": {
                     "type": "string",
                     "description": "Identify the playbook by UUID instead of name.",
