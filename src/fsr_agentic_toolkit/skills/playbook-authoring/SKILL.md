@@ -194,6 +194,13 @@ The compile check flags these; know why so you fix them right:
   `code_output` and warns).
 - **ServiceNow:** `get_SIR` with no match returns Success and an empty `data.result` (there is no 404 to branch on:
   test `length == 0`); `create_incident` returns the number at `data.result.number`.
+- **A `message:` block inside a `for_each` fails at run time** ("No record found for posting the given message"), though it
+  compiles clean. Post per item from a child playbook called with `workflow_reference`; the parent may ignore the
+  "child returns no data" warning. A top-level `record:` key on a step is ignored; it works only inside `message:`.
+- **Reading "has no comment":** `comments` is not returned by `find_records` or `get_record` on an alert. Use
+  `list_related_records` or a relation filter (`comments.uuid like '%'`). A soft-deleted comment still counts as a related
+  row, so a sweep keyed on "has a comment" keeps skipping that alert.
+- **A probe run must not carry `message:` steps against a real record**; it posts for real.
 - **Harmless compile warnings** on a live playbook: a `mock_result` on every connector step, and `button_label` on a
   start step with a module.
 - **`render_jinja` not in your tool list** (the MCP server predates it): test the template by publishing a throwaway
