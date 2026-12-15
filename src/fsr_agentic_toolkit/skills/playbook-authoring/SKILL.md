@@ -178,6 +178,30 @@ The compile check flags these; know why so you fix them right:
   then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
   them as reads; a write-named operation goes through `run_connector_operation`.
 
+## Traps the blind evals found
+
+- **A picklist field renders as an object.** `get_record` shows `severity` as the text `High`, but inside a run
+  `vars.input.records[0].severity` is a picklist dict, so interpolating it prints the dict. Use `.itemValue`. A recorded
+  sample will not show this; only a run does, so put one picklist field in the first test run's comment.
+- **An Execute-button start on a record ignores `run_playbook` inputs.** Read the value as
+  `vars.input.params.name or 'default'` and declare the name under `parameters:` at playbook level. To prove the other
+  branch, run it from a second playbook or change the default for the test.
+- **A connector's result can be capped.** FortiSIEM `get_incidents` returns at most 1000 rows even for a larger `size`. A
+  count made from it is a floor: write "1000 or more" when the length equals the cap, not "1000".
+- **Linking a comment to a record:** `create_record` on `comments` with `content` and `alerts: [<the alert's @id>]`.
+  `get_record` reads `alerts` back as null even when linked; read the link back with `record_timeline` on the alert.
+- **A `code_snippet`'s printed output is at `vars.steps.<Step>.data.code_output`** (the compiler rewrites a bare
+  `code_output` and warns).
+- **ServiceNow:** `get_SIR` with no match returns Success and an empty `data.result` (there is no 404 to branch on:
+  test `length == 0`); `create_incident` returns the number at `data.result.number`.
+- **Harmless compile warnings** on a live playbook: a `mock_result` on every connector step, and `button_label` on a
+  start step with a module.
+- **`render_jinja` not in your tool list** (the MCP server predates it): test the template by publishing a throwaway
+  playbook in an `EVAL`-style collection that swaps the connector step for a `set_variable` holding the sample, run it,
+  and delete it. Say in your report that it was a real run, not an offline render.
+- **Lookups on an agent-bound configuration** run through a temporary playbook on the agent. That is normal and
+  writes nothing.
+
 ## Leave a trail: comment what the playbook did
 
 A playbook that changes a record adds a comment to it saying what it changed and

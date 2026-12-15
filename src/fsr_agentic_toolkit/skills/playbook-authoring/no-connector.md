@@ -18,7 +18,14 @@ or the work is a script on a host.
    `search_content_hub(search="generic-http")` then `install_connector(name=...)`, or
    install the soarshelf package with `install_connector(path=<the .tgz>)`. Then `list_connector_operations`
    for the exact parameter names. Never guess them.
-2. One connector **configuration per product** (auth is connection-level; there is no per-call auth).
+2. First see what exists: `list_connectors(match="generic-http", configs=true)` lists each configuration's name, which is
+   the default, its URL and username (never secrets). Reuse one that already points at the product.
+   If none does, create one. A secret goes in as a reference, never a value. The name is
+   `FSR_SECRET_<CONNECTOR>__<FIELD>` in capitals with the hyphen written as an underscore
+   (`FSR_SECRET_GENERIC_HTTP__BASIC_PASSWORD`), set in the **MCP server's** environment, or
+   `{"file": "generic-http/<name>"}` under `$FSR_SECRETS_DIR`. You cannot set either yourself: if it is missing,
+   stop, tell the user the exact name to set and that the server needs a restart, and do not paste a password anywhere.
+   One connector **configuration per product** (auth is connection-level; there is no per-call auth).
    `setup_connector(get_default=true)` for the template, then follow `connector-secrets`: keys
    and passwords are references, never typed into chat. Healthcheck it (ssh-v2's health check signs in and runs `true`).
 3. Test one call by hand before the playbook, with a harmless read (`http_get` of a status or version endpoint;

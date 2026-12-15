@@ -1012,7 +1012,31 @@ def _h_search_content_hub(client, *, search: str = "", limit: int = 20) -> Any:
     return {"connectors": out, "note": "install with install_connector(name=<name>, version=<version>)"}
 
 
-def _h_list_connectors(client, *, match=None, limit=None) -> Any:
+_CONFIG_SHOWN = ("server_url", "url", "host", "hostname", "address", "port", "username", "user", "verify_ssl",
+                 "authentication_type", "auth_type", "auth_method", "domain", "tenant")
+
+
+def _config_rows(client, connector: str) -> list[dict]:
+    """One row per saved configuration: name, default flag, and the non-secret settings by value.
+
+    Live: a blind agent could not tell which ServiceNow configuration was the mock, or what URL a configuration
+    pointed at, and guessed names. Only a short allow-list of settings is shown with its value; every other
+    field (passwords, tokens, keys) is named but never valued.
+    """
+    rows = []
+    for cfg in client.connectors.list_configurations(connector=connector):
+        d = cfg.model_dump() if hasattr(cfg, "model_dump") else dict(cfg)
+        values = d.get("config") if isinstance(d.get("config"), dict) else {}
+        rows.append({
+            "name": d.get("name"),
+            "default": bool(d.get("default")),
+            "settings": {k: values[k] for k in _CONFIG_SHOWN if k in values and values[k] not in (None, "")},
+            "other_fields": sorted(k for k in values if k not in _CONFIG_SHOWN),
+        })
+    return rows
+
+
+def _h_list_connectors(client, *, match=None, limit=None, configs=False) -> Any:
     """List configured connectors as one compact line each.
 
     The full ``InstalledConnector`` is ~10 KB apiece (93% base64 icons), so a
@@ -1051,7 +1075,13 @@ def _h_list_connectors(client, *, match=None, limit=None) -> Any:
     total = len(rows)
     if limit:
         rows = rows[: int(limit)]
-    return {"connectors": rows, "count": len(rows), **({"total": total} if total != len(rows) else {})}
+    result = {"connectors": rows, "count": len(rows), **({"total": total} if total != len(rows) else {})}
+    if configs:
+        if not terms or len(rows) > 5:
+            result["configurations_note"] = "configs=true needs match= narrowing to at most 5 connectors"
+        else:
+            result["configurations"] = {r.split(" ")[0]: _config_rows(client, r.split(" ")[0]) for r in rows}
+    return result
 
 
 def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]:
@@ -3494,6 +3524,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                 },
                 "limit": _LIMIT,
+                "configs": {"type": "boolean", "description": "With a narrow match, also list each connector's saved "
+                            "configurations: name, which is the default, and non-secret settings (URL, username, "
+                            "verify_ssl). Secrets are never shown."},
             }
         ),
         _h_list_connectors,

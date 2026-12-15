@@ -179,3 +179,18 @@ def test_a_write_operation_is_not_recorded_by_the_tool(monkeypatch):
     assert samples.get("generic-http", "http_get") is not None
     tools._keep_sample("generic-http", "http_post", {"annotation": None}, {}, RELEASE)
     assert samples.get("generic-http", "http_post") is None
+
+
+def test_list_connectors_shows_config_names_and_never_secrets():
+    cfg = SimpleNamespace(model_dump=lambda: {
+        "name": "mock-snow", "default": True,
+        "config": {"server_url": "https://snow.example.com", "username": "u", "password": "hunter2", "verify_ssl": False},
+    })
+    conn = SimpleNamespace(model_dump=lambda: {"name": "servicenow", "version": "3.7.0", "config_count": 1})
+    client = SimpleNamespace(connectors=SimpleNamespace(
+        list_configured=lambda refresh=True: [conn], list_configurations=lambda connector=None: [cfg]))
+    out = tools._h_list_connectors(client, match="servicenow", configs=True)
+    row = out["configurations"]["servicenow"][0]
+    assert row["name"] == "mock-snow" and row["default"] is True
+    assert row["settings"]["server_url"] == "https://snow.example.com"
+    assert "password" in row["other_fields"] and "hunter2" not in str(out)
