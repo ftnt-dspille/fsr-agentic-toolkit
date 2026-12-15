@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.41
+
+- `get_record` says what a missing record returns: a NotFound error, and `find_records` with its total (0) is the way to prove a record is gone. A FortiAgent teardown read back with `get_record` showed that error in its picture.
+- `schedule_playbook` no longer returns the new schedule's `id`: it is a per-request encrypted token (pyfsr `ScheduledTask.id`), not a stable key. Schedules are addressed by name.
+
 ## Unreleased
 
 - `run_connector_operation` and `lookup_connector_operation` take an optional `agent` (name or agentId). An operation on an agent-bound configuration runs on that agent through a temporary playbook (pyfsr `execute(agent=...)`), so the result is real instead of the fire-and-forget empty `data`. The result names the agent and the temporary playbook and confirms it was removed. Hub configurations are unchanged. Needs pyfsr 0.38.12 or later (the release after the `execute(agent=...)` change, pyfsr PR #94); the pyfsr floor in `pyproject.toml` is raised at that release.
