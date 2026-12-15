@@ -331,11 +331,99 @@ def _run_pk_for_task(client, task_id: str, attempts: int = 3, delay: float = 1.0
     return None
 
 
+def _collection_name(client, coll: Any) -> str:
+    """A collection's display name from the definition's ``collection`` (a dict, or an IRI to look up)."""
+    if isinstance(coll, dict):
+        return str(coll.get("name") or coll.get("uuid") or "?")
+    text = str(coll or "")
+    uuid = text.rstrip("/").rsplit("/", 1)[-1]
+    try:
+        return str(_as_dict(client.records("workflow_collections").get(uuid)).get("name") or uuid)
+    except Exception:  # noqa: BLE001 -- the name is a courtesy; the uuid still tells the collections apart
+        return uuid or "?"
+
+
+def _resolve_playbook(client, playbook: str, collection: str | None) -> dict[str, Any]:
+    """The playbook definition, found by name (and collection) before anything runs.
+
+    Live: 18 of 778 playbook names on one box are in more than one collection, and a bare name silently took the
+    first. A name that is not unique now stops with the collections it is in; ``collection=`` picks one.
+    """
+    ref = str(playbook).strip()
+    if _UUID.fullmatch(ref) or ref.startswith("/api/3/"):
+        return _as_dict(client.playbooks.get_definition(ref, relationships=True))
+    found = _as_dict(client.playbooks.resolve(ref, collection=collection)) if collection else None
+    if collection and not found:
+        raise ValueError(f"no playbook named {ref!r} in collection {collection!r}; check both names (list_playbook_runs or "
+                         "find_records on workflows shows names)")
+    if not collection:
+        finder = getattr(client.playbooks, "find", None)
+        if finder is None:  # a client without a search: let the definition lookup resolve the name
+            return _as_dict(client.playbooks.get_definition(ref, relationships=True))
+        rows = [_as_dict(w) for w in finder(name=ref, limit=20)]
+        if not rows:
+            raise ValueError(f"no playbook named {ref!r}: names are exact; pass collection= to scope the lookup")
+        if len(rows) > 1:
+            where = sorted({_collection_name(client, r.get("collection")) for r in rows})
+            raise ValueError(f"{len(rows)} playbooks are named {ref!r} (collections: {', '.join(where)}): "
+                             "pass collection=<name> to pick one")
+        found = rows[0]
+    return _as_dict(client.playbooks.get_definition(str(found.get("uuid")), relationships=True))
+
+
+def _declared_inputs(args: dict[str, Any], parameters: Any) -> dict[str, dict[str, Any]]:
+    """The inputs a trigger declares, by name: its inputVariables rows, plus bare playbook ``parameters``."""
+    out: dict[str, dict[str, Any]] = {}
+    for iv in (args or {}).get("inputVariables") or []:
+        if isinstance(iv, dict) and isinstance(iv.get("name"), str) and iv["name"]:
+            out[iv["name"]] = iv
+        elif isinstance(iv, str) and iv:
+            out[iv] = {}
+    names = parameters.keys() if isinstance(parameters, dict) else (parameters or [])
+    for n in names:
+        if isinstance(n, str) and n and n not in out:
+            out[n] = {}
+    return out
+
+
+def _check_inputs(playbook: str, declared: dict[str, dict[str, Any]], inputs: dict[str, Any] | None) -> dict[str, Any]:
+    """Fail before the run on an input the playbook does not declare or a required one that is missing.
+
+    Returns the values to send: what was given, plus any declared plain-text default that was not given (the
+    designer's default is not applied on a record run, so a playbook read an empty value).
+    """
+    given = dict(inputs or {})
+    if not declared and given:
+        raise ValueError(f"{playbook!r} declares no inputs, but inputs {sorted(given)} were passed: drop inputs=, or add "
+                         "the input to the playbook's start step first")
+    unknown = [k for k in given if k not in declared]
+    if unknown:
+        import difflib
+
+        hints = {k: difflib.get_close_matches(k, list(declared), n=1) for k in unknown}
+        near = "; ".join(f"{k!r} (did you mean {v[0]!r}?)" for k, v in hints.items() if v)
+        raise ValueError(f"{playbook!r} has no input(s) {unknown}; it declares: {', '.join(sorted(declared))}"
+                         + (f". {near}" if near else ""))
+    send = dict(given)
+    missing = []
+    for name, spec in declared.items():
+        if send.get(name) not in (None, ""):
+            continue
+        default = spec.get("defaultValue")
+        if isinstance(default, str) and default and "{{" not in default:
+            send[name] = default
+        elif spec.get("required") is True:
+            missing.append(name)
+    if missing:
+        raise ValueError(f"{playbook!r} needs input(s) {missing}: pass inputs={{...}}")
+    return send
+
+
 def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, wait=True, timeout=300,
-                     answers=None) -> Any:
+                     answers=None, collection=None) -> Any:
     if answers and not wait:
         raise ValueError("answers= needs wait=true: the gates are answered while the run is waited on")
-    definition = _as_dict(client.playbooks.get_definition(playbook, relationships=True))
+    definition = _resolve_playbook(client, playbook, collection)
     pb_uuid = str(definition.get("uuid") or "")
     if definition.get("isActive") is False:
         raise ValueError(f"playbook {playbook!r} is inactive: a run cannot start (activate it first, "
@@ -348,18 +436,39 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
     args = step.get("arguments") if isinstance(step.get("arguments"), dict) else {}
     if kind == "manual" and record:
         # A manual record action runs on one record through its route (the record-action trigger route).
+        if not module and not str(record).startswith("/api/3/"):
+            mods = [m for m in (args.get("resources") or []) if isinstance(m, str)]
+            if len(mods) == 1:
+                module = mods[0]  # the playbook's trigger names its one module, so a bare uuid is enough
+            elif len(mods) > 1:
+                raise ValueError(f"{playbook!r} runs on {', '.join(mods)}: pass module=<one of them>, or the record as an IRI")
         rec_module, rec_uuid = _parse_record(record, module)
+        resources = [m for m in (args.get("resources") or []) if isinstance(m, str)]
+        if resources and rec_module not in resources:
+            raise ValueError(f"{playbook!r} runs on {', '.join(resources)}, not {rec_module}: use a record of that module")
         route = args.get("route")
         if not route:
             raise ValueError(f"{playbook!r} has no route on its trigger step; cannot start it on a record")
+        send = _check_inputs(str(definition.get("name") or playbook),
+                             _declared_inputs(args, definition.get("parameters")), inputs)
+        try:
+            if hasattr(client, "records"):
+                client.records(rec_module).get(rec_uuid)
+        except Exception as exc:  # noqa: BLE001 -- only "not there" is an answer; anything else is a real error
+            if "404" in str(exc) or "not found" in str(exc).lower():
+                raise ValueError(f"no {rec_module} record {rec_uuid}: check the uuid (find_records finds it by name)") from exc
+            raise
+        # A record-action trigger takes its input values as env= (they land in vars.input.params); inputs= is refused.
         resp = client.playbooks.trigger_action(str(route), module=rec_module, record_uuid=rec_uuid,
-                                               playbook_uuid=pb_uuid or None)
+                                               playbook_uuid=pb_uuid or None, env=send or None)
     elif kind in ("manual", "referenced") and not record:
         # The manual-execute route: a manual playbook (its Execute button) or a referenced one, with inputs.
         # Declared inputs go both as inputs= (vars.inputs) and as trigger values (vars.input.params).
         from ..trigger_check import declared_input_names, input_env_mirror
-        mirror = input_env_mirror(inputs, declared_input_names(args))
-        resp = client.playbooks.trigger(pb_uuid or playbook, inputs=inputs or None, env=mirror or None)
+        send = _check_inputs(str(definition.get("name") or playbook),
+                             _declared_inputs(args, definition.get("parameters")), inputs)
+        mirror = input_env_mirror(send, declared_input_names(args, definition.get("parameters")))
+        resp = client.playbooks.trigger(pb_uuid or playbook, inputs=send or None, env=mirror or None)
     elif kind == "api" and not record:
         route = args.get("route")
         if not route:
@@ -385,6 +494,10 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
     out: dict[str, Any] = {"playbook": definition.get("name") or playbook,
                            "trigger": "manual" if kind in ("manual", "referenced") else kind,
                            "trigger_step": st.get("name"), "task_id": task_id, "started": bool(task_id)}
+    if pb_uuid:
+        out["playbook_uuid"] = pb_uuid
+    if "send" in locals() and send:
+        out["inputs_sent"] = send
     if not task_id:
         out["note"] = "the box accepted the request but returned no task id; find the run with list_playbook_runs"
         return out
@@ -540,12 +653,18 @@ def _h_terminate_playbook_run(client, *, run_pk) -> Any:
 DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "run_playbook",
-        "Run an already-published playbook by name, and return its run pk and status. A manual playbook runs "
-        "without a record, or on one record (record=<uuid>, module=<module>); a referenced playbook takes "
-        "inputs={...}; an API-route playbook is called on its route with inputs as the body. A playbook "
+        "Run an already-published playbook by name, and return its run pk and status. Names are the way in: "
+        "playbook=<name> with collection=<name> (a name in more than one collection must say which). A manual "
+        "playbook runs without a record, or on one record (record=<uuid or /api/3/alerts/<uuid>>; module is read "
+        "from the playbook's trigger when it names one); a referenced playbook takes "
+        "inputs={...}; an API-route playbook is called on its route with inputs as the body. inputs are checked "
+        "before the run: an undeclared name or a missing required one stops with the declared names, and a "
+        "declared default is filled in. A playbook "
         "triggered by a record change or a schedule is not started here (create or update a record, or use "
         "trigger_schedule_now). wait=true blocks until the run finishes.",
-        _obj({"playbook": {**_STR, "description": "Playbook name or uuid."},
+        _obj({"playbook": {**_STR, "description": "Playbook name (preferred) or uuid."},
+              "collection": {**_STR, "description": "Collection name, to pick the playbook when its name is in "
+                             "more than one collection."},
               "record": {**_STR, "description": "Record uuid or IRI, for a manual record action."},
               "module": {**_STR, "description": "Module of the record, when given as a uuid."},
               "inputs": {"type": "object", "description": "Input values for a referenced playbook. A declared input "

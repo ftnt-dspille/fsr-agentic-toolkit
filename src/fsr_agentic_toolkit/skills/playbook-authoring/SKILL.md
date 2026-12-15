@@ -178,14 +178,31 @@ The compile check flags these; know why so you fix them right:
   then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
   them as reads; a write-named operation goes through `run_connector_operation`.
 
+## Run it by name, on a record, with inputs
+
+Always name the playbook and its collection. A name is not unique on a box (the same name can sit in several
+collections) and a uuid tells nobody what ran.
+
+```
+run_playbook(playbook="Lookup ServiceNow incident", collection="EVAL err",
+             record="<alert uuid>", inputs={"sys_id": "INC0010275"})
+```
+
+- `record` is the alert's uuid or `/api/3/alerts/<uuid>`. `module` is read from the playbook's trigger when it names
+  one module; pass it only for a trigger that lists several.
+- The tool checks before it starts anything: the playbook exists (an ambiguous name lists its collections), the record
+  exists and is in a module the trigger runs on, every `inputs` name is one the start step declares (a typo gets
+  "did you mean"), and a required input is not missing. A declared plain-text default is filled in for you. The error
+  names what is wrong; fix that and call again.
+- Values arrive as `vars.input.params.<name>` and the record as `vars.input.records[0]`. `inputs_sent` in the result
+  shows exactly what was delivered.
+- A playbook that fires on create or update is not started here: create the record (a fixture) and read the run.
+
 ## Traps the blind evals found
 
 - **A picklist field renders as an object.** `get_record` shows `severity` as the text `High`, but inside a run
   `vars.input.records[0].severity` is a picklist dict, so interpolating it prints the dict. Use `.itemValue`. A recorded
   sample will not show this; only a run does, so put one picklist field in the first test run's comment.
-- **An Execute-button start on a record ignores `run_playbook` inputs.** Read the value as
-  `vars.input.params.name or 'default'` and declare the name under `parameters:` at playbook level. To prove the other
-  branch, run it from a second playbook or change the default for the test.
 - **A connector's result can be capped.** FortiSIEM `get_incidents` returns at most 1000 rows even for a larger `size`. A
   count made from it is a floor: write "1000 or more" when the length equals the cap, not "1000".
 - **Linking a comment to a record:** `create_record` on `comments` with `content` and `alerts: [<the alert's @id>]`.
