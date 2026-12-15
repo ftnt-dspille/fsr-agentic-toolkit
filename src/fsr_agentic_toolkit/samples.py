@@ -209,10 +209,14 @@ def missing_paths(template: str, context: dict[str, Any]) -> list[dict[str, Any]
             else:
                 i = int(idx)
                 if not isinstance(cur, list) or i >= len(cur):
-                    found.append({"path": m.group(0), "problem": f"{walked}[{i}] is not there", "available": f"{len(cur) if isinstance(cur, list) else type(cur).__name__} item(s)"})
+                    if isinstance(cur, list):
+                        why, avail = f"{walked}[{i}] is past the end of the sample", f"{len(cur)} item(s) in the sample"
+                    elif isinstance(cur, dict):
+                        why, avail = f"{walked} is an object, not a list, so [{i}] is not there", sorted(cur)
+                    else:
+                        why, avail = f"{walked} is a {type(cur).__name__}, not a list", None
+                    found.append({"path": m.group(0), "problem": why, "available": avail})
                     cur = None
                     break
                 cur, walked = cur[i], f"{walked}[{i}]"
-        if cur is None:
-            continue
     return found
