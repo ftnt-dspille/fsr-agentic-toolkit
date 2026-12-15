@@ -7,6 +7,8 @@
 
 ## Unreleased
 
+- The `widget-design` skill description says when to use it in plain "Use when" form (no quoted phrases), so the FortiAgent skill scan no longer raises `quality.description_trigger`.
+
 - `run_connector_operation` and `lookup_connector_operation` take an optional `agent` (name or agentId). An operation on an agent-bound configuration runs on that agent through a temporary playbook (pyfsr `execute(agent=...)`), so the result is real instead of the fire-and-forget empty `data`. The result names the agent and the temporary playbook and confirms it was removed. Hub configurations are unchanged. Needs pyfsr 0.38.12 or later (the release after the `execute(agent=...)` change, pyfsr PR #94); the pyfsr floor in `pyproject.toml` is raised at that release.
 
 ## 0.4.39
