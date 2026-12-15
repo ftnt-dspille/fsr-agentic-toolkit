@@ -56,7 +56,7 @@ see the data first:
 3. Try each expression before it goes in a step: `render_jinja(template=..., steps={"Search Events":
    {"sample": "<connector>:<operation>"}})`. It renders on the box's own Jinja engine, so filters behave as in a
    run, and it only renders: it never calls a connector and cannot write. A path that is not in the data comes
-   back under `missing` with the keys that do exist. Loops, `map(attribute=...)`, `selectattr`, `[0]` and `default`
+   back under `missing` with the keys that do exist. Loops, the `map` and `selectattr` filters, `[0]` and `default`
    can all be tried this way. Samples keep the first five list items, so test `| length` on a real run.
 4. `compile_playbook_yaml`. With a sample recorded, it names a path the operation does not return and offers the
    nearest real key. Without a sample, an unknown free-form path passes unchecked: that is the gap, not a clean bill.
