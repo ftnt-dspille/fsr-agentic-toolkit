@@ -1206,7 +1206,23 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
     _drop_live_read_caches(client)  # a configuration made or removed since the last call must not resolve to a stale id
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
+    _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
+
+
+def _keep_sample(connector, operation, meta, params, out) -> None:
+    """Record a successful READ-ONLY result as the sample the playbook checks and render_jinja use."""
+    from . import lookups
+    from .. import samples
+
+    try:
+        read_only, _why = lookups.is_read_only_operation(
+            operation, annotation=(meta or {}).get("annotation"), category=(meta or {}).get("category")
+        )
+    except Exception:  # noqa: BLE001 -- sampling is best effort
+        return
+    if read_only:
+        samples.record(connector, operation, out, params)
 
 
 def _execute_connector(client, connector, operation, *, params=None, config=None, agent=None) -> Any:
@@ -1241,6 +1257,38 @@ def _refuse_missing_required(meta: dict, connector: str, operation: str, params)
             "params={...}; list_connector_operations(connector=..., operation=...) lists each "
             "input with its type and options."
         )
+
+
+def _h_render_jinja(client, *, template, steps=None, input=None, record=None, list_samples=False) -> Any:
+    """Render a Jinja template on the box's own engine against real data, before it goes into a playbook step.
+
+    The data is a recorded sample (``{"sample": "connector:operation"}`` from an earlier read-only call), a full
+    envelope, or the bare ``data`` payload. A path that stops short of the data is named with the keys that exist."""
+    from .. import samples
+
+    if list_samples:
+        return {"samples": samples.listing()}
+    ctx, unresolved = samples.context_from(steps, input, record)
+    if unresolved:
+        return {
+            "error": {
+                "type": "no_sample",
+                "message": f"no recorded sample for {', '.join(unresolved)}: run that read-only operation first "
+                "(lookup_connector_operation), or pass the data itself.",
+                "tool": "render_jinja",
+            }
+        }
+    rendered = client.playbooks.render_jinja(template, ctx)
+    missing = samples.missing_paths(template, ctx)
+    text = rendered.strip()
+    empty = text in ("", "None") or text.replace(" ", "").replace("\n", "") == '{"result":""}'
+    out: dict[str, Any] = {"rendered": "" if empty and text != "None" else rendered, "empty": empty}
+    if missing:
+        out["missing"] = missing
+        out["note"] = "these paths are not in the data: the step would render them empty. Fix the path from `available`."
+    elif empty:
+        out["note"] = "rendered empty although every path exists: the value is empty, or a filter dropped it."
+    return out
 
 
 def _h_find_pyfsr_method(client, *, task, limit=8) -> Any:
@@ -1292,6 +1340,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
     _refuse_missing_required(meta, connector, operation, params)
     _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
+    _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
 
 
@@ -2154,6 +2203,9 @@ def _grounded_required_fixes(yaml_text: str, client: Any = None) -> list[dict[st
         from fsr_playbooks.mcp_server.tools_verify import verify_playbook
     except Exception:  # noqa: BLE001 -- optional dependency / older library
         return None
+    from .. import samples
+
+    samples.load_into_verify()  # shapes measured from real read-only calls, so a typo'd path is named
     try:
         # The same catalog the compile read: a grounded check against the packaged one reports the box's own
         # connectors as unknown.
@@ -3533,6 +3585,29 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_run_connector_operation,
         mutating=True,
+    ),
+    ToolSpec(
+        "render_jinja",
+        "Try a playbook Jinja expression on real data before you put it in a step. Renders on the box's own "
+        "Jinja engine, so filters and `vars.steps.<Step>.data...` behave as in a run. Get the data by running a "
+        "READ-ONLY operation first (lookup_connector_operation records every successful result as a sample); "
+        "then steps={'Search Events': {'sample': 'fortinet-fortisiem:search_events'}} uses it. Or pass the data "
+        "yourself under steps (bare data or a full envelope). A path the data does not have comes back under "
+        "`missing` with the keys that exist, so you fix it before publishing. list_samples=true lists what is recorded.",
+        _obj(
+            {
+                "template": {"type": "string", "description": "The Jinja text, e.g. '{{ vars.steps.Get_Release.data.body.tag_name }}'."},
+                "steps": {
+                    "type": "object",
+                    "description": "Step display name -> {'sample': 'connector:operation'}, a full envelope, or the bare data payload.",
+                },
+                "input": {"type": "object", "description": "Values for vars.input.params.<name>."},
+                "record": {"type": "object", "description": "A trigger record, for vars.input.records[0]."},
+                "list_samples": {"type": "boolean", "description": "List the recorded samples instead of rendering."},
+            },
+            [],
+        ),
+        _h_render_jinja,
     ),
     ToolSpec(
         "find_pyfsr_method",

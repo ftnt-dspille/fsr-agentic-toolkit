@@ -21,8 +21,10 @@ or the work is a script on a host.
 2. One connector **configuration per product** (auth is connection-level; there is no per-call auth).
    `setup_connector(get_default=true)` for the template, then follow `connector-secrets`: keys
    and passwords are references, never typed into chat. Healthcheck it (ssh-v2's health check signs in and runs `true`).
-3. Test one call by hand before the playbook: `run_connector_operation` with a harmless read
-   (`http_get` of a status or version endpoint; `run_command` with `hostname`).
+3. Test one call by hand before the playbook, with a harmless read (`http_get` of a status or version endpoint;
+   `run_command` with `hostname`). `lookup_connector_operation` records the result as a sample; read its JSON,
+   then try each Jinja expression with `render_jinja` (see "Look at the real data" in `playbook-authoring`).
+   `http_request` and other non-read-only operations are not recorded: pass their output to `render_jinja` yourself.
 4. Write the playbook step as a normal connector step and read the output back.
 5. Prove it with a real run and a read-back, as in `playbook-authoring`.
 

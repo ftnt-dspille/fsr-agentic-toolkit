@@ -42,6 +42,38 @@ keeps the playbook's uuids, so the publish updates it in place. Do not rewrite i
 from scratch under the same name. If it fails or stops running, the
 `debug-and-repair` skill takes over.
 
+## Look at the real data before you write the Jinja
+
+A connector's declared output schema is often partial or missing, and free-form results (an HTTP body, a SIEM
+event list, a ticket record) have none. A path you guess compiles clean and renders **empty** at run time. So
+see the data first:
+
+1. Find the read-only operation that returns what the step needs (`list_connector_operations`), and run it with
+   `lookup_connector_operation` on a realistic input. Every successful read-only call is **recorded as a sample**.
+2. Read the JSON that came back. Is it a dict or a list of dicts? Where is the list (`data.events`,
+   `data.body.results`)? What are the real key names (case, underscores)? The step's output is
+   `vars.steps.<Step_Name>.data...`; the envelope's `status` and `message` sit beside `data`.
+3. Try each expression before it goes in a step: `render_jinja(template=..., steps={"Search Events":
+   {"sample": "<connector>:<operation>"}})`. It renders on the box's own Jinja engine, so filters behave as in a
+   run, and it only renders: it never calls a connector and cannot write. A path that is not in the data comes
+   back under `missing` with the keys that do exist. Loops, `map(attribute=...)`, `selectattr`, `[0]` and `default`
+   can all be tried this way. Samples keep the first five list items, so test `| length` on a real run.
+4. `compile_playbook_yaml`. With a sample recorded, it names a path the operation does not return and offers the
+   nearest real key. Without a sample, an unknown free-form path passes unchecked: that is the gap, not a clean bill.
+5. Publish, run, and read the result back (the read-back is the proof, as above).
+
+**An operation that writes** (create a ticket, send an email, add a comment, block an IP) is never run just to see
+its output. Decide with the user, and say which you chose:
+
+- the user runs it (or agrees you may run it once, on a test object) and you use the real output; or
+- the user pastes the output from a past run; pass it to `render_jinja` as the step's data; or
+- the user skips it: build from the operation's documented output (`list_connector_operations`) and mark that
+  step **unverified** in your report. The run still proves it later, with the user's go-ahead for the write.
+
+**Offer a test event that exercises the chain.** To get real data for a playbook that starts on an alert, offer to
+create a test alert or incident (for FortiSIEM, plant one: see `opera-siem-plant`), run the read-only searches
+against it, and keep the JSON. One test record then proves the trigger, the lookups and the Jinja together.
+
 ## The product has no connector
 
 Do not stop at "no connector". Any product with a REST API or an SSH login can be
