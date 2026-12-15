@@ -10,6 +10,8 @@ description: >-
 
 # Building a FortiSOAR connector
 
+> Only need to call a product's API or run commands on it? Do not build a connector: use `generic-http` or `ssh-v2` (`no-connector.md` in `playbook-authoring`). Build one when the calls are proven and reused.
+
 A connector is a directory with three files: `info.json` (metadata, operations,
 parameters, config fields), `operations.py` (one handler per operation plus a
 dispatch dict), and `connector.py` (a `Connector` subclass with `execute()` and

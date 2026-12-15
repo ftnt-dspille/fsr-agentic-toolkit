@@ -42,6 +42,13 @@ keeps the playbook's uuids, so the publish updates it in place. Do not rewrite i
 from scratch under the same name. If it fails or stops running, the
 `debug-and-repair` skill takes over.
 
+## The product has no connector
+
+Do not stop at "no connector". Any product with a REST API or an SSH login can be
+automated with the stock `generic-http` and `ssh-v2` connectors (both on soarshelf).
+Read `no-connector.md` in this skill before writing the steps: it has the auth mapping,
+the call shapes, the output paths and the traps.
+
 ## A complete playbook to start from
 
 This compiles as is. Change the module, the filter and the step; keep the shape.
