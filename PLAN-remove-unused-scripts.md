@@ -1,10 +1,10 @@
 # Plan: remove unused scripts from fsr-agentic-toolkit
 
-**Status: LIST ONLY.** No file has been deleted, moved or edited. Executing a
-removal below requires the maintainer's decision first (open queue item, see
-next section). This document is the listing that decision refers to.
+**Status: LIST ONLY — confirmed by the maintainer.** No file has been deleted,
+moved or edited, and none will be under this decision: the maintainer's answer
+on the queue item below is "list only".
 
-## The open decision
+## The decision
 
 Before this plan was written, the working session stopped and asked, verbatim:
 
@@ -12,9 +12,11 @@ Before this plan was written, the working session stopped and asked, verbatim:
 > now, or only list them?
 
 Nobody on the lab answered within the 45-minute window the task allows, so the
-run continued list-only, as the task directs. The decision item stays open with
-the maintainer until they answer it. Until then, every removal below is a
-proposal, not an authorization.
+run continued list-only while the question sat open as a decision item for the
+maintainer (queue item #124, kind `decision`). The maintainer has since answered
+it: **list only**. This document is therefore the deliverable - the listing -
+and the removal procedure below stays unexecuted. Deleting any file listed here
+would need a new, explicit instruction from the maintainer.
 
 ## Scope and method
 
@@ -78,10 +80,12 @@ Options for the maintainer:
 checkouts and are already matched by `.gitignore`. They are build artifacts of
 local runs, not tracked files, so they are outside this plan's scope.
 
-## Removal procedure (only after the decision says delete)
+## Removal procedure (contingent only - the current decision is list-only)
 
-1. Start a fresh branch off `main` (or reuse this one, if the decision arrives
-   while it is open).
+Not authorized by the current decision; kept so that a future reversal starts
+from a sound recipe rather than from memory.
+
+1. Start a fresh branch off `main`.
 2. `git rm` exactly the files the decision approves (expected: only
    `tests/widget_lint_mutation.py`, and only if option 3 is chosen).
 3. Re-run the reference searches above; every remaining hit must be explained.
