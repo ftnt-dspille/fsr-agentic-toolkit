@@ -33,24 +33,38 @@ Confidence = Literal["high", "medium", "low"]
 
 
 class Evidence(BaseModel):
+    """One piece of proof the workflow gathered: ``kind`` types it (record, run,
+    step, ...), ``ref`` is where a reader can open it, ``excerpt`` quotes it."""
+
     kind: EvidenceKind
     ref: str  # an IRI, run pk, step name or query: something a reader can open
     excerpt: str = ""
 
 
 class Finding(BaseModel):
+    """One stated conclusion, backed by the evidence ids in ``evidence``; the ids
+    must all be evidence this run produced."""
+
     claim: str
     evidence: list[str] = Field(default_factory=list)
     confidence: Confidence = "medium"
 
 
 class NextStep(BaseModel):
+    """The suggested next tool call (``action``) and why it is next; ``tier``
+    grades the action: 1 a read, 2 a write, 3 a destructive write."""
+
     action: str  # a tool call, e.g. "repair_playbook(follow_up=<id>)"
     why: str
     tier: int = 1
 
 
 class WorkflowResult(BaseModel):
+    """The one result shape every workflow returns: findings citing evidence, the
+    unknowns it could not settle, suggested next steps and a ``status``
+    (answered / partial / blocked). ``data`` holds workflow-specific payload;
+    ``follow_up_of`` links a follow-up to the result it continues."""
+
     workflow: str
     id: str
     status: Status
@@ -142,6 +156,9 @@ class WorkflowRun:
 # ---------------------------------------------------------------------------
 
 class ResultStore(Protocol):
+    """Keeps finished results by id so a later call can reload one to follow up
+    (``load_follow_up``)."""
+
     def put(self, result: WorkflowResult) -> None: ...
     def get(self, result_id: str) -> WorkflowResult | None: ...
 
@@ -260,11 +277,15 @@ _STORE: ResultStore | None = None
 
 
 def set_result_store(store: ResultStore) -> None:
+    """Swap the process-wide store behind ``result_store()``; tests and embedding
+    hosts install a ``MemoryResultStore`` this way."""
     global _STORE
     _STORE = store
 
 
 def result_store() -> ResultStore:
+    """The store workflows put results into; on first call it builds the default
+    (a ``FileResultStore``, or in-memory when the result dir is not writable)."""
     global _STORE
     if _STORE is None:
         _STORE = _default_store()
@@ -293,6 +314,8 @@ def load_follow_up(result_id: str | None, *, workflow: str | None = None
 # ---------------------------------------------------------------------------
 
 def render_text(result: WorkflowResult) -> str:
+    """Human-readable rendering for the CLI: a status line, then the findings,
+    evidence, unknowns and next steps, each section only when present."""
     lines = [f"{result.workflow} [{result.status}]  id={result.id}"]
     if result.follow_up_of:
         lines.append(f"follows {result.follow_up_of}")
@@ -319,4 +342,5 @@ def render_text(result: WorkflowResult) -> str:
 
 
 def render_json(result: WorkflowResult) -> str:
+    """JSON rendering for the CLI: the MCP tool envelope (``to_tool()``), indented."""
     return json.dumps(result.to_tool(), indent=2, default=str)
