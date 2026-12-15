@@ -109,7 +109,7 @@ def _box_context(client: Any, run: WorkflowRun) -> None:
         if "ai_enabled" in box:
             parts.append(f"FortiAI {'enabled' if box['ai_enabled'] else 'disabled'}")
         if box.get("mcp_servers"):
-            parts.append(f"{len(box['mcp_servers'])} registered MCP servers ({', '.join(map(str, box['mcp_servers'][:8]))})")
+            parts.append(f"{len(box['mcp_servers'])} registered MCP servers")
         run.finding("; ".join(parts) or "box context read", [ev], "high")
     run.data["box"] = box
 
@@ -231,7 +231,12 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
                 run.unknown(f"no configured connector's name or label matches {goal!r}; "
                             "list_connectors shows everything installed")
             # The full rows are ~1.8k chars; the matches (if any) and the names answer "what can I use".
-            run.data["connectors"] = {"configured": names, "matches": [r for r in rows if r["name"] in out["matches"]]}
+            # The matched rows answer "what can I use"; a box with 29 configured connectors does not need all 29 named
+            # again (list_connectors does that). Names are unique: a connector with two configurations is one name.
+            unique = list(dict.fromkeys(names))
+            run.data["connectors"] = {"configured_count": len(unique),
+                                      "matches": [r for r in rows if r["name"] in out["matches"]],
+                                      "list_all": "list_connectors"}
         except Exception as exc:  # noqa: BLE001
             run.unknown(f"connectors could not be listed: {exc}")
     return run.result()
