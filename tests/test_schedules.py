@@ -126,7 +126,8 @@ class _FakeClient:
 def test_tool_schedule_playbook_resolves_name_and_creates():
     c = _FakeClient(iri="/api/3/workflows/pb-uuid")
     out = dispatch(c, "schedule_playbook", {"name": "nightly-recon", "playbook": "Nightly Recon", "cron": "7 2 * * *"})
-    assert out == {"id": "fernet-new", "name": "nightly-recon", "enabled": True}
+    # The per-request task id is not printed: the schedule is addressed by name.
+    assert out == {"name": "nightly-recon", "enabled": True}
     assert c.schedules.create_calls == [
         (
             "nightly-recon",
@@ -140,7 +141,7 @@ def test_tool_schedule_playbook_resolves_name_and_creates():
 def test_tool_schedule_playbook_with_uuid_skips_resolve():
     c = _FakeClient(iri=None)  # resolve_iri would return None; uuid path must not call it
     out = dispatch(c, "schedule_playbook", {"name": "x", "playbook_uuid": "abc-uuid", "cron": "7 2 * * *"})
-    assert out["id"] == "fernet-new"
+    assert "id" not in out
     assert c.schedules.create_calls[0][1] == "/api/3/workflows/abc-uuid"
 
 

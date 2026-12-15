@@ -2617,7 +2617,7 @@ def _h_schedule_playbook(
             raise ValueError(f"No playbook named {playbook!r}")
     else:
         raise ValueError("schedule_playbook requires 'playbook' (name) or 'playbook_uuid'")
-    return to_jsonable(
+    out = to_jsonable(
         client.schedules.create(
             name,
             workflow_iri,
@@ -2627,6 +2627,10 @@ def _h_schedule_playbook(
             exit_if_running=exit_if_running,
         )
     )
+    # The task id is a per-request encrypted token (pyfsr ScheduledTask.id), not a stable key: schedules are addressed by name.
+    if isinstance(out, dict):
+        out.pop("id", None)
+    return out
 
 
 def _h_trigger_schedule_now(client, *, name=None, task_id=None) -> Any:
@@ -3094,7 +3098,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "get_record",
         "Fetch a single record by reference. module may be omitted when ref is a full IRI "
-        "(/api/3/<module>/<uuid>). Pass summary=true or fields=[...] to keep the result small.",
+        "(/api/3/<module>/<uuid>). Pass summary=true or fields=[...] to keep the result small. "
+        "A record that no longer exists returns a NotFound error: to prove a record is gone, use find_records and read its total "
+        "(0 means gone), not get_record.",
         _obj(
             {"module": _MODULE, "ref": _REF, "fields": _FIELDS, "summary": _SUMMARY},
             ["ref"],
