@@ -107,9 +107,8 @@ def verify_effect(module: str = "", uuid: str = "", fields: dict | None = None,
                     hint = ""
                     if _item_id(got):
                         # A picklist item the label no longer names: the write may have set it and a rename followed.
-                        hint = (f" (the record holds item {_item_id(got)}, labelled {_plain(got)!r}; if the write "
-                                f"set that item, the value was renamed: expect {{'@id': '{got.get('@id')}', "
-                                f"'itemValue': {_plain(want)!r}}} to confirm it)")
+                        hint = (f" (picklist item {_item_id(got)}; if the write set that item and it was renamed since, "
+                                f"expect {{'@id': '{got.get('@id')}', 'itemValue': {_plain(want)!r}}})")
                     run.finding(f"{name} is {_plain(got)!r}, expected {_plain(want)!r}: "
                                 f"the write did not take effect{hint}", [ev], "high")
 
