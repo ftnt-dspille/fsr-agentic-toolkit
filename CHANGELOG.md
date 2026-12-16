@@ -7,6 +7,8 @@
 
 ## Unreleased
 
+- Read-only gate: names that END in a read verb (`ioc_search`, `threat_intel_search`, `domain_lookup`), `predict`/`classify`, and `get_verdict_set` now count as reads; `train`, `set_verdict` and friends stay writes. Found in an eval: FortiGuard IOC search and the phishing classifier were refused as writes.
+- `investigate_alert`: indicators written in the description/name/source data (refanged: hxxp, [.]) are extracted when no indicator field holds them, and reported apart.
 - `create_dashboard`: `allow_unconfigured` covers missing settings only; a widget built for another page (View Panel) is always refused. In an eval run an agent used the flag to force one onto a dashboard.
 - Skills, from eval run 2: `dashboard-building` never replaces a dashboard the agent did not create without the user's yes (an agent rewrote one because its tile "looked unconfigured") and always reads the result back; `investigation` treats "do not change the alert" as no comment either (an agent posted its write-up anyway).
 - `create_dashboard` with the low-level `rows`/`tiles` forms honours `dry_run` (it saved before) and refuses a custom widget whose `info.json` pages do not include this page (a View-Panel-only widget on a dashboard), as the `widgets` form does; `allow_unconfigured=true` overrides. Found by the agent evals.

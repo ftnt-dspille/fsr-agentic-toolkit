@@ -64,3 +64,14 @@ def test_mcp_server_advertises_the_operating_guide():
     assert "WORKFLOW" in mcp.OPERATING_GUIDE or "workflow" in mcp.OPERATING_GUIDE
     # routing guidance names survey_box as the starting read
     assert "survey_box" in mcp.OPERATING_GUIDE
+
+
+def test_indicators_written_in_the_description_are_found_and_refanged():
+    from fsr_agentic_toolkit.workflows.investigate import _text_indicators
+    rec = {"name": "EVAL phish", "description": "<p>From it-support@micros0ft-login.example, link "
+           "hxxp://micros0ft-login[.]example/reset from 203.0.113.9; hash d41d8cd98f00b204e9800998ecf8427e.</p>"}
+    got = _text_indicators(rec)
+    assert got["email"] == ["it-support@micros0ft-login.example"]
+    assert got["url"] == ["http://micros0ft-login.example/reset"]
+    assert got["ip"] == ["203.0.113.9"] and got["hash"] == ["d41d8cd98f00b204e9800998ecf8427e"]
+    assert got["domain"] == ["micros0ft-login.example"]
