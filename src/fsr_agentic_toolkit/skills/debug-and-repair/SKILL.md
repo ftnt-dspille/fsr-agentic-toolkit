@@ -45,15 +45,17 @@ description: >-
 ## The repair loop
 
 1. `debug_playbook_run(playbook_or_id=<name or run id>)`. A name means its latest
-   failed run. Read its findings: the failing step, the run's own error, and the
-   evidence. A **connector** failure (401/403, unreachable host, missing configuration)
+   failed run. Read its findings (each cites evidence ids: the run, the step) and `data`:
+   the failing step, the run's own error and the steps that ran. A **connector** failure (401/403, unreachable host, missing configuration)
    is answered with `healthcheck_connector` and `setup_connector` (with its `config_id`),
    not by editing the playbook: do not run `repair_playbook` for it.
 2. Get the playbook's YAML with `get_playbook_yaml(playbook=<name>)`. It works for
    a playbook built or edited in the designer, holds only that playbook (with its
    uuids), and publishing it updates it in place without touching the collection's
    other playbooks. Never rebuild the YAML from memory or from what you published
-   earlier: the box's copy is the one that broke.
+   earlier: the box's copy is the one that broke. A long YAML comes in parts (`part` and `parts`
+   in the answer): call again with `part=2`, `3`... and join every part's `yaml_text` in order
+   before you edit it.
 3. `repair_playbook(follow_up=<the debug result id>, yaml_text=<that YAML>)`. It
    applies the fixes it knows (a doubled IRI, an unclosed `{{ ...`) and re-validates.
    **Do not hand-edit** what it fixed. A finding it returns as a hand edit names the
@@ -82,7 +84,7 @@ Rules:
 - Quote the run's own error; do not paraphrase a guess as the cause.
 - When the user says they changed the playbook in the designer, the change is the
   cause until the evidence says otherwise: do not suspect the publish path.
-- `debug_playbook_run` also diffs the defined steps against the run (`definition_vs_run`); use it when a run
+- `debug_playbook_run` also diffs the defined steps against the run (`data.definition_vs_run`: the failing step and the steps not reached); use it when a run
   "finished" but skipped steps.
 - A run whose effect is missing or that changed the wrong record may have raced a concurrent edit:
   `get_execution_context(run_pk=<pk>, window_seconds=<n>)` lists the record changes made by other

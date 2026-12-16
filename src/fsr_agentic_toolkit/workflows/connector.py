@@ -63,8 +63,8 @@ def build_connector(directory: str, *, name: str = "",
 
     if not (path / "info.json").exists():
         run.unknown(f"no connector at {path} (info.json missing) and no scaffold spec given")
-        run.next("build_connector(directory=..., scaffold={'ops': [...]})",
-                 "scaffold a new connector, or point at an existing directory")
+        run.next("scaffold_connector(...)",
+                 "scaffold a new connector, or point build_connector at an existing directory")
         return run.result("blocked")
 
     from fsr_playbooks.connectors import Severity, scan, validate_connector

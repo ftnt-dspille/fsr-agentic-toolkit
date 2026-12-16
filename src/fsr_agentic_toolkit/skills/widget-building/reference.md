@@ -66,8 +66,9 @@ coding. Facts that bite:
   as text and every saved setting then sent a group-by on the plain field name (an HTTP 400 on the
   box). Accept all three spellings. Better, do not store a flag derived from metadata in the saved
   config: decide at query time, and if a group-by comes back 400/500, retry once with the other form.
-- `describe_module` shows 16 fields at a time (it reports `field_count`); page it with `offset`, or
-  ask `survey_box` for the fields you care about.
+- `describe_module` pages a big module by the output size (about 59 alert fields a page; it reports
+  `field_count`): page with `offset`, narrow with `match=` or `required_only=true`, or put the field
+  words in `survey_box(goal=...)`, which shows only the fields the goal names plus required ones.
 - **A group-by returns only its first 30 groups unless the request URL carries `$limit`**, and it
   says nothing: counts for those groups are wrong and the rest are missing (a field with 43
   values summed to 31 of 44 records). Post to `/api/query/<module>?$limit=5000`, in the URL, not in

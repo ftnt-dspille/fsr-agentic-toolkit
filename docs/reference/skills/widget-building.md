@@ -24,7 +24,7 @@ commands (`npm install`, `npm test`, `npx jest`), run from inside the widget fol
 1. **Is a widget needed?** Call `find_widgets` and report what exists. The built-in
    dashboard widgets each bind to one module; a number across modules needs a custom widget
    (reference 1).
-2. **Design from the box's data.** `survey_box` for the fields and picklist values, and a
+2. **Design from the box's data.** `survey_box` (put the field words in `goal`: a big module shows only those fields) for the fields and picklist values, and a
    query you have checked on the box before coding it. Use `nin` for "not X", `.itemValue` for
    picklists, ISO UTC strings for dates, and a group-by with `$limit` (reference 2).
 3. **Scaffold, do not start blank.** `scaffold_widget` with an empty directory, a camelCase

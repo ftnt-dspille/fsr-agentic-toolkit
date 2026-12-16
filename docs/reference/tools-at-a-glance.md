@@ -11,18 +11,18 @@ Whole jobs, end to end. An agent should reach for these first.
 
 | Tool | What it does | Tier |
 |---|---|---|
-| [`debug_playbook_run`](tools.md#debug_playbook_run) | Why a playbook did or did not work: the failing step and its error, the steps that ran or did not, and why a trigger or schedule did not fire. | read |
-| [`verify_write`](tools.md#verify_write) | Read the box back after a write and report what actually changed. | read |
+| [`debug_playbook_run`](tools.md#debug_playbook_run) | Why a playbook did or did not work: the failing step and its error, the steps that ran or did not, and why a trigger or schedule did not fire. ([how it works](../tool-guides/debug_playbook_run.md)) | read |
+| [`verify_write`](tools.md#verify_write) | Read the box back after a write and report what actually changed. ([how it works](../tool-guides/verify_write.md)) | read |
 | [`survey_box`](tools.md#survey_box) | Look before you build: a module's real field names, picklist values, whether the caller can read it, and which configured connectors match the goal. ([how it works](../tool-guides/survey_box.md)) | read |
-| [`set_playbook_log_config`](tools.md#set_playbook_log_config) | Set the box's playbook log level so failed runs keep their step errors. | read |
-| [`provision_module`](tools.md#provision_module) | Create a custom module, publish it, grant roles, and prove records can be read and written. | write (destructive with some arguments) |
-| [`share_to_soarshelf`](tools.md#share_to_soarshelf) | Share one item from a FortiSOAR box to soarshelf, the public community site, in one call. | write |
-| [`repair_playbook`](tools.md#repair_playbook) | Fix a playbook's YAML from a debug result: mechanical fixes applied, the rest listed. | read |
-| [`investigate_alert`](tools.md#investigate_alert) | Gather an alert's evidence: its indicators, and the lookups on this box that can enrich them. | read |
-| [`build_playbook`](tools.md#build_playbook) | Check a playbook's YAML against the box and get the next calls to publish and prove it. | read |
-| [`build_connector`](tools.md#build_connector) | Statically validate a FortiSOAR connector directory and say what to fix next. | read |
-| [`run_playbook_yaml`](tools.md#run_playbook_yaml) | Compile, publish, run and read back a playbook from its YAML in one call. | write |
-| [`setup_connector`](tools.md#setup_connector) | Install, configure and healthcheck a connector; secrets are passed by reference, never as values. | write (destructive with some arguments) |
+| [`set_playbook_log_config`](tools.md#set_playbook_log_config) | Set the box's playbook log level so failed runs keep their step errors. ([how it works](../tool-guides/set_playbook_log_config.md)) | write |
+| [`provision_module`](tools.md#provision_module) | Create a custom module, publish it, grant roles, and prove records can be read and written. ([how it works](../tool-guides/provision_module.md)) | write (destructive with some arguments) |
+| [`share_to_soarshelf`](tools.md#share_to_soarshelf) | Share one item from a FortiSOAR box to soarshelf, the public community site, in one call. ([how it works](../tool-guides/share_to_soarshelf.md)) | write |
+| [`repair_playbook`](tools.md#repair_playbook) | Fix a playbook's YAML from a debug result: mechanical fixes applied, the rest listed. ([how it works](../tool-guides/repair_playbook.md)) | read |
+| [`investigate_alert`](tools.md#investigate_alert) | Gather an alert's evidence: its indicators, and the lookups on this box that can enrich them. ([how it works](../tool-guides/investigate_alert.md)) | read |
+| [`build_playbook`](tools.md#build_playbook) | Check a playbook's YAML against the box and get the next calls to publish and prove it. ([how it works](../tool-guides/build_playbook.md)) | read |
+| [`build_connector`](tools.md#build_connector) | Statically validate a FortiSOAR connector directory and say what to fix next. ([how it works](../tool-guides/build_connector.md)) | read |
+| [`run_playbook_yaml`](tools.md#run_playbook_yaml) | Compile, publish, run and read back a playbook from its YAML in one call. ([how it works](../tool-guides/run_playbook_yaml.md)) | write |
+| [`setup_connector`](tools.md#setup_connector) | Install, configure and healthcheck a connector; secrets are passed by reference, never as values. ([how it works](../tool-guides/setup_connector.md)) | write (destructive with some arguments) |
 
 ## Everyday tools
 

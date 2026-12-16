@@ -41,8 +41,35 @@ nav:
       - Tools, in full: reference/tools.md
       - Tool guides:
           - survey_box: tool-guides/survey_box.md
+          - debug_playbook_run: tool-guides/debug_playbook_run.md
+          - repair_playbook: tool-guides/repair_playbook.md
+          - verify_write: tool-guides/verify_write.md
+          - set_playbook_log_config: tool-guides/set_playbook_log_config.md
+          - build_playbook: tool-guides/build_playbook.md
+          - run_playbook_yaml: tool-guides/run_playbook_yaml.md
+          - build_connector: tool-guides/build_connector.md
+          - setup_connector: tool-guides/setup_connector.md
+          - provision_module: tool-guides/provision_module.md
+          - investigate_alert: tool-guides/investigate_alert.md
+          - share_to_soarshelf: tool-guides/share_to_soarshelf.md
       - Skills:
           - reference/skills.md
+      - Skills and tools: reference/skills-and-tools.md
+  - Skill notes (why):
+      - skill-notes/index.md
+      - playbook-authoring: skill-notes/playbook-authoring.md
+      - debug-and-repair: skill-notes/debug-and-repair.md
+      - prove-the-work: skill-notes/prove-the-work.md
+      - use-case-building: skill-notes/use-case-building.md
+      - box-onboarding: skill-notes/box-onboarding.md
+      - module-building: skill-notes/module-building.md
+      - connector-building: skill-notes/connector-building.md
+      - connector-secrets: skill-notes/connector-secrets.md
+      - dashboard-building: skill-notes/dashboard-building.md
+      - investigation: skill-notes/investigation.md
+      - widget-building: skill-notes/widget-building.md
+      - widget-angularjs: skill-notes/widget-angularjs.md
+      - widget-design: skill-notes/widget-design.md
   - One server for a team: hosted-mode.md
   - Share to soarshelf: share-to-soarshelf.md
   - The workshop: workshop.md

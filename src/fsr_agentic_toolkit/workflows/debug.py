@@ -326,7 +326,8 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
     run = WorkflowRun("debug_playbook_run")
     target, resolved = _resolve_target(playbook_or_id)
     if resolved.get("no_runs") and not yaml_text:
-        run.unknown(f"playbook {playbook_or_id!r} has no runs, so there is no run to debug")
+        run.unknown(f"playbook {playbook_or_id!r} has no runs (or no playbook has that exact name: check it with "
+                    f"find_records on module workflows), so there is no run to debug")
         run.next("run_playbook(playbook=...)", "start a run, then debug it by its pk", 2)
         return run.result("blocked")
     raw = _diagnose(target, yaml_text)
@@ -364,7 +365,7 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
         if yaml_text and _static_prerun_findings(run, yaml_text):
             run.data["mode"] = "static_prerun"
             run.next(f"repair_playbook(follow_up='{run.id}')",
-                     "fix the reference(s) above, then re-check the playbook", 3)
+                     "fix the reference(s) above, then re-check the playbook", 1)
             run.next("run the playbook, then debug_run by its run pk",
                      "to catch failures only a real run can show (connector/platform)", 1)
             return run.result("partial")
@@ -543,5 +544,5 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
                     "naming a step, so the cause is inside a connector operation or the platform")
     if run._findings and connector_route is None and kind == "failed" and not hidden:
         run.next(f"repair_playbook(follow_up='{run.id}')",
-                 "edit the step(s) named above, then verify", 3)
+                 "edit the step(s) named above, then verify", 1)
     return run.result()

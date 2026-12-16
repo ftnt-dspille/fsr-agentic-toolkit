@@ -24,6 +24,9 @@ Whole jobs, end to end, with evidence. An agent should reach for these first.
 Explain why a playbook did or did not do what it should, with evidence, in one call. Give a playbook name (its latest failed run, else its latest run) or a run pk, and it reads that run: the failing step and its error, any step argument that does not render against the run's own vars (the likely root cause), and definition_vs_run (which defined steps ran, did not run or failed). When no run has started since the record, it also checks the trigger (record=<uuid> with module: why the record trigger did not fire); a schedule (schedule=<name>) is audited: enabled, its target still exists, and whether beat fired it. Each check's evidence is under data. yaml_text re-renders the Jinja; pass the result id to repair_playbook.
 
 
+[How `debug_playbook_run` works, in detail](../tool-guides/debug_playbook_run.md)
+
+
 | Argument | Type | Description |
 |---|---|---|
 | `playbook_or_id` | string | Playbook name, or a run pk / task id. |
@@ -43,6 +46,9 @@ Explain why a playbook did or did not do what it should, with evidence, in one c
 
 
 Read the box back after a write and report what actually changed. Name a record (module + uuid) and the field values the write should have set; any mismatch makes the result partial, naming the field. Use after create_record / update_record / a run.
+
+
+[How `verify_write` works, in detail](../tool-guides/verify_write.md)
 
 
 | Argument | Type | Description |
@@ -74,10 +80,13 @@ What this box has for a goal, in one call: each named module's real field names 
 
 ### `set_playbook_log_config`
 
-**read**
+**write**
 
 
 Set the box's playbook log level so failed runs keep their step errors. With nothing named it turns on failed_runs: DEBUG logging for failed runs only, the cheapest setting, with no per-playbook change. debug=true turns DEBUG on for EVERY run (a storage cost on every run) and is never set unless named; allow_playbook_override=true lets a playbook's own debug: true count. Only the settings named are written, and each is read back. A run that started before the change keeps no step logs: rerun the playbook after it.
+
+
+[How `set_playbook_log_config` works, in detail](../tool-guides/set_playbook_log_config.md)
 
 
 | Argument | Type | Description |
@@ -93,6 +102,9 @@ Set the box's playbook log level so failed runs keep their step errors. With not
 
 
 Create a usable custom module in ONE call. Do NOT hand-roll a create + publish + create_record + a role grant -- this does all of it and proves it: create, publish (only when nothing else is staged; a publish already in flight is waited out and reported, so you never sleep or poll), grant the role(s) (a role that already has the access is left alone, so a re-run finishes what an interrupted call missed), then verify the caller can read and create there. A field whose picklist name does not exist is refused before anything is written (or pass picklists={name: [values]} to create it). check_only=true writes nothing and names the break (unpublished, role, team) and the fix. stage_only=true only stages the schema (no publish, no grant). publish_only=true commits ALL staged schema changes appliance-wide (every staged change ships at once, staged deletes included): say exactly what will ship before calling it.
+
+
+[How `provision_module` works, in detail](../tool-guides/provision_module.md)
 
 
 | Argument | Type | Description |
@@ -120,6 +132,9 @@ Create a usable custom module in ONE call. Do NOT hand-roll a create + publish +
 
 
 Share one item from a FortiSOAR box to soarshelf, the public community site, in one call. type is playbook (a playbook collection), solution-pack, connector or widget. Give the item by name (or uuid) on the box (the call's box; with several boxes, pass instance as for any tool), or by path to a local export or connector/widget source folder. It pre-checks the item with soarshelf's own pipeline (the scrub for hosts, credentials and dates, the official-copy and provenance checks, the meta rules and the trust tier) and reports every finding with its evidence. A REJECT stops it. dry_run=true (the default) stops after the pre-check and shows the pull request it would open. dry_run=false opens that pull request from the user's GitHub fork (gh must be signed in); without gh it writes a zip with the cleaned item and the upload steps (the site's upload page needs a GitHub sign-in in the browser). rights_confirmed=true is required: the user must confirm they may share the item. test=true imports and runs the item on the box first (playbooks and packs) and records the result in the item. Nothing is pushed to soarshelf's main.
+
+
+[How `share_to_soarshelf` works, in detail](../tool-guides/share_to_soarshelf.md)
 
 
 | Argument | Type | Description |
@@ -154,6 +169,9 @@ Share one item from a FortiSOAR box to soarshelf, the public community site, in 
 Fix a playbook from a debug_playbook_run diagnosis: pass the debug_playbook_run result id as follow_up and the YAML. Mechanical fixes are applied and re-validated (data.yaml); the rest are listed for a hand edit. Publishing the fix is a separate call.
 
 
+[How `repair_playbook` works, in detail](../tool-guides/repair_playbook.md)
+
+
 | Argument | Type | Description |
 |---|---|---|
 | `follow_up` (required) | string |  |
@@ -168,6 +186,9 @@ Fix a playbook from a debug_playbook_run diagnosis: pass the debug_playbook_run 
 Gather an alert's evidence: read the record, pull its indicators, and list the connector lookups configured here and the registered MCP tools that fit each indicator (as next calls, with gaps named). It does not judge. For FortiSOAR's own native AI investigation use run_fortiai_investigation.
 
 
+[How `investigate_alert` works, in detail](../tool-guides/investigate_alert.md)
+
+
 | Argument | Type | Description |
 |---|---|---|
 | `iri` (required) | string | The alert IRI, /api/3/alerts/<uuid>. |
@@ -179,6 +200,9 @@ Gather an alert's evidence: read the record, pull its indicators, and list the c
 
 
 Orient on the modules a playbook touches, then check the playbook YAML with verify_playbook and hand back the next calls (publish, then verify_write on a test record). Without yaml_text it returns the facts to write the playbook from.
+
+
+[How `build_playbook` works, in detail](../tool-guides/build_playbook.md)
 
 
 | Argument | Type | Description |
@@ -196,6 +220,9 @@ Orient on the modules a playbook touches, then check the playbook YAML with veri
 Statically validate a FortiSOAR connector directory and say what to fix next. Reads the folder only: it runs the domain gates (info.json shape, dispatch coverage, imports, class structure, code safety/robustness) and returns each blocking issue plus the next call; re-run it after each edit. For a new connector, call scaffold_connector first (it writes the skeleton), then this. To deploy, call install_connector(path=<this directory>): it packs the folder and installs it. Then setup_connector, because an installed connector without a configuration cannot healthcheck or run. Needs no box until deploy.
 
 
+[How `build_connector` works, in detail](../tool-guides/build_connector.md)
+
+
 | Argument | Type | Description |
 |---|---|---|
 | `directory` (required) | string | Connector directory to check. |
@@ -207,6 +234,9 @@ Statically validate a FortiSOAR connector directory and say what to fix next. Re
 
 
 Run a playbook from its YAML in ONE call: compile + grounded gate, publish, trigger, wait, and read back every step's result. Do NOT chain compile_playbook_yaml, publish_playbook, schedule_playbook, trigger_schedule_now and get_playbook_run(wait=true) by hand. A failed gate deploys nothing; a failed run comes back with its diagnosis (debug_playbook_run) attached. cleanup=true deletes the collection and playbooks THIS call created (never ones that already existed), for throwaway probes. For a playbook with a manual_input/approval gate pass answers={<prompt title or variable>: <value>}; for a record-scoped trigger pass record_uuid + module.
+
+
+[How `run_playbook_yaml` works, in detail](../tool-guides/run_playbook_yaml.md)
 
 
 | Argument | Type | Description |
@@ -229,6 +259,9 @@ Run a playbook from its YAML in ONE call: compile + grounded gate, publish, trig
 
 
 Configure a connector in ONE call: (install it), save a named configuration, and healthcheck it. SECRETS NEVER GO THROUGH YOU: put plain values (server URL, port, verify_ssl) in `fields`, and for each password/API-key field give a REFERENCE in `secrets`, e.g. secrets={'api_key': {'env': 'FSR_SECRET_VIRUSTOTAL__API_KEY'}}. The operator sets that variable where the MCP server runs; this tool reads it and sends it straight to FortiSOAR. A literal value for a secret field is refused. Only variables named FSR_SECRET_<CONNECTOR>__* resolve, and only for that connector; {'file': '<connector>/<name>'} reads a file inside $FSR_SECRETS_DIR. The result names where each secret came from and never contains it. delete=true removes the named configuration and its credentials instead; the connector stays installed. check_only=true validates the fields and resolves the references without writing. install=true installs from Content Hub when the connector is missing (it runs third-party code on the box, so say so first). A configuration with the same config_name is overwritten, and the result says so (exist_ok=false refuses instead). config_id updates that configuration in place. get_default=true returns the connector's default configuration (the template to edit before saving). default_only=true makes an existing configuration (config_id or config_name) the default and changes nothing else.
+
+
+[How `setup_connector` works, in detail](../tool-guides/setup_connector.md)
 
 
 | Argument | Type | Description |

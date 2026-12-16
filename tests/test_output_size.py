@@ -202,3 +202,12 @@ def test_survey_box_default_keeps_data_and_problems_not_restatements(monkeypatch
     assert [f["claim"] for f in out["findings"]] == ["the caller cannot read alerts: unpublished (publish the module)"]
     assert out["evidence"] == {p: "permission /api/3/alerts"} and out["data"]["modules"]["alerts"]["field_count"] == 126
     assert len(W._orient_tool(None, goal="g", modules=["alerts"], detail=True)["findings"]) == 3
+
+
+def test_every_workflow_tier_two_tool_is_advertised_as_a_write():
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY
+    from fsr_agentic_toolkit.workflow_tools import WORKFLOW_TIERS
+
+    for name, tier in WORKFLOW_TIERS.items():
+        if tier >= 2 and name in REGISTRY:
+            assert REGISTRY[name].mutating, f"{name} is tier {tier} but advertised as a read"

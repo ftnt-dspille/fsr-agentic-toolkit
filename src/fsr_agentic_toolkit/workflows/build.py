@@ -26,10 +26,11 @@ def build_playbook(goal: str, yaml_text: str = "", modules: list[str] | None = N
                  f"the caller cannot use {m}; a playbook writing to it would fail", 3)
 
     if not yaml_text:
-        run.unknown("no playbook YAML yet: write it from the fields above "
-                    "(compose_playbook), then call build_playbook again with it")
+        # The facts to write it from: the modules' real fields and picklists, and the matching connectors.
+        run.data.update({k: facts.data[k] for k in ("modules", "connectors") if k in facts.data})
+        run.unknown("no playbook YAML yet: write it from data.modules and data.connectors, "
+                    "then call build_playbook again with it")
         run.next("playbook_yaml_reference()", "the YAML shape and step types to write the playbook from", 1)
-        run.next("compose_playbook(...)", "write the playbook YAML", 0)
         return run.result("partial" if facts.findings else "blocked")
 
     # Check against THIS box's catalog, warmed for this YAML (the connectors it names, their

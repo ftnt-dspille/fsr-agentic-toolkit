@@ -83,7 +83,15 @@ def build(r: Any) -> Any:
     return r
 
 
+def build_connector(r: Any) -> Any:
+    """The clean checks (empty errors, warnings, code_issues) said nothing; the findings carry the ones that fired."""
+    if isinstance(r, dict) and isinstance(r.get("data"), dict):
+        return {**r, "data": {k: v for k, v in r["data"].items() if not _empty(v)}}
+    return r
+
+
 TRIMS = {
+    "build_connector": build_connector,
     "picklists": picklists,
     "healthcheck_connector": healthcheck,
     "publish_playbook": publish,

@@ -16,7 +16,8 @@ role table are in `reference.md` next to this file.
 ## Steps
 
 1. **Look before you create.** `survey_box(goal=..., modules=[<name>])` shows whether the
-   module exists, what else is staged, and the picklists on the box. If it exists, use
+   module exists, its field names, and the values of up to five of its picklist fields;
+   `provision_module(..., check_only=true)` shows what else is staged. If it exists, use
    `describe_module(module=...)` and extend it rather than making a twin.
 2. **Reuse picklists.** For each choice field, `picklists(name=<list>)` lists its values.
    Reuse Severity, Status and similar lists. Only a list that does not exist is new; then

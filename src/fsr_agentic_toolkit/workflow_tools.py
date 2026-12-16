@@ -555,6 +555,7 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
                                           "description": "Honour a playbook's own debug: true."}}),
         _set_log_config_tool,
         workflow=True,
+        mutating=True,  # it writes a box-wide setting: a client must treat it as a write and ask first
     ),
     ToolSpec(
         "provision_module",
