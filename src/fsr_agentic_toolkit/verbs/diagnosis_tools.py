@@ -454,7 +454,7 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
         try:
             if hasattr(client, "records"):
                 client.records(rec_module).get(rec_uuid)
-        except Exception as exc:  # noqa: BLE001 -- only "not there" is an answer; anything else is a real error
+        except Exception as exc:
             if "404" in str(exc) or "not found" in str(exc).lower():
                 raise ValueError(f"no {rec_module} record {rec_uuid}: check the uuid (find_records finds it by name)") from exc
             raise

@@ -1242,8 +1242,8 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
 
 def _keep_sample(connector, operation, meta, params, out) -> None:
     """Record a successful READ-ONLY result as the sample the playbook checks and render_jinja use."""
-    from . import lookups
     from .. import samples
+    from . import lookups
 
     try:
         read_only, _why = lookups.is_read_only_operation(

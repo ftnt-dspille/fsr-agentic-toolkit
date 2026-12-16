@@ -183,7 +183,7 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
             run.finding(f"{module} picklist values: " + "; ".join(
                 f"{k}={v}" for k, v in info["picklists"].items()), [schema_ev], "high")
 
-        acc, code, excerpt = A.probe_read(module, client)
+        acc, code, _excerpt = A.probe_read(module, client)
         acc_ev = run.evidence("permission", f"/api/3/{module}", f"HTTP {code}")
         info["access"] = {"read": acc}
         if acc == "ok":
