@@ -31,7 +31,8 @@ top to bottom.
 ## Steps
 
 1. **Look first.** `list_dashboards` for what exists (do not make a twin), and `find_widgets`
-   for the widgets installed. A dashboard that exists is changed with `create_dashboard`
+   with `installed_only=true` for the widgets this box has (a catalogue-only widget cannot go on a
+   dashboard until it is installed). A dashboard that exists is changed with `create_dashboard`
    `replace=true` (rewrites its rows) or `update_dashboard` (one tile at a time).
 2. **Ask each widget what it needs.** `widget_config_fields(widget=...)` for every widget you plan
    to use. `fits_here: false` means it is built for another page (for example a record's View

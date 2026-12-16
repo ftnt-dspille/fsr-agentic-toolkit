@@ -982,13 +982,14 @@ The YAML shape of ONE step type: its accepted keys, with examples. For the input
 **read**
 
 
-Search Content Hub for an existing widget before building one. The built-in dashboard widgets each bind to one module, so search for what the user wants (for example 'count', 'summary', 'timeline') and report what exists. Returns {widgets: [{name, label, version, description}], count}.
+Search for an existing widget before building one. By default searches the Content Hub catalogue and marks each row installed (true/false) on this box; installed_only=true lists only the widgets this box has (the ones a dashboard can use), with the pages each is built for. The built-in dashboard widgets each bind to one module, so search for what the user wants (for example 'count', 'summary'). Returns {widgets: [{name, label|title, version, installed, installed_version?, pages?}], count}.
 
 
 | Argument | Type | Description |
 |---|---|---|
 | `query` | string | Search text (name or description). |
 | `limit` | integer | Max results (default 20). |
+| `installed_only` | boolean | Only the widgets installed on this box (default false). |
 
 
 ### `scaffold_widget`

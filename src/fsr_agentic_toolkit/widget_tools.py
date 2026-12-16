@@ -18,13 +18,54 @@ from .spec import ToolSpec, _obj
 from .widget_kit import _widget_root, bump_widget_dir, lint_widget_dir, scaffold_widget_dir
 
 
-def _h_find_widgets(client, *, query: str = "", limit: int = 20) -> Any:
+def _installed_widgets(client) -> dict[str, Any]:
+    """The newest live (installed, not draft) record per widget name on this box."""
+    newest: dict[str, Any] = {}
+    for r in client.widgets.list(installed=True):
+        if not r.installed or r.draft:
+            continue
+        cur = newest.get(r.name)
+        if cur is None or _version_key(r.version) > _version_key(cur.version):
+            newest[r.name] = r
+    return newest
+
+
+def _version_key(v: Any) -> tuple:
+    return tuple(int(p) if p.isdigit() else 0 for p in str(v or "0").split("."))
+
+
+def _h_find_widgets(client, *, query: str = "", limit: int = 20, installed_only: bool = False) -> Any:
+    try:
+        installed = _installed_widgets(client)
+    except Exception:  # noqa: BLE001 - the catalogue answer is still useful without the box's widget list
+        installed = None
+    q = query.lower().strip()
+    if installed_only:
+        if installed is None:
+            raise RuntimeError("could not read this box's installed widgets (GET /api/3/widgets)")
+        rows = [{"name": r.name, "title": r.title, "version": r.version, "installed": True,
+                 **({"pages": p} if (p := (r.metadata or {}).get("pages")) else {})}
+                for r in sorted(installed.values(), key=lambda r: r.name.lower())
+                if not q or q in r.name.lower() or q in str(r.title or "").lower()][:limit]
+        return {"query": query, "installed_only": True, "widgets": rows, "count": len(rows)}
     found = client.content_hub.search_available_widgets(query, limit=limit)
     rows = []
     for w in found:
         d = w if isinstance(w, dict) else to_jsonable(w)
-        rows.append({k: d.get(k) for k in ("name", "label", "version", "description") if d.get(k)})
-    return {"query": query, "widgets": rows, "count": len(rows)}
+        row = {k: d.get(k) for k in ("name", "label", "version", "description") if d.get(k)}
+        if installed is not None:
+            r = installed.get(row.get("name"))
+            row["installed"] = r is not None
+            if r is not None:
+                row["installed_version"] = r.version
+                if p := (r.metadata or {}).get("pages"):
+                    row["pages"] = p
+        rows.append(row)
+    out: dict[str, Any] = {"query": query, "widgets": rows, "count": len(rows)}
+    if installed is not None and any(not r.get("installed") for r in rows):
+        out["note"] = ("installed=false rows are in the Content Hub catalogue only: a dashboard cannot use them "
+                       "until they are installed. installed_only=true lists what this box has.")
+    return out
 
 
 def _record(r: Any) -> dict[str, Any]:
@@ -219,12 +260,15 @@ def _h_verify_widget(client, *, name: str, expect_version: str | None = None, re
 WIDGET_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "find_widgets",
-        "Search Content Hub for an existing widget before building one. The built-in "
-        "dashboard widgets each bind to one module, so search for what the user wants "
-        "(for example 'count', 'summary', 'timeline') and report what exists. Returns "
-        "{widgets: [{name, label, version, description}], count}.",
+        "Search for an existing widget before building one. By default searches the Content Hub catalogue and "
+        "marks each row installed (true/false) on this box; installed_only=true lists only the widgets this box "
+        "has (the ones a dashboard can use), with the pages each is built for. The built-in dashboard widgets "
+        "each bind to one module, so search for what the user wants (for example 'count', 'summary'). Returns "
+        "{widgets: [{name, label|title, version, installed, installed_version?, pages?}], count}.",
         _obj({"query": {"type": "string", "description": "Search text (name or description)."},
-              "limit": {"type": "integer", "description": "Max results (default 20)."}}),
+              "limit": {"type": "integer", "description": "Max results (default 20)."},
+              "installed_only": {"type": "boolean",
+                                 "description": "Only the widgets installed on this box (default false)."}}),
         _h_find_widgets,
 
     ),
