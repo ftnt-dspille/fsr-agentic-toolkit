@@ -7,6 +7,8 @@
 
 ## Unreleased
 
+
+- `create_dashboard replace=true` on a dashboard this session did not create is refused unless `expect_wireframe` matches the dashboard as it is now (a dry run returns it as `current_wireframe`). Agents that auto-approve tool calls replaced dashboards in 2 of 3 eval runs.
 - A failed run with no step error or output is explained: `debug_playbook_run`, `get_playbook_run` and the wait tools read the box's playbook log level only in that case and say which setting is why the step logs are empty (failed-run DEBUG off, a playbook's `debug: true` ignored because `allow_pb_to_override` is off, or the settings on and still empty), with the fix.
 - New `set_playbook_log_config` (tier 2, approval): turns on DEBUG logging for failed runs (`failed_runs`, the default) so their step errors are kept. `debug` (every run) and `allow_playbook_override` change only when named. Reads the setting back.
 - `survey_box` shows the box's playbook log level and offers the fix when failed runs keep no step errors.

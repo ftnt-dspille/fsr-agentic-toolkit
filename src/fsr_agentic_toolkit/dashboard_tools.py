@@ -143,12 +143,41 @@ def _tiles_as_rows(api, tiles: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+#: Dashboards this process created: replacing your own needs no proof of a read.
+_MADE: set[str] = set()
+
+
+def _norm(wireframe: str | None) -> str:
+    return "\n".join(line.rstrip() for line in str(wireframe or "").strip().splitlines())
+
+
+def _current(api, name: str) -> dict[str, Any] | None:
+    """The existing dashboard with exactly this name, or None."""
+    try:
+        return _summary(api.get(name))
+    except Exception:  # noqa: BLE001 -- not found (or ambiguous: build refuses that itself)
+        return None
+
+
 def _h_create_dashboard(client, *, name: str, widgets: list[Any] | None = None, layout: str = "two-columns",
                         sections: list[dict[str, Any]] | None = None, replace: bool = False,
                         allow_unconfigured: bool = False, dry_run: bool = False, rows: list[dict[str, Any]] | None = None,
-                        tiles: list[dict[str, Any]] | None = None, kind: str = "dashboard") -> Any:
+                        tiles: list[dict[str, Any]] | None = None, kind: str = "dashboard",
+                        expect_wireframe: str | None = None) -> Any:
     api = _api(client, kind)
     if widgets or sections:
+        if replace:
+            current = _current(api, name)
+            if current is not None and dry_run:
+                out = _h_plan_dashboard(client, widgets=widgets, layout=layout, sections=sections, name=name, kind=kind)
+                return {**out, "current_wireframe": current["wireframe"],
+                        "next": "show the user the current and the new wireframe; to replace, call again without "
+                                "dry_run and with expect_wireframe=<current_wireframe>"}
+            if current is not None and current["uuid"] not in _MADE and _norm(expect_wireframe) != _norm(current["wireframe"]):
+                return {"created": False, "name": name, "current_wireframe": current["wireframe"],
+                        "refused": "replace rewrites a dashboard this session did not create",
+                        "next": "dry_run=true first, show the user the current and the new wireframe, and replace only "
+                                "after their yes, passing expect_wireframe=<current_wireframe> (proves you read it)"}
         if rows or tiles:
             raise ValueError("give widgets/sections, or rows/tiles, not both")
         if dry_run:
@@ -170,6 +199,7 @@ def _h_create_dashboard(client, *, name: str, widgets: list[Any] | None = None, 
             plan = api.plan(_widget_entries(client, widgets), layout=layout, rows=_sections(client, sections), name=name)
             return {"created": False, "name": name, "wireframe": plan.wireframe, "needs": _needs(client, api, plan, name),
                     "next": "fix each entry in needs, then call create_dashboard again"}
+        _MADE.add(rec.uuid)
         return {**_summary(rec), "created": True}
     if not rows and not tiles:
         raise ValueError("give widgets (+ layout) or sections; rows and tiles are the low-level forms")
@@ -183,7 +213,9 @@ def _h_create_dashboard(client, *, name: str, widgets: list[Any] | None = None, 
             out["needs"] = wrong
             out["next"] = "replace each widget in needs with one built for this page (find_widgets installed_only=true)"
         return out
-    return {**_summary(api.create(name, all_rows)), "created": True}
+    made = api.create(name, all_rows)
+    _MADE.add(made.uuid)
+    return {**_summary(made), "created": True}
 
 
 def _wrong_page_tiles(client, rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
@@ -306,7 +338,10 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         _obj({"name": {"type": "string"}, "kind": _KIND,
               "widgets": {"type": "array", "items": _WIDGET_ENTRY}, "layout": _LAYOUT, "sections": _SECTIONS,
               "dry_run": {"type": "boolean", "description": "Return the wireframe and needs; write nothing."},
-              "replace": {"type": "boolean", "description": "Rewrite the rows of an existing dashboard with this name."},
+              "replace": {"type": "boolean", "description": "Rewrite the rows of an existing dashboard with this name. "
+                          "On a dashboard this session did not create, needs expect_wireframe (from a dry run)."},
+              "expect_wireframe": {"type": "string", "description": "With replace: the current_wireframe a dry_run "
+                                   "returned. The replace is refused when it does not match the dashboard as it is now."},
               "allow_unconfigured": {"type": "boolean", "description": "Save even with tiles missing required "
                                      "settings (they show empty until someone configures them). Never covers a widget built for "
                                      "another page (a View Panel widget): that is always refused."},

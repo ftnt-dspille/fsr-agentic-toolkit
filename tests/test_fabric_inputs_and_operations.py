@@ -60,7 +60,7 @@ def test_named_operation_is_grouped_not_flattened():
 
 
 def test_several_named_operations_are_paged_in_request_order_not_cut_off_by_the_cap():
-    ops = [{"operation": f"op_{i}", "title": f"Op {i}", "parameters": CREATE_ADDRESS * 3} for i in range(6)]
+    ops = [{"operation": f"op_{i}", "title": f"Op {i}", "parameters": CREATE_ADDRESS * 9} for i in range(6)]
     out = _listing(ops, operation=[f"op_{i}" for i in range(6)])
     shown = [o["operation"] for o in out["operations"]]
     assert shown == [f"op_{i}" for i in range(len(shown))]
@@ -119,7 +119,7 @@ def test_the_transport_does_not_cut_a_named_operation_listing_below_the_tool_flo
     import json
 
     from fsr_agentic_toolkit.verbs.mcp import _text_content
-    wide = CREATE_ADDRESS + [{"name": f"extra_field_{i:02d}", "type": "text"} for i in range(60)]
+    wide = CREATE_ADDRESS + [{"name": f"extra_field_{i:02d}", "type": "text"} for i in range(160)]
     ops = [{"operation": "create_address", "title": "Create Address", "parameters": wide},
            {"operation": "create_address_group", "title": "Create Address Group",
             "parameters": [{"name": "address_group_category", "type": "select", "required": True,
