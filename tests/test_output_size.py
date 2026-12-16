@@ -228,22 +228,3 @@ def test_steps_are_listed_in_the_order_they_ran():
     steps = [N(name="B", start_time="2026-01-01T00:00:02"), N(name="Never", start_time=None),
              N(name="A", start_time="2026-01-01T00:00:01"), N(name="NoAttr")]
     assert [s.name for s in sorted(steps, key=_ran_order)] == ["A", "B", "Never", "NoAttr"]
-
-
-def test_parameters_without_input_variables_warn_that_params_read_empty():
-    yaml_text = """collection: C
-playbooks:
-- name: P
-  parameters: [a, b]
-  steps:
-  - type: start
-    name: Start
-    inputVariables:
-    - {name: b, type: text}
-  - type: set_variable
-    name: S
-    vars: {x: '{{ vars.input.params.a }}', y: '{{ vars.input.params.b }}', z: '{{ vars.a }}'}
-"""
-    warns, names = tools._parameter_only_input_warnings(yaml_text)
-    assert names == {"a"} and len(warns) == 1 and "inputVariables" in warns[0]["message"]
-    assert tools._parameter_only_input_warnings("collection: C\nplaybooks: []\n") == ([], set())

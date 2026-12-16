@@ -2520,45 +2520,6 @@ def _split_text_to_fit(text: str, head: dict[str, Any], cap: int, *, reserve: in
     return parts
 
 
-def _parameter_only_input_warnings(yaml_text: str) -> tuple[list[dict[str, Any]], set[str]]:
-    """Warn when a start step lists an input only under ``parameters:`` and a step reads it as an input param.
-
-    Live-verified: with ``parameters: [a]`` and no ``inputVariables`` on the start step, ``vars.a`` holds the value
-    but ``vars.input.params.a`` and ``vars.inputs.a`` are empty, however the run is started. The compiler rewrites
-    ``vars.inputs.a`` to the params form and calls that safe; for such a name it is not. Returns the warnings and the
-    names, so the compiler's own (wrong) rewrite note for them can be dropped.
-    """
-    try:
-        import yaml
-
-        doc = yaml.safe_load(yaml_text) or {}
-    except Exception:  # noqa: BLE001 -- the compile result reports YAML errors itself
-        return [], set()
-    out: list[dict[str, Any]] = []
-    names: set[str] = set()
-    for pi, pb in enumerate((doc.get("playbooks") or []) if isinstance(doc, dict) else []):
-        if not isinstance(pb, dict):
-            continue
-        steps = [st for st in pb.get("steps") or [] if isinstance(st, dict)]
-        start = next((st for st in steps if str(st.get("type")) in ("start", "start_on_create", "start_on_update")), None)
-        declared = {p for p in pb.get("parameters") or [] if isinstance(p, str)}
-        if start is None or not declared:
-            continue
-        rows = start.get("inputVariables") or []
-        has = {r.get("name") if isinstance(r, dict) else r for r in rows}
-        text = yaml.safe_dump(steps)
-        for n in sorted(declared - has):
-            if re.search(rf"vars\.input\.params(\.|\[['\"]){re.escape(n)}\b|vars\.inputs(\.|\[['\"]){re.escape(n)}\b", text):
-                names.add(n)
-                out.append({
-                    "code": "InputNotDeclared", "severity": "warning", "path": f"playbooks[{pi}].steps",
-                    "message": f"{n!r} is listed under parameters: only, so vars.input.params.{n} and vars.inputs.{n} "
-                    f"read empty (vars.{n} holds the value). Add it to the start step's inputVariables.",
-                    "suggestion": f"on the start step: inputVariables: [{{name: {n}, type: text, required: false}}]",
-                })
-    return out, names
-
-
 def _noop_payload_warnings(yaml_text: str) -> list[dict[str, Any]]:
     """Warn about a ``cyops_utilities`` no_op step that carries parameters (message, content, record, ...).
 
@@ -2614,10 +2575,7 @@ def _h_compile_playbook_yaml(client, *, yaml_text) -> Any:
     wfs = compiled.get("workflows") or []
     out["collection"] = compiled.get("name")
     out["playbooks"] = [w.get("name") for w in wfs if isinstance(w, dict)]
-    param_warnings, param_names = _parameter_only_input_warnings(yaml_text)
-    kept = [e for e in out["errors"]
-            if not any(f"`vars.inputs.{n}` rewritten" in str(e.get("message")) for n in param_names)]
-    out["errors"] = kept + _noop_payload_warnings(yaml_text) + param_warnings
+    out["errors"] = out["errors"] + _noop_payload_warnings(yaml_text)
     warnings = [e for e in out["errors"] if e.get("severity") == "warning"]
     # A warning is not clean: say how many there are, so the note never contradicts errors[].
     warn_note = (
