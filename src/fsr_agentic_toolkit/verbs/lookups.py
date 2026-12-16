@@ -15,7 +15,13 @@ from typing import Any
 READ_VERBS: frozenset[str] = frozenset({
     "get", "search", "lookup", "list", "query", "check", "fetch", "retrieve", "find",
     "read", "describe", "show", "view", "enrich", "reputation", "whois", "count", "info",
+    # a model scoring its input (phishing-classifier predict) reads; training it does not (train is not here)
+    "predict", "classify",
 })
+#: Read verbs that may END a name instead of leading it: ioc_search, threat_intel_search, domain_lookup.
+_TRAILING_READ_VERBS: frozenset[str] = frozenset({"search", "lookup", "query"})
+#: Write words that are nouns when they follow a read verb's object: get_verdict_set (a set of verdicts).
+_NOUN_WHEN_LAST: frozenset[str] = frozenset({"set"})
 #: Any of these anywhere in the name makes it a write, even behind a read verb.
 WRITE_TOKENS: frozenset[str] = frozenset({
     "block", "unblock", "isolate", "unisolate", "quarantine", "release", "delete", "remove", "create",
@@ -69,13 +75,15 @@ def is_read_only_operation(name: str | None, *, annotation: str | None = None,
     # A protocol prefix names the transport, not the action: FortiManager's json_rpc_get is a GET.
     while len(toks) > 1 and toks[0] in _PROTOCOL_PREFIXES:
         toks = toks[1:]
-    if toks[0] not in READ_VERBS:
-        return False, f"name {name!r} does not start with a read verb"
+    trailing = toks[-1] in _TRAILING_READ_VERBS and len(toks) > 1
+    if toks[0] not in READ_VERBS and not trailing:
+        return False, f"name {name!r} does not start (or end) with a read verb"
     # The verb leads the name; the annotation (a Python-side label such as ip_reputation) only has to name no write action.
     for label, value in (("name", name), ("annotation", annotation)):
         words = _tokens(str(value or ""))
         bad = [t for i, t in enumerate(words)
-               if t in WRITE_TOKENS and not (i + 1 < len(words) and words[i + 1] in READ_NOUNS)]
+               if t in WRITE_TOKENS and not (i + 1 < len(words) and words[i + 1] in READ_NOUNS)
+               and not (t in _NOUN_WHEN_LAST and i == len(words) - 1 and i > 1)]
         if bad:
             return False, f"{label} {value!r} contains a write verb ({bad[0]})"
     return True, f"{name!r} starts with a read verb and names no write action"

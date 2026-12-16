@@ -80,3 +80,12 @@ def test_a_lookup_with_a_missing_required_input_is_refused_before_the_box():
                      {"connector": "fortigate-firewall", "operation": "get_blocked_ip"})
     assert "needs ['ip'] in params" in out["error"]["message"]
     assert conn.executed == []
+
+
+def test_read_names_seen_on_a_box_classify_as_reads_and_writes_stay_writes():
+    from fsr_agentic_toolkit.verbs.lookups import is_read_only_operation as ro
+    for name in ("ioc_search", "threat_intel_search", "get_verdict_set", "predict", "domain_lookup"):
+        assert ro(name)[0], name
+    for name in ("train", "set_verdict", "add_to_set", "block_ip_search", "delete_search", "run_search",
+                 "update_ioc_lookup", "submit_sample"):
+        assert not ro(name)[0], name

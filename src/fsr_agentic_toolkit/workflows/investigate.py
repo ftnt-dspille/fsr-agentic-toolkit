@@ -41,6 +41,44 @@ def _indicators(record: dict[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+_TEXT_FIELDS = ("description", "name", "sourcedata", "sourceData")
+_RX = {
+    "url": re.compile(r"\bhttps?://[^\s<>\"')\]]+", re.IGNORECASE),
+    "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+    "ip": re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"),
+    "hash": re.compile(r"\b(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{40}|[A-Fa-f0-9]{32})\b"),
+    "domain": re.compile(r"\b(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}\b"),
+}
+
+
+def _refang(text: str) -> str:
+    return (text.replace("hxxp", "http").replace("hXXp", "http").replace("[.]", ".").replace("(.)", ".")
+            .replace("[:]", ":").replace("[@]", "@"))
+
+
+def _text_indicators(record: dict[str, Any]) -> dict[str, list[str]]:
+    """Indicators written in the record's free text (description, name, source data), refanged. Analysts and
+    mail gateways put them there when no indicator field is filled."""
+    text = _refang(" ".join(str(record.get(f) or "") for f in _TEXT_FIELDS))
+    text = re.sub(r"<[^>]+>", " ", text)  # descriptions are often HTML
+    out: dict[str, list[str]] = {}
+    seen: set[str] = set()
+    for kind in ("url", "email", "ip", "hash", "domain"):
+        for m in _RX[kind].finditer(text):
+            v = m.group(0).rstrip(".,;:")
+            low = v.lower()
+            if kind == "domain" and (any(low in x for x in seen) or re.fullmatch(r"[\d.]+", v)):
+                continue  # part of a URL or email already taken, or an IP
+            if low not in seen:
+                seen.add(low)
+                out.setdefault(kind, []).append(v)
+    for u in out.get("url", []):  # the URL's host is a domain to look up too
+        host = re.sub(r"^https?://", "", u, flags=re.IGNORECASE).split("/")[0].split(":")[0]
+        if host and not re.fullmatch(r"[\d.]+", host) and host.lower() not in [d.lower() for d in out.get("domain", [])]:
+            out.setdefault("domain", []).append(host)
+    return out
+
+
 # Parameter names that carry an indicator of each kind: an operation that takes one of these can look the
 # indicator up. The name/title words below rank such operations above ones that only share a parameter.
 _INDICATOR_PARAMS: dict[str, frozenset[str]] = {
@@ -115,7 +153,15 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
     rev = run.evidence("record", iri, ", ".join(
         f"{k}={rec.get(k)}" for k in ("name", "severity", "status", "type") if rec.get(k)))
     inds = _indicators(rec)
+    from_text = {k: [v for v in vs if v not in inds.get(k, [])] for k, vs in _text_indicators(rec).items()}
+    from_text = {k: v for k, v in from_text.items() if v}
+    if from_text:
+        run.finding("indicators written in the record's text (not in indicator fields): " + "; ".join(
+            f"{k}: {', '.join(v)}" for k, v in from_text.items()), [rev], "medium")
+        for k, vs in from_text.items():
+            inds.setdefault(k, []).extend(vs)
     run.data["indicators"] = inds
+    run.data["indicators_from_text"] = from_text
     if not inds:
         run.finding("the record carries no indicator fields to enrich", [rev], "medium")
         run.unknown("no indicators: pivot to related records or the source system")
