@@ -3,16 +3,14 @@
 
 # Tools
 
-Every tool the MCP server can serve: 84 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
+Every tool the MCP server can serve: 86 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
 
 | Section | Tools |
 |---|---|
 | [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_playbook`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
-| [Everyday tools](#everyday-tools) | `list_modules`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `lint_widget`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
+| [Everyday tools](#everyday-tools) | `list_modules`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
 | [Building blocks](#building-blocks) | `validate_connector`, `scan_connector_code`, `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
-| [Optional group: dashboards](#optional-group-dashboards) | `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout` |
-| [Optional group: widgets](#optional-group-widgets) | `find_widgets`, `scaffold_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget` |
 
 ## Workflows
 
@@ -68,6 +66,7 @@ What this box has for a goal, in one call: each named module's real field names 
 | `goal` | string |  |
 | `modules` | array of string |  |
 | `fresh` | boolean | Skip the 2-minute cache (after you changed the box). |
+| `detail` | boolean | Add the evidence block behind each finding (default false: shorter). |
 
 
 ### `provision_module`
@@ -268,7 +267,7 @@ Describe one module's fields: name, title, type, required-ness, and the picklist
 **read**
 
 
-Fetch a single record by reference. module may be omitted when ref is a full IRI (/api/3/<module>/<uuid>). Pass summary=true or fields=[...] to keep the result small.
+Fetch a single record by reference. module may be omitted when ref is a full IRI (/api/3/<module>/<uuid>). Pass summary=true or fields=[...] to keep the result small. A record that no longer exists returns a NotFound error: to prove a record is gone, use find_records and read its total (0 means gone), not get_record.
 
 
 | Argument | Type | Description |
@@ -484,6 +483,7 @@ List installed + configured connectors with their versions and configurations. m
 |---|---|---|
 | `match` | any | Keep connectors whose name or label contains this text, or any of a list. |
 | `limit` | integer | Maximum number of records to return. |
+| `configs` | boolean | With a narrow match, also list each connector's saved configurations: name, which is the default, and non-secret settings (URL, username, verify_ssl). Secrets are never shown. |
 
 
 ### `healthcheck_connector`
@@ -529,6 +529,23 @@ Execute one connector operation. Tell the user what will change before a write (
 | `config` | string | Configuration UUID or display name; omit for the default config. |
 | `agent` | string | Optional: the automation agent's name or agentId to run on. Omit for the hub; a configuration that lives on an agent is detected from config alone. |
 | `fields` | array of string | Optional: keep only these keys on each record of the result's main list (e.g. log rows), so more records fit in one response. |
+
+
+### `render_jinja`
+
+**read**
+
+
+Try a playbook Jinja expression on real data before you put it in a step. Renders on the box's own Jinja engine, so filters and `vars.steps.<Step>.data...` behave as in a run. Get the data by running a READ-ONLY operation first (lookup_connector_operation records every successful result as a sample); then steps={'Search Events': {'sample': 'fortinet-fortisiem:search_events'}} uses it. Or pass the data yourself under steps (bare data or a full envelope). A path the data does not have comes back under `missing` with the keys that exist, so you fix it before publishing. list_samples=true lists what is recorded.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `template` | string | The Jinja text, e.g. '{{ vars.steps.Get_Release.data.body.tag_name }}'. |
+| `steps` | object | Step display name -> {'sample': 'connector:operation'}, a full envelope, or the bare data payload. |
+| `input` | object | Values for vars.input.params.<name>. |
+| `record` | object | A trigger record, for vars.input.records[0]. |
+| `list_samples` | boolean | List the recorded samples instead of rendering. |
 
 
 ### `find_pyfsr_method`
@@ -603,6 +620,7 @@ List recent playbook runs (live + historical, newest first). Scope to one playbo
 | Argument | Type | Description |
 |---|---|---|
 | `playbook` | string | Playbook name to scope to (optional). |
+| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `status` | any | Keep runs with this status (e.g. failed, finished, active), or a list. |
 | `compact` | boolean | Only id, name, status and times per run. |
@@ -621,6 +639,7 @@ Fetch one playbook run by its pk (the trailing id of a run's @id). wait=true blo
 |---|---|---|
 | `run_pk` | string | The run's primary key. |
 | `playbook` | string | Playbook name. Scope to one playbook by its display name. |
+| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `wait` | boolean | Block until the run finishes (default false). |
 | `since` | string | With playbook and wait: only runs newer than this (ISO timestamp). |
@@ -759,6 +778,7 @@ Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc
 |---|---|---|
 | `name` (required) | string | Schedule display name. |
 | `playbook` | string | Playbook name. Scope to one playbook by its display name. |
+| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `cron` (required) | string | 5-field cron: 'minute hour day_of_month month_of_year day_of_week'. |
 | `timezone` | string | IANA timezone for the cron (default UTC). |
@@ -957,6 +977,35 @@ The YAML shape of ONE step type: its accepted keys, with examples. For the input
 | `part` | integer | Page of a long step body (see parts/next). |
 
 
+### `find_widgets`
+
+**read**
+
+
+Search Content Hub for an existing widget before building one. The built-in dashboard widgets each bind to one module, so search for what the user wants (for example 'count', 'summary', 'timeline') and report what exists. Returns {widgets: [{name, label, version, description}], count}.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `query` | string | Search text (name or description). |
+| `limit` | integer | Max results (default 20). |
+
+
+### `scaffold_widget`
+
+**write**
+
+
+Start a new widget: writes a working, lint-clean single-module count widget into an empty directory (info.json, view and edit controllers and templates, a pure logic file, a jest test). It already follows the platform's patterns: version-digit controller names, the saved config carried through the edit modal, the platform filter builder. Change the logic and templates from there; call lint_widget after every change.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `directory` (required) | string | An empty or new directory, as an absolute path: a relative one resolves against this server's folder, which may not be yours. The result gives the absolute path. |
+| `name` (required) | string | camelCase widget name, e.g. 'openAlertCount'. |
+| `title` | string | Display title (default: the name). |
+
+
 ### `lint_widget`
 
 **read**
@@ -970,17 +1019,208 @@ Check a widget before it is installed: a widget folder (or the repo holding widg
 | `path` (required) | string | Widget folder, repo root, or .tgz. |
 
 
+### `bump_widget`
+
+**write**
+
+
+Raise a widget folder's version (patch, minor or major) and rename both controllers to match, in every file. Never edit a version or a controller name by hand: they must move together or the widget breaks on the box. deploy_widget does this by itself when the box already has the version; call this to choose a minor or major bump or to bump before a release.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `path` (required) | string | Widget folder (or the repo holding widget/). |
+| `part` | `patch` or `minor` or `major` | Default patch. |
+
+
+### `deploy_widget`
+
+**write (destructive with some arguments)**
+
+
+Install a widget on the appliance: pass a widget folder (it is packed first) or a .tgz. Runs lint_widget first and uploads nothing that has a lint error (the findings come back instead). Then uploads, publishes and waits until the new version is live. Ships executable code to the appliance and must never target a customer or demo box. With bump=none it can overwrite an installed version in place. Follow with verify_widget.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `path` (required) | string | Widget folder or .tgz on this machine. |
+| `replace` | boolean | Replace an existing same-version install (default true). |
+| `timeout` | number | Max seconds to wait for it to go live (default 60). |
+| `bump` | `auto` or `none` or `patch` or `minor` or `major` | auto (default): raise the patch version first when the box already has this version, so you never edit a version by hand. none: deploy as is. |
+
+
+### `place_widget`
+
+**write**
+
+
+Put an installed widget on a dashboard as a new row (the dashboard is created when it does not exist). Use it to see a widget in the real platform: it returns the dashboard and the placement's wid. config is read back: config_saved is false and config_missing names each key the box did not keep. A widget that counts records keeps its query in config.sources: a list of {module, query: {logic, filters: [{field, operator, value}]}}, one entry per module (the open-work count widget is configured this way); a top-level key the widget does not read leaves its tile empty. Open it, set the widget's settings, save, reload; then call read_dashboard_widget to confirm the settings persisted with the wid intact. Changes a dashboard: use a test dashboard on an experimental box.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `dashboard` (required) | string | Dashboard name. |
+| `widget` (required) | string | Widget name, e.g. 'openAlertCount'. |
+| `version` (required) | string | Installed version, e.g. '1.0.0'. |
+| `title` | string | Optional tile title. |
+| `config` | object | Optional initial config for the widget. |
+| `kind` | `dashboard` or `report` | Default dashboard. |
+
+
+### `read_dashboard_widget`
+
+**read**
+
+
+Read what a dashboard actually stored for a widget: its placements, each with config, whether the wid is still there and whether any settings are saved. This is the check that a settings save persisted (a save that drops the wid leaves only the wid or nothing).
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `dashboard` (required) | string | Dashboard name. |
+| `widget` (required) | string | Widget name. |
+
+
+### `verify_widget`
+
+**read**
+
+
+Read an installed widget back from the appliance: which versions exist, which are live (installed and not a draft), and its pages. Pass expect_version to check that the version you just deployed is the live one. With render=true it also opens the widget on its dashboard in a real browser and reports what the page shows and every error the widget caused: use it after every deploy, since a widget can pass lint, unit tests and an API count and still fail on the page. {ok, problems[], versions[], render?}.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `name` (required) | string | Widget name, e.g. 'multiModuleCount'. |
+| `render` | boolean | Also open the dashboard that holds it in a headless browser, logged in like a user: returns the page text, a screenshot path, and every console error and failed request the widget caused (from_widget). Needs the render extra and a username/password connection; place the widget first. |
+| `dashboard` | string | Dashboard name or uuid (default: the first that holds it). |
+| `width` | integer | Browser width in px (try 600 for a narrow tile). |
+| `edit` | boolean | With render: also open the widget's settings form and return its screenshot and text (closed and reverted, nothing saved). |
+| `expect_version` | string | Version that must be live. |
+
+
+### `widget_config_fields`
+
+**read**
+
+
+What a widget needs before it shows anything: the settings its edit form asks for (required ones listed), the pages it is built for (fits_here says if it can go on a dashboard), the dashboards where it is already configured, and one configured example. Call it for each widget before create_dashboard.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `widget` (required) | string | Widget name, e.g. recordDistribution. |
+| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
+
+
+### `list_dashboards`
+
+**read**
+
+
+List dashboards (or reports, kind=report): uuid, name, whether it is the default, and what kinds of tile each holds.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
+| `limit` | integer | Max items (default 100). |
+
+
+### `get_dashboard`
+
+**read**
+
+
+Read one dashboard or report by name or uuid as a text wireframe plus rows, columns and tiles with each tile's type, title and wid. Pass full=true for the stored config, which is the way to copy a built-in tile's settings (Card Count, Chart, ...) into a new tile.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `dashboard` (required) | string | Name or uuid. |
+| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
+| `full` | boolean | Include the stored config. |
+
+
+### `create_dashboard`
+
+**write (destructive with some arguments)**
+
+
+Create a dashboard (or report) from widget names and a layout: widgets + layout for one layout, or sections for rows with different layouts. Call it first with dry_run=true: it returns the text wireframe and needs, every tile that would show empty (missing required settings, with the fix) or is built for another page, and writes nothing; ready=true means the same call without dry_run will save. Without dry_run it still refuses such tiles and returns needs (created=false). replace=true rewrites an existing dashboard's rows in place. Returns the stored wireframe. tiles (copy whole tiles from other dashboards) and rows (raw rows of {type, config}) are the low-level forms.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `name` (required) | string |  |
+| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
+| `widgets` | array |  |
+| `layout` | `one-column` or `two-columns` or `three-columns` or `four-columns` or `narrow-left` or `narrow-right` or `split-left` or `split-right` | Row layout, as the layout editor's Structure buttons: equal columns (one to four), narrow-left 25/75, narrow-right 75/25, split-left/split-right (25/75, 75/25, narrow pane collapsible). Widgets fill columns left to right; extra widgets start a new row. |
+| `sections` | array of object | Rows with different layouts, top to bottom: [{layout, widgets}]. |
+| `dry_run` | boolean | Return the wireframe and needs; write nothing. |
+| `replace` | boolean | Rewrite the rows of an existing dashboard with this name. |
+| `allow_unconfigured` | boolean | Save even with tiles missing required settings (they show empty until someone configures them). |
+| `tiles` | array of object |  |
+| `rows` | array of object |  |
+
+
+### `update_dashboard`
+
+**write**
+
+
+Change a dashboard or report by actions applied to the stored record, so nothing it holds is lost: rename {name}; add_row {columns, index?}; remove_row {wid}; move_row {wid, index}; set_widget_config {wid, config} (merged into the tile's settings, its wid is kept, and read back as config_checks: config_missing names any key not kept; a count widget's query goes in config.sources); remove_widget {wid}. Take wids from get_dashboard. All actions are checked before anything is written.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `dashboard` (required) | string | Name or uuid. |
+| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
+| `actions` (required) | array of object |  |
+
+
+### `delete_dashboard`
+
+**destructive**
+
+
+Permanently delete a dashboard or report by name or uuid. Refuses the default one and an ambiguous name.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `dashboard` (required) | string | Name or uuid. |
+| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
+
+
+### `update_view_layout`
+
+**write**
+
+
+Change the layout of a module's detail or list template (the page an analyst sees for a record) by the same actions as update_dashboard (no rename): add_row {columns, index?}; remove_row {wid}; move_row {wid, index}; set_widget_config {wid, config} (merged into the tile's settings, its wid is kept, and read back as config_checks: config_missing names any key not kept; a count widget's query goes in config.sources); remove_widget {wid}. Template names repeat across modules and views, so give module and view ('detail' or 'list') or the template's uuid. Everything else in the template (action buttons, workspace) is kept. This changes what every analyst sees: use it on an experimental box and say what you changed.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `template` (required) | string | Template name or uuid. |
+| `module` | string | e.g. alerts |
+| `view` | `detail` or `list` |  |
+| `actions` (required) | array of object |  |
+
+
 ### `run_playbook`
 
 **write**
 
 
-Run an already-published playbook by name, and return its run pk and status. A manual playbook runs without a record, or on one record (record=<uuid>, module=<module>); a referenced playbook takes inputs={...}; an API-route playbook is called on its route with inputs as the body. A playbook triggered by a record change or a schedule is not started here (create or update a record, or use trigger_schedule_now). wait=true blocks until the run finishes.
+Run an already-published playbook by name, and return its run pk and status. Names are the way in: playbook=<name> with collection=<name> (a name in more than one collection must say which). A manual playbook runs without a record, or on one record (record=<uuid or /api/3/alerts/<uuid>>; module is read from the playbook's trigger when it names one); a referenced playbook takes inputs={...}; an API-route playbook is called on its route with inputs as the body. inputs are checked before the run: an undeclared name or a missing required one stops with the declared names, and a declared default is filled in. A playbook triggered by a record change or a schedule is not started here (create or update a record, or use trigger_schedule_now). wait=true blocks until the run finishes.
 
 
 | Argument | Type | Description |
 |---|---|---|
-| `playbook` (required) | string | Playbook name or uuid. |
+| `playbook` (required) | string | Playbook name (preferred) or uuid. |
+| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `record` | string | Record uuid or IRI, for a manual record action. |
 | `module` | string | Module of the record, when given as a uuid. |
 | `inputs` | object | Input values for a referenced playbook. A declared input reads as vars.input.params.<name> (the form every start path fills); vars.inputs.<name> is filled too. |
@@ -1172,211 +1412,4 @@ Run any shell command on the FortiSOAR appliance over SSH. Root-equivalent: reac
 |---|---|---|
 | `command` (required) | string | The shell command to run on the box. |
 | `timeout` | number | Seconds to wait for the command (default 120, max 1800). |
-
-
-## Optional group: dashboards
-
-Hidden unless `FSR_MCP_TOOL_GROUPS` includes `dashboards` (or `all`).
-
-### `list_dashboards`
-
-**read**
-
-
-List dashboards (or reports, kind=report): uuid, name, whether it is the default, and what kinds of tile each holds.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
-| `limit` | integer | Max items (default 100). |
-
-
-### `get_dashboard`
-
-**read**
-
-
-Read one dashboard or report by name or uuid as rows, columns and tiles with each tile's type, title and wid. Pass full=true for the stored config, which is the way to copy a built-in tile's settings (Card Count, Chart, ...) into a new tile.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `dashboard` (required) | string | Name or uuid. |
-| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
-| `full` | boolean | Include the stored config. |
-
-
-### `create_dashboard`
-
-**write**
-
-
-Create a dashboard (or report) with the tiles you name, each copied from an existing dashboard's tile. Give tiles: one entry per tile, {copy_from: the dashboard it is on, style: col-lg-6 for half width, row: a number to share a row with the other tiles that have that number}. Refuses a name that already exists. Rows (a full layout of {type, config} tiles) is the advanced form: copy a config with get_dashboard full=true.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `name` (required) | string |  |
-| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
-| `tiles` | array of object |  |
-| `rows` | array of object |  |
-
-
-### `update_dashboard`
-
-**write**
-
-
-Change a dashboard or report by actions applied to the stored record, so nothing it holds is lost: rename {name}; add_row {columns, index?}; remove_row {wid}; move_row {wid, index}; set_widget_config {wid, config} (merged into the tile's settings, its wid is kept, and read back as config_checks: config_missing names any key not kept; a count widget's query goes in config.sources); remove_widget {wid}. Take wids from get_dashboard. All actions are checked before anything is written.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `dashboard` (required) | string | Name or uuid. |
-| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
-| `actions` (required) | array of object |  |
-
-
-### `delete_dashboard`
-
-**destructive**
-
-
-Permanently delete a dashboard or report by name or uuid. Refuses the default one and an ambiguous name.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `dashboard` (required) | string | Name or uuid. |
-| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
-
-
-### `update_view_layout`
-
-**write**
-
-
-Change the layout of a module's detail or list template (the page an analyst sees for a record) by the same actions as update_dashboard (no rename): add_row {columns, index?}; remove_row {wid}; move_row {wid, index}; set_widget_config {wid, config} (merged into the tile's settings, its wid is kept, and read back as config_checks: config_missing names any key not kept; a count widget's query goes in config.sources); remove_widget {wid}. Template names repeat across modules and views, so give module and view ('detail' or 'list') or the template's uuid. Everything else in the template (action buttons, workspace) is kept. This changes what every analyst sees: use it on an experimental box and say what you changed.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `template` (required) | string | Template name or uuid. |
-| `module` | string | e.g. alerts |
-| `view` | `detail` or `list` |  |
-| `actions` (required) | array of object |  |
-
-
-## Optional group: widgets
-
-Hidden unless `FSR_MCP_TOOL_GROUPS` includes `widgets` (or `all`).
-
-### `find_widgets`
-
-**read**
-
-
-Search Content Hub for an existing widget before building one. The built-in dashboard widgets each bind to one module, so search for what the user wants (for example 'count', 'summary', 'timeline') and report what exists. Returns {widgets: [{name, label, version, description}], count}.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `query` | string | Search text (name or description). |
-| `limit` | integer | Max results (default 20). |
-
-
-### `scaffold_widget`
-
-**write**
-
-
-Start a new widget: writes a working, lint-clean single-module count widget into an empty directory (info.json, view and edit controllers and templates, a pure logic file, a jest test). It already follows the platform's patterns: version-digit controller names, the saved config carried through the edit modal, the platform filter builder. Change the logic and templates from there; call lint_widget after every change.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `directory` (required) | string | An empty or new directory, as an absolute path: a relative one resolves against this server's folder, which may not be yours. The result gives the absolute path. |
-| `name` (required) | string | camelCase widget name, e.g. 'openAlertCount'. |
-| `title` | string | Display title (default: the name). |
-
-
-### `bump_widget`
-
-**write**
-
-
-Raise a widget folder's version (patch, minor or major) and rename both controllers to match, in every file. Never edit a version or a controller name by hand: they must move together or the widget breaks on the box. deploy_widget does this by itself when the box already has the version; call this to choose a minor or major bump or to bump before a release.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `path` (required) | string | Widget folder (or the repo holding widget/). |
-| `part` | `patch` or `minor` or `major` | Default patch. |
-
-
-### `deploy_widget`
-
-**write (destructive with some arguments)**
-
-
-Install a widget on the appliance: pass a widget folder (it is packed first) or a .tgz. Runs lint_widget first and uploads nothing that has a lint error (the findings come back instead). Then uploads, publishes and waits until the new version is live. Ships executable code to the appliance and must never target a customer or demo box. With bump=none it can overwrite an installed version in place. Follow with verify_widget.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `path` (required) | string | Widget folder or .tgz on this machine. |
-| `replace` | boolean | Replace an existing same-version install (default true). |
-| `timeout` | number | Max seconds to wait for it to go live (default 60). |
-| `bump` | `auto` or `none` or `patch` or `minor` or `major` | auto (default): raise the patch version first when the box already has this version, so you never edit a version by hand. none: deploy as is. |
-
-
-### `place_widget`
-
-**write**
-
-
-Put an installed widget on a dashboard as a new row (the dashboard is created when it does not exist). Use it to see a widget in the real platform: it returns the dashboard and the placement's wid. config is read back: config_saved is false and config_missing names each key the box did not keep. A widget that counts records keeps its query in config.sources: a list of {module, query: {logic, filters: [{field, operator, value}]}}, one entry per module (the open-work count widget is configured this way); a top-level key the widget does not read leaves its tile empty. Open it, set the widget's settings, save, reload; then call read_dashboard_widget to confirm the settings persisted with the wid intact. Changes a dashboard: use a test dashboard on an experimental box.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `dashboard` (required) | string | Dashboard name. |
-| `widget` (required) | string | Widget name, e.g. 'openAlertCount'. |
-| `version` (required) | string | Installed version, e.g. '1.0.0'. |
-| `title` | string | Optional tile title. |
-| `config` | object | Optional initial config for the widget. |
-| `kind` | `dashboard` or `report` | Default dashboard. |
-
-
-### `read_dashboard_widget`
-
-**read**
-
-
-Read what a dashboard actually stored for a widget: its placements, each with config, whether the wid is still there and whether any settings are saved. This is the check that a settings save persisted (a save that drops the wid leaves only the wid or nothing).
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `dashboard` (required) | string | Dashboard name. |
-| `widget` (required) | string | Widget name. |
-
-
-### `verify_widget`
-
-**read**
-
-
-Read an installed widget back from the appliance: which versions exist, which are live (installed and not a draft), and its pages. Pass expect_version to check that the version you just deployed is the live one. With render=true it also opens the widget on its dashboard in a real browser and reports what the page shows and every error the widget caused: use it after every deploy, since a widget can pass lint, unit tests and an API count and still fail on the page. {ok, problems[], versions[], render?}.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `name` (required) | string | Widget name, e.g. 'multiModuleCount'. |
-| `render` | boolean | Also open the dashboard that holds it in a headless browser, logged in like a user: returns the page text, a screenshot path, and every console error and failed request the widget caused (from_widget). Needs the render extra and a username/password connection; place the widget first. |
-| `dashboard` | string | Dashboard name or uuid (default: the first that holds it). |
-| `width` | integer | Browser width in px (try 600 for a narrow tile). |
-| `edit` | boolean | With render: also open the widget's settings form and return its screenshot and text (closed and reverted, nothing saved). |
-| `expect_version` | string | Version that must be live. |
 

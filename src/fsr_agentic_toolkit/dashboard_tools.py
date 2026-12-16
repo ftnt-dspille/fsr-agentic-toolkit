@@ -4,8 +4,10 @@ The logic lives in pyfsr (``client.dashboards``, ``client.reporting``, ``client.
 ``pyfsr.layout.Layout``), where a dashboard, a report and a module's detail or list template are one
 tree of rows, columns and tiles. These tools only shape arguments and results for an agent.
 
-The tile configs the platform's own tiles use (Card Count, Chart, ...) are large and tuned, so there are
-no presets: read a tile that exists with ``get_dashboard`` (full) and reuse its config.
+The easy path for an agent: ``widget_config_fields`` (what a widget needs, where it may go, where it is
+already configured), then a dry run (wireframe plus every tile still missing a required
+setting) through ``create_dashboard`` with ``dry_run``, then the same call without it (refuses tiles that
+would show empty).
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ from typing import Any
 
 from pyfsr.layout import Layout
 
-from .filters import resolve_rows, resolve_set_widget_actions
+from .filters import resolve_rows, resolve_set_widget_actions, resolve_tile_config
 from .spec import ToolSpec, _obj
 
 _KINDS = {"dashboard": "dashboards", "report": "reporting"}
@@ -30,8 +32,71 @@ def _api(client, kind: str):
 
 def _summary(rec) -> dict[str, Any]:
     cfg = rec.config if isinstance(rec.config, dict) else {}
+    layout = Layout(cfg)
     return {"uuid": rec.uuid, "name": rec.displayName, "is_default": bool(getattr(rec, "isDefault", False)),
-            "rows": Layout(cfg).summary()}
+            "rows": layout.summary(), "wireframe": layout.wireframe()}
+
+
+LAYOUT_NAMES = ("one-column", "two-columns", "three-columns", "four-columns", "narrow-left", "narrow-right",
+                "split-left", "split-right")
+
+
+def _widget_entries(client, widgets: list[Any] | None) -> list[Any]:
+    """Widget entries with each given config's count queries resolved (picklist labels to IRIs)."""
+    out = []
+    for w in widgets or []:
+        if isinstance(w, dict) and isinstance(w.get("config"), dict):
+            w = {**w, "config": resolve_tile_config(client, w["config"])}
+        out.append(w)
+    return out
+
+
+def _sections(client, sections: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    if not sections:
+        return None
+    return [{"layout": s.get("layout"), "widgets": _widget_entries(client, s.get("widgets"))} for s in sections]
+
+
+def _needs(client, api, plan, name: str | None) -> list[dict[str, Any]]:
+    """Each flagged tile with what the agent needs to fix it: labels, and where a configured copy exists."""
+    out = []
+    for t in plan.needs_config:
+        head = t.type.rpartition("-")[0] or t.type
+        spec = client.widgets.config_fields(head)
+        labels = {f.name: f.label for f in spec.fields}
+        copies = sorted({c.record for c in api.configured_tiles(head, exclude=name) if c.record})
+        item: dict[str, Any] = {"row": t.row, "column": t.column, "type": t.type, "title": t.title}
+        if t.wrong_page:
+            item["problem"] = f"built for {', '.join(t.wrong_page)} only: pick another widget"
+        else:
+            item["missing"] = [{"name": k, "label": labels.get(k)} for k in t.missing]
+            item["fix"] = ("set config_from: true (copies a configured tile from " + ", ".join(copies[:3]) + ")"
+                           if copies else "give config with the missing settings (widget_config_fields lists them)")
+        out.append(item)
+    return out
+
+
+def _h_widget_config_fields(client, *, widget: str, kind: str = "dashboard") -> Any:
+    spec = client.widgets.config_fields(widget)
+    api = _api(client, kind)
+    copies = api.configured_tiles(widget)
+    page = {"dashboard": "Dashboard", "report": "Reports"}[kind]
+    return {"widget": widget, "version": spec.version, "pages": spec.pages,
+            "fits_here": not spec.pages or page in spec.pages,
+            "required": spec.required,
+            "fields": [{"name": f.name, "required": f.required, "control": f.control, "label": f.label} for f in spec.fields],
+            "configured_on": sorted({c.record for c in copies if c.record})[:10],
+            "example_config": copies[0].config if copies else None}
+
+
+def _h_plan_dashboard(client, *, widgets: list[Any] | None = None, layout: str = "two-columns",
+                      sections: list[dict[str, Any]] | None = None, name: str = "", kind: str = "dashboard") -> Any:
+    api = _api(client, kind)
+    plan = api.plan(_widget_entries(client, widgets), layout=layout, rows=_sections(client, sections), name=name or None)
+    needs = _needs(client, api, plan, name or None)
+    return {"ready": plan.ready, "wireframe": plan.wireframe, "needs": needs,
+            "next": "create_dashboard with the same arguments, without dry_run" if plan.ready else
+                    "fix each entry in needs (config_from or config, or another widget), then dry_run again"}
 
 
 def _h_list_dashboards(client, *, kind: str = "dashboard", limit: int = 100) -> Any:
@@ -78,11 +143,28 @@ def _tiles_as_rows(api, tiles: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-def _h_create_dashboard(client, *, name: str, rows: list[dict[str, Any]] | None = None, tiles: list[dict[str, Any]] | None = None,
-                        kind: str = "dashboard") -> Any:
+def _h_create_dashboard(client, *, name: str, widgets: list[Any] | None = None, layout: str = "two-columns",
+                        sections: list[dict[str, Any]] | None = None, replace: bool = False,
+                        allow_unconfigured: bool = False, dry_run: bool = False, rows: list[dict[str, Any]] | None = None,
+                        tiles: list[dict[str, Any]] | None = None, kind: str = "dashboard") -> Any:
     api = _api(client, kind)
+    if widgets or sections:
+        if rows or tiles:
+            raise ValueError("give widgets/sections, or rows/tiles, not both")
+        if dry_run:
+            return _h_plan_dashboard(client, widgets=widgets, layout=layout, sections=sections, name=name, kind=kind)
+        try:
+            rec = api.build(name, _widget_entries(client, widgets), layout=layout, rows=_sections(client, sections),
+                            if_exists="replace" if replace else "error", strict=not allow_unconfigured)
+        except ValueError as exc:
+            if "need settings" not in str(exc):
+                raise
+            plan = api.plan(_widget_entries(client, widgets), layout=layout, rows=_sections(client, sections), name=name)
+            return {"created": False, "name": name, "wireframe": plan.wireframe, "needs": _needs(client, api, plan, name),
+                    "next": "fix each entry in needs, then call create_dashboard again"}
+        return {**_summary(rec), "created": True}
     if not rows and not tiles:
-        raise ValueError("give tiles (the easy way: copy each tile from its own dashboard) or rows (a full layout)")
+        raise ValueError("give widgets (+ layout) or sections; rows and tiles are the low-level forms")
     # Typed rows: a picklist label in a tile's count query is saved as its IRI (refused when unknown, before any write).
     all_rows = resolve_rows(client, list(rows or [])) + (_tiles_as_rows(api, tiles) if tiles else [])
     return {**_summary(api.create(name, all_rows)), "created": True}
@@ -129,38 +211,72 @@ _ACTIONS = ("rename {name}; add_row {columns, index?}; remove_row {wid}; move_ro
             "config_checks: config_missing names any key not kept; a count widget's query goes in config.sources); "
             "remove_widget {wid}")
 
+_WIDGET_ENTRY = {"description": "A widget name (newest installed version), a built-in tile type, or "
+                                 "{widget, version?, title?, config?, config_from?}. config_from: true copies the settings "
+                                 "of a tile of that widget already configured on the box.",
+                 "anyOf": [{"type": "string"}, {"type": "object", "properties": {
+                     "widget": {"type": "string"}, "version": {"type": "string"}, "title": {"type": "string"},
+                     "config": {"type": "object"}, "config_from": {"type": ["boolean", "string"]}},
+                     "required": ["widget"]}]}
+_LAYOUT = {"type": "string", "enum": list(LAYOUT_NAMES),
+           "description": "Row layout, as the layout editor's Structure buttons: equal columns (one to four), "
+                          "narrow-left 25/75, narrow-right 75/25, split-left/split-right (25/75, 75/25, narrow pane "
+                          "collapsible). Widgets fill columns left to right; extra widgets start a new row."}
+_SECTIONS = {"type": "array", "description": "Rows with different layouts, top to bottom: [{layout, widgets}].",
+             "items": {"type": "object", "properties": {"layout": _LAYOUT, "widgets": {"type": "array", "items": _WIDGET_ENTRY}},
+                       "required": ["widgets"]}}
+
 DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        "widget_config_fields",
+        "What a widget needs before it shows anything: the settings its edit form asks for (required ones listed), "
+        "the pages it is built for (fits_here says if it can go on a dashboard), the dashboards where it is already "
+        "configured, and one configured example. Call it for each widget before create_dashboard.",
+        _obj({"widget": {"type": "string", "description": "Widget name, e.g. recordDistribution."}, "kind": _KIND},
+             ["widget"]),
+        _h_widget_config_fields,
+
+    ),
     ToolSpec(
         "list_dashboards",
         "List dashboards (or reports, kind=report): uuid, name, whether it is the default, and what kinds of tile "
         "each holds.",
         _obj({"kind": _KIND, "limit": {"type": "integer", "description": "Max items (default 100)."}}),
         _h_list_dashboards,
-        group="dashboards",
+
     ),
     ToolSpec(
         "get_dashboard",
-        "Read one dashboard or report by name or uuid as rows, columns and tiles with each tile's type, title and "
-        "wid. Pass full=true for the stored config, which is the way to copy a built-in tile's settings (Card "
+        "Read one dashboard or report by name or uuid as a text wireframe plus rows, columns and tiles with each "
+        "tile's type, title and wid. Pass full=true for the stored config, which is the way to copy a built-in tile's settings (Card "
         "Count, Chart, ...) into a new tile.",
         _obj({"dashboard": {"type": "string", "description": "Name or uuid."}, "kind": _KIND,
               "full": {"type": "boolean", "description": "Include the stored config."}}, ["dashboard"]),
         _h_get_dashboard,
-        group="dashboards",
+
     ),
     ToolSpec(
         "create_dashboard",
-        "Create a dashboard (or report) with the tiles you name, each copied from an existing dashboard's tile. Give "
-        "tiles: one entry per tile, {copy_from: the dashboard it is on, style: col-lg-6 for half width, row: a number "
-        "to share a row with the other tiles that have that number}. Refuses a name that already exists. Rows (a full "
-        "layout of {type, config} tiles) is the advanced form: copy a config with get_dashboard full=true.",
+        "Create a dashboard (or report) from widget names and a layout: widgets + layout for one layout, or sections "
+        "for rows with different layouts. Call it first with dry_run=true: it returns the text wireframe and needs, "
+        "every tile that would show empty (missing required settings, with the fix) or is built for another page, "
+        "and writes nothing; ready=true means the same call without dry_run will save. Without dry_run it still "
+        "refuses such tiles and returns needs (created=false). replace=true rewrites an "
+        "existing dashboard's rows in place. Returns the stored wireframe. tiles (copy whole tiles from other "
+        "dashboards) and rows (raw rows of {type, config}) are the low-level forms.",
         _obj({"name": {"type": "string"}, "kind": _KIND,
+              "widgets": {"type": "array", "items": _WIDGET_ENTRY}, "layout": _LAYOUT, "sections": _SECTIONS,
+              "dry_run": {"type": "boolean", "description": "Return the wireframe and needs; write nothing."},
+              "replace": {"type": "boolean", "description": "Rewrite the rows of an existing dashboard with this name."},
+              "allow_unconfigured": {"type": "boolean", "description": "Save even with tiles missing required "
+                                     "settings (they show empty until someone configures them)."},
               "tiles": {"type": "array", "items": _TILE_FROM},
               "rows": {"type": "array", "items": {"type": "object", "properties": {"columns": {"type": "array", "items": _COLUMN}}}}},
              ["name"]),
         _h_create_dashboard,
         mutating=True,
-        group="dashboards",
+        destructive_when=lambda args: args.get("replace") is True,  # rewrites an existing dashboard's rows
+
     ),
     ToolSpec(
         "update_dashboard",
@@ -171,7 +287,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
                                                       "required": ["action"]}}}, ["dashboard", "actions"]),
         _h_update_dashboard,
         mutating=True,
-        group="dashboards",
+
     ),
     ToolSpec(
         "delete_dashboard",
@@ -180,7 +296,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         _h_delete_dashboard,
         mutating=True,
         destructive=True,
-        group="dashboards",
+
     ),
     ToolSpec(
         "update_view_layout",
@@ -196,6 +312,6 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
                                                       "required": ["action"]}}}, ["template", "actions"]),
         _h_update_view_layout,
         mutating=True,  # same actions as update_dashboard, which is mutating only: a tile removal is a layout edit
-        group="dashboards",
+
     ),
 )

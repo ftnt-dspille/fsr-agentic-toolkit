@@ -226,7 +226,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _obj({"query": {"type": "string", "description": "Search text (name or description)."},
               "limit": {"type": "integer", "description": "Max results (default 20)."}}),
         _h_find_widgets,
-        group="widgets",
+
     ),
     ToolSpec(
         "scaffold_widget",
@@ -241,7 +241,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
              ["directory", "name"]),
         _h_scaffold_widget,
         mutating=True,  # writes files, so FSR_MCP_READONLY must block it
-        group="widgets",
+
     ),
     ToolSpec(
         "lint_widget",
@@ -265,7 +265,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
              ["path"]),
         _h_bump_widget,
         mutating=True,
-        group="widgets",
+
     ),
     ToolSpec(
         "deploy_widget",
@@ -286,7 +286,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         # auto (default) and patch/minor/major install a new version beside the old one; bump=none can replace
         # an installed version of the same number, so that call is destructive
         destructive_when=lambda args: args.get("bump") == "none" and args.get("replace", True) is True,
-        group="widgets",
+
     ),
     ToolSpec(
         "place_widget",
@@ -307,7 +307,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
              ["dashboard", "widget", "version"]),
         _h_place_widget,
         mutating=True,
-        group="widgets",
+
     ),
     ToolSpec(
         "read_dashboard_widget",
@@ -317,7 +317,7 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         _obj({"dashboard": {"type": "string", "description": "Dashboard name."},
               "widget": {"type": "string", "description": "Widget name."}}, ["dashboard", "widget"]),
         _h_read_dashboard_widget,
-        group="widgets",
+
     ),
     ToolSpec(
         "verify_widget",
@@ -339,6 +339,6 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
               "expect_version": {"type": "string", "description": "Version that must be live."}},
              ["name"]),
         _h_verify_widget,
-        group="widgets",
+
     ),
 )

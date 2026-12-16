@@ -7,7 +7,7 @@ from fsr_agentic_toolkit import skills_cmd as S
 
 EXPECTED = {"investigation", "box-onboarding", "connector-building", "connector-secrets",
             "debug-and-repair", "module-building", "playbook-authoring", "prove-the-work", "use-case-building",
-            "widget-building", "widget-angularjs", "widget-design"}
+            "widget-building", "widget-angularjs", "widget-design", "dashboard-building"}
 
 
 def test_every_skill_ships_with_a_description():

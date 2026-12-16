@@ -1,0 +1,68 @@
+---
+name: dashboard-building
+description: >-
+  Build or change a FortiSOAR dashboard (or report) from installed widgets: pick the
+  widgets, lay them out in rows, give each the settings it needs, and prove it renders.
+  Use when asked to make a dashboard, put widgets on one, rearrange one, or when a tile
+  shows empty or a template placeholder.
+---
+
+# Building a FortiSOAR dashboard
+
+The practice: a dashboard is rows of columns of tiles, and a tile shows nothing until it has
+the settings its widget's form requires. Find out what each widget needs before you place it,
+copy settings that already work on the box rather than inventing them, and dry-run until
+nothing is missing.
+
+## Layouts
+
+`layout` names a row structure, the same ones the layout editor's Structure buttons make:
+
+| layout | columns |
+| --- | --- |
+| `one-column`, `two-columns`, `three-columns`, `four-columns` | equal widths |
+| `narrow-left` / `narrow-right` | 25/75 and 75/25 |
+| `split-left` / `split-right` | 25/75 and 75/25, the narrow pane collapsible |
+
+Widgets fill a row's columns left to right, one per column; extra widgets start another row
+of the same layout. For rows with different layouts, pass `sections: [{layout, widgets}, ...]`
+top to bottom.
+
+## Steps
+
+1. **Look first.** `list_dashboards` for what exists (do not make a twin), and `find_widgets`
+   for the widgets installed. A dashboard that exists is changed with `create_dashboard`
+   `replace=true` (rewrites its rows) or `update_dashboard` (one tile at a time).
+2. **Ask each widget what it needs.** `widget_config_fields(widget=...)` for every widget you plan
+   to use. `fits_here: false` means it is built for another page (for example a record's View
+   Panel): pick another widget. `required` lists the settings it must have; `configured_on` names
+   dashboards where it is already set up, and `example_config` shows real values.
+3. **Dry run.** `create_dashboard(name, widgets or sections, layout, dry_run=true)`. It writes
+   nothing and returns the `wireframe` and `needs`: each tile that would show empty, what it is
+   missing, and the fix. Show the user the wireframe.
+4. **Fill what is missing.** Per the fix: `{"widget": ..., "config_from": true}` copies a configured
+   tile's settings (add `title` to rename it), or `config: {...}` with the required settings taken
+   from `example_config` or from the user. Dry-run again until `ready` is true.
+5. **Create.** The same call without `dry_run`. It refuses tiles that would show empty and returns
+   `needs` with `created: false` instead; fix and call again. The result's `wireframe` is the stored
+   layout: compare it with the dry run.
+6. **Prove it renders.** `verify_widget(name=..., render=true, dashboard=...)` for a custom widget
+   on it, or open the dashboard and check each tile shows data. A saved layout is not proof that a
+   tile shows anything.
+
+## Decisions and failures
+
+- `needs` has a `problem` (built for another page): no setting fixes that. Choose another widget.
+- No configured copy anywhere and the user cannot give values: say which settings are missing and
+  stop, or create with `allow_unconfigured=true` only if the user agrees to configure those tiles
+  in the UI themselves.
+- A widget with no required settings (`required: []`) needs no config.
+- The name exists: refused unless `replace=true`. Replacing rewrites every row: say so first.
+- Built-in tiles (`chart`, `cardCount`, ...) are not checked: copy one with `tiles: [{copy_from}]`
+  or read its config with `get_dashboard(full=true)`.
+
+## Never
+
+- Never place a widget without calling `widget_config_fields` for it first.
+- Never invent setting values; copy a working tile or ask.
+- Never call a dashboard done on the create response alone.

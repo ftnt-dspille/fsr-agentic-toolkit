@@ -130,7 +130,8 @@ def test_destructive_when_marks_only_the_risky_calls():
     # Creates, grants, publishes and resumes are mutating only; a tool is destructive-hinted on the calls
     # whose arguments say it overwrites, deletes or commits everything staged. Hint only: nothing is refused.
     per_call = {t.name: t.destructive_when for t in tools.list_tools() if t.destructive_when}
-    assert set(per_call) == {"install_connector", "deploy_widget", "provision_module", "setup_connector"}
+    assert set(per_call) == {"install_connector", "deploy_widget", "provision_module", "setup_connector", "create_dashboard"}
+    assert per_call["create_dashboard"]({"name": "d", "replace": True}) and not per_call["create_dashboard"]({"name": "d"})
     assert per_call["install_connector"]({"replace": True}) and per_call["install_connector"]({"on_existing_version": "allow"})
     assert not per_call["install_connector"]({"name": "virustotal"})
     assert per_call["deploy_widget"]({"path": "x", "bump": "none"}) and not per_call["deploy_widget"]({"path": "x"})
