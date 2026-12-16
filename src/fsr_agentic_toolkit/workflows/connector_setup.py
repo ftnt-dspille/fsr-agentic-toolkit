@@ -332,7 +332,7 @@ def _setup(run: WorkflowRun, redact: _Redactor, client: Any, connector: str, con
 
     # 5. required fields with no default; a field revealed by an onchange option is required only
     # when its controlling field is set to that option
-    given = {*fields, *resolved}
+    given = {*fields, *resolved, *secrets}  # a secret already refused above is not also "missing"
 
     def _active(name: str, f: dict) -> bool:
         rb = f.get("revealed_by")

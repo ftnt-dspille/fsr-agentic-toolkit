@@ -67,7 +67,7 @@ A clean connector returns `status: answered`, the finding "Connector passes the 
 
 - It does not run any operation, contact the service the connector wraps, or contact FortiSOAR.
 - It does not install or deploy. That is `install_connector`, which asks for approval because it runs code on the box.
-- It does not scaffold. `scaffold_connector` writes the skeleton. (A directory with no `info.json` currently suggests a `scaffold=` argument this tool does not take; use `scaffold_connector`.)
+- It does not scaffold. `scaffold_connector` writes the skeleton. (A directory with no `info.json` is answered with a pointer to `scaffold_connector`.)
 
 ### When to use it
 

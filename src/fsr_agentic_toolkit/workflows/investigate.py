@@ -49,6 +49,16 @@ _RX = {
     "hash": re.compile(r"\b(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{40}|[A-Fa-f0-9]{32})\b"),
     "domain": re.compile(r"\b(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}\b"),
 }
+#: A dotted name whose last label is not a two-letter country code or one of these is not taken as a domain:
+#: attack names ("MS.RDP.Brute.Force") and file names ("report.final") matched the pattern alone.
+_TLDS = frozenset(
+    "com net org edu gov mil int info biz name pro mobi xyz top site online app dev cloud tech shop club live "
+    "store work link click zip mov onion local lan corp internal".split())
+
+
+def _plausible_domain(name: str) -> bool:
+    tld = name.rsplit(".", 1)[-1].lower()
+    return len(tld) == 2 or tld in _TLDS
 
 
 def _refang(text: str) -> str:
@@ -67,7 +77,8 @@ def _text_indicators(record: dict[str, Any]) -> dict[str, list[str]]:
         for m in _RX[kind].finditer(text):
             v = m.group(0).rstrip(".,;:")
             low = v.lower()
-            if kind == "domain" and (any(low in x for x in seen) or re.fullmatch(r"[\d.]+", v)):
+            if kind == "domain" and (any(low in x for x in seen) or re.fullmatch(r"[\d.]+", v)
+                                     or not _plausible_domain(v)):
                 continue  # part of a URL or email already taken, or an IP
             if low not in seen:
                 seen.add(low)
@@ -155,6 +166,7 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
     inds = _indicators(rec)
     from_text = {k: [v for v in vs if v not in inds.get(k, [])] for k, vs in _text_indicators(rec).items()}
     from_text = {k: v for k, v in from_text.items() if v}
+    field_inds = {k: list(v) for k, v in inds.items()}  # what the indicator fields hold, before the text ones join
     if from_text:
         run.finding("indicators written in the record's text (not in indicator fields): " + "; ".join(
             f"{k}: {', '.join(v)}" for k, v in from_text.items()), [rev], "medium")
@@ -166,8 +178,9 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
         run.finding("the record carries no indicator fields to enrich", [rev], "medium")
         run.unknown("no indicators: pivot to related records or the source system")
         return run.result()
-    run.finding("indicators on the record: " + "; ".join(
-        f"{k}: {', '.join(v)}" for k, v in inds.items()), [rev], "high")
+    if field_inds:  # the text-derived ones are already in the finding above: say each indicator once
+        run.finding("indicators on the record: " + "; ".join(
+            f"{k}: {', '.join(v)}" for k, v in field_inds.items()), [rev], "high")
 
     candidates: dict[str, list[dict[str, Any]]] = {}
     pending = 0
@@ -188,7 +201,9 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
         if found:
             candidates[kind] = found
             for c in found[:3]:
-                how = "server marks it read-only" if c.get("read_only") else "a write"
+                ro = c.get("read_only")
+                how = ("server marks it read-only" if ro else "a write" if ro is False
+                       else "the server does not say whether it only reads: check its description")
                 run.next(f"call_registered_mcp_tool(server='{c['server']}', tool='{c['tool']}')",
                          f"registered MCP tool that can look up {kind} {values[0]} ({how})", 1)
         elif mcp_inventory is not None and not mcp_inventory:

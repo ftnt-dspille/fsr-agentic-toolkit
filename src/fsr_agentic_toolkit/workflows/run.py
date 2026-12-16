@@ -258,6 +258,12 @@ def _stop_at_open_gate(client: Any, sink: dict[str, Any]) -> Iterator[dict[str, 
             pass
 
 
+def _ran_order(step: Any) -> tuple[bool, str]:
+    """Sort key: the order a run's steps started in; a step that never started goes last."""
+    started = getattr(step, "start_time", None)
+    return (started is None, str(started or ""))
+
+
 def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None = None,
                  env: dict | None = None, record_uuid: str = "", module: str = "",
                  answers: dict | None = None, timeout: float = 120,
@@ -396,9 +402,11 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
                 "step", f"{target}/{s.name}",
                 f"{s.status}; {s.duration_ms}ms; {(s.result_preview or '')[:200]}")
         run.data["run"] = {"pk": res.pk, "task_id": res.task_id, "status": res.status,
+                           # in the order they ran (the box lists them by name); a step that never started goes last
                            "steps": [{"name": s.name, "status": s.status,
                                       "duration_ms": s.duration_ms,
-                                      "result": s.result_preview} for s in res.steps]}
+                                      "result": s.result_preview}
+                                     for s in sorted(res.steps, key=_ran_order)]}
         if res.succeeded:
             run.finding(f"{target!r} ran to completion ({len(res.steps)} step(s))", [rev], "high")
             values = _set_variable_values(client, res.pk, yaml_text)

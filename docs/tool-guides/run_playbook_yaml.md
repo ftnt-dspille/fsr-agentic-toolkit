@@ -80,7 +80,7 @@ A YAML that fails the gate returns `status: blocked`, one finding per error, and
 ### Reading the answer
 
 - `answered`: the run reached a terminal state and succeeded, with nothing suspicious. `partial`: it ran but failed, timed out, is waiting on a person, or finished green with something empty. `blocked`: nothing was run (gate failure, ambiguous playbook, missing record, publish refused).
-- `data.run.steps` is not in run order (the sample lists them alphabetically); read each step by `name` and `status`. A step that never ran shows `incipient`.
+- `data.run.steps` is in the order the steps started; a step that never ran (`incipient`) comes last.
 - `data.run.variables` holds what each `set_variable` step produced.
 - The step named in a failure finding is the one to open first; `data.diagnosis` repeats the debug result's top claims.
 

@@ -211,3 +211,20 @@ def test_every_workflow_tier_two_tool_is_advertised_as_a_write():
     for name, tier in WORKFLOW_TIERS.items():
         if tier >= 2 and name in REGISTRY:
             assert REGISTRY[name].mutating, f"{name} is tier {tier} but advertised as a read"
+
+
+def test_investigate_alert_text_indicators_skip_attack_names_and_are_said_once():
+    from fsr_agentic_toolkit.workflows.investigate import _text_indicators
+
+    got = _text_indicators({"description": "Signature MS.RDP.Brute.Force hit; C2 at evil.example.com and 203.0.113.9"})
+    assert got["domain"] == ["evil.example.com"] and got["ip"] == ["203.0.113.9"]
+
+
+def test_steps_are_listed_in_the_order_they_ran():
+    from types import SimpleNamespace as N
+
+    from fsr_agentic_toolkit.workflows.run import _ran_order
+
+    steps = [N(name="B", start_time="2026-01-01T00:00:02"), N(name="Never", start_time=None),
+             N(name="A", start_time="2026-01-01T00:00:01"), N(name="NoAttr")]
+    assert [s.name for s in sorted(steps, key=_ran_order)] == ["A", "B", "Never", "NoAttr"]
