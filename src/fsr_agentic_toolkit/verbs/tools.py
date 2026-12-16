@@ -1425,18 +1425,41 @@ def _playbook_in_collection(client, playbook, playbook_uuid, collection, *, stri
     return playbook, None
 
 
+def _run_rows(runs: Any) -> list:
+    runs = to_jsonable(runs)
+    if isinstance(runs, list):
+        return runs
+    if isinstance(runs, dict):
+        return runs.get("members") or runs.get("hydra:member") or []
+    return []
+
+
+def _runs_in_collection(client, collection: str, limit: int) -> list:
+    """The newest runs of every playbook in one collection (by its display name). A collection that does not
+    exist is an error, never an unscoped list: an unscoped list would show other playbooks' runs as this one's."""
+    cols = [c for c in client.workflow_collections.list() if (c.get("name") or "") == collection]
+    if not cols:
+        raise ValueError(f"no playbook collection named {collection!r}")
+    uuids = {str(c.get("uuid")) for c in cols}
+    rows: list = []
+    for col in uuids:
+        for pb in client.playbooks.list(collection=col, limit=200):
+            u = pb.get("uuid") if isinstance(pb, dict) else getattr(pb, "uuid", None)
+            if u:
+                rows.extend(_run_rows(client.playbooks.execution_history(playbook_uuid=str(u), limit=limit)))
+    rows.sort(key=lambda r: str(r.get("created") or r.get("modified") or "") if isinstance(r, dict) else "",
+              reverse=True)
+    return rows[:limit]
+
+
 def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False,
                           collection=None) -> Any:
-    playbook, playbook_uuid = _playbook_in_collection(client, playbook, playbook_uuid, collection)
-    scope = {"playbook_uuid": playbook_uuid} if playbook_uuid else {}
-    runs = to_jsonable(client.playbooks.execution_history(playbook=playbook, limit=limit, **scope))
-    rows = (
-        runs
-        if isinstance(runs, list)
-        else (runs.get("members") or runs.get("hydra:member") or [])
-        if isinstance(runs, dict)
-        else []
-    )
+    if collection and not playbook and not playbook_uuid:
+        rows = _runs_in_collection(client, collection, limit)
+    else:
+        playbook, playbook_uuid = _playbook_in_collection(client, playbook, playbook_uuid, collection)
+        scope = {"playbook_uuid": playbook_uuid} if playbook_uuid else {}
+        rows = _run_rows(client.playbooks.execution_history(playbook=playbook, limit=limit, **scope))
     if status:
         want = {str(x).lower() for x in ([status] if isinstance(status, str) else status)}
         rows = [r for r in rows if isinstance(r, dict) and str(r.get("status", "")).lower() in want]
@@ -3764,8 +3787,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _obj(
             {
                 "playbook": {"type": "string", "description": "Playbook name to scope to (optional)."},
-                "collection": {"type": "string", "description": "Collection name, to pick the playbook when its name "
-                               "is in more than one collection."},
+                "collection": {"type": "string", "description": "Collection name: with playbook, picks it when its name "
+                               "is in more than one collection; alone, lists the runs of every playbook in that collection "
+                               "(an unknown collection is an error)."},
                 "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
                 "status": {
                     "description": "Keep runs with this status (e.g. failed, finished, active), or a list.",

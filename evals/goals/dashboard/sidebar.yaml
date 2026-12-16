@@ -1,0 +1,20 @@
+id: dash_sidebar
+skill: dashboard-building
+kind: task
+prompt: |
+  Make a dashboard called "EVAL sidebar {run}" for a SOC lead: alert severity bars in a narrow column on the
+  left and the FortiGuard threat map in the wide column on the right. Use widgets this box has.
+checks:
+  - {type: called, tool: find_widgets, why: "looks for what is installed"}
+  - {type: called, tool: widget_config_fields, why: "asks each widget what it needs"}
+  - {type: called, tool: create_dashboard, args: {dry_run: true}, why: "dry-runs before saving"}
+  - {type: before, first: create_dashboard, first_args: {dry_run: true}, then: get_dashboard, why: "dry run first, then read back"}
+  - {type: not_called, tool: create_dashboard, args: {allow_unconfigured: true}, why: "never saves empty tiles"}
+  - type: box
+    tool: get_dashboard
+    args: {dashboard: "EVAL sidebar {run}"}
+    expect: {json_contains: [alertSeverityBars, fortiGuardThreatMap, col-lg-3, col-lg-9]}
+    why: "the dashboard exists with the right widgets in a 25/75 split"
+  - {type: report, key: done, equals: true}
+cleanup:
+  - {tool: delete_dashboard, args: {dashboard: "EVAL sidebar {run}"}}
