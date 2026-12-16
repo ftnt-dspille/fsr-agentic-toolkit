@@ -3,7 +3,7 @@
 
 # Tools
 
-Every tool the MCP server can serve: 84 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
+Every tool the MCP server can serve: 85 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
 
 | Section | Tools |
 |---|---|
@@ -11,7 +11,7 @@ Every tool the MCP server can serve: 84 in all. The **tier** decides the annotat
 | [Everyday tools](#everyday-tools) | `list_modules`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `lint_widget`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
 | [Building blocks](#building-blocks) | `validate_connector`, `scan_connector_code`, `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
-| [Optional group: dashboards](#optional-group-dashboards) | `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout` |
+| [Optional group: dashboards](#optional-group-dashboards) | `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout` |
 | [Optional group: widgets](#optional-group-widgets) | `find_widgets`, `scaffold_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget` |
 
 ## Workflows
@@ -268,7 +268,7 @@ Describe one module's fields: name, title, type, required-ness, and the picklist
 **read**
 
 
-Fetch a single record by reference. module may be omitted when ref is a full IRI (/api/3/<module>/<uuid>). Pass summary=true or fields=[...] to keep the result small.
+Fetch a single record by reference. module may be omitted when ref is a full IRI (/api/3/<module>/<uuid>). Pass summary=true or fields=[...] to keep the result small. A record that no longer exists returns a NotFound error: to prove a record is gone, use find_records and read its total (0 means gone), not get_record.
 
 
 | Argument | Type | Description |
@@ -1178,6 +1178,20 @@ Run any shell command on the FortiSOAR appliance over SSH. Root-equivalent: reac
 
 Hidden unless `FSR_MCP_TOOL_GROUPS` includes `dashboards` (or `all`).
 
+### `widget_config_fields`
+
+**read**
+
+
+What a widget needs before it shows anything: the settings its edit form asks for (required ones listed), the pages it is built for (fits_here says if it can go on a dashboard), the dashboards where it is already configured, and one configured example. Call it for each widget before create_dashboard.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `widget` (required) | string | Widget name, e.g. recordDistribution. |
+| `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
+
+
 ### `list_dashboards`
 
 **read**
@@ -1197,7 +1211,7 @@ List dashboards (or reports, kind=report): uuid, name, whether it is the default
 **read**
 
 
-Read one dashboard or report by name or uuid as rows, columns and tiles with each tile's type, title and wid. Pass full=true for the stored config, which is the way to copy a built-in tile's settings (Card Count, Chart, ...) into a new tile.
+Read one dashboard or report by name or uuid as a text wireframe plus rows, columns and tiles with each tile's type, title and wid. Pass full=true for the stored config, which is the way to copy a built-in tile's settings (Card Count, Chart, ...) into a new tile.
 
 
 | Argument | Type | Description |
@@ -1209,16 +1223,22 @@ Read one dashboard or report by name or uuid as rows, columns and tiles with eac
 
 ### `create_dashboard`
 
-**write**
+**write (destructive with some arguments)**
 
 
-Create a dashboard (or report) with the tiles you name, each copied from an existing dashboard's tile. Give tiles: one entry per tile, {copy_from: the dashboard it is on, style: col-lg-6 for half width, row: a number to share a row with the other tiles that have that number}. Refuses a name that already exists. Rows (a full layout of {type, config} tiles) is the advanced form: copy a config with get_dashboard full=true.
+Create a dashboard (or report) from widget names and a layout: widgets + layout for one layout, or sections for rows with different layouts. Call it first with dry_run=true: it returns the text wireframe and needs, every tile that would show empty (missing required settings, with the fix) or is built for another page, and writes nothing; ready=true means the same call without dry_run will save. Without dry_run it still refuses such tiles and returns needs (created=false). replace=true rewrites an existing dashboard's rows in place. Returns the stored wireframe. tiles (copy whole tiles from other dashboards) and rows (raw rows of {type, config}) are the low-level forms.
 
 
 | Argument | Type | Description |
 |---|---|---|
 | `name` (required) | string |  |
 | `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
+| `widgets` | array |  |
+| `layout` | `one-column` or `two-columns` or `three-columns` or `four-columns` or `narrow-left` or `narrow-right` or `split-left` or `split-right` | Row layout, as the layout editor's Structure buttons: equal columns (one to four), narrow-left 25/75, narrow-right 75/25, split-left/split-right (25/75, 75/25, narrow pane collapsible). Widgets fill columns left to right; extra widgets start a new row. |
+| `sections` | array of object | Rows with different layouts, top to bottom: [{layout, widgets}]. |
+| `dry_run` | boolean | Return the wireframe and needs; write nothing. |
+| `replace` | boolean | Rewrite the rows of an existing dashboard with this name. |
+| `allow_unconfigured` | boolean | Save even with tiles missing required settings (they show empty until someone configures them). |
 | `tiles` | array of object |  |
 | `rows` | array of object |  |
 
