@@ -113,8 +113,10 @@ after execution, check persistence and lateral movement).
   think: `add_comment(module=..., ref=..., text=<write-up>)`, the structured summary
   from reference.md (disposition, confidence, severity rationale, timeline,
   ATT&CK mapping, evidence, gaps, recommendations). Say in your answer that you
-  posted it and give the comment's reference. Skip the comment only when the
-  analyst asked for a read-only answer. The comment is how the work is seen: the
+  posted it and give the comment's reference. Skip the comment when the
+  analyst asked for a read-only answer, or said not to change the record ("do not change
+  the alert", "don't touch it"): a comment is a change to the record. Give the write-up in
+  your answer instead and say you did not post it. The comment is how the work is seen: the
   record's Comments and Audit Log are what the next analyst, a manager and an
   auditor read, not your chat.
 - Change a field with `update_record` only for what the analyst asked (for
