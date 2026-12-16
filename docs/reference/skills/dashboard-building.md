@@ -31,7 +31,10 @@ top to bottom.
 1. **Look first.** `list_dashboards` for what exists (do not make a twin), and `find_widgets`
    with `installed_only=true` for the widgets this box has (a catalogue-only widget cannot go on a
    dashboard until it is installed). A dashboard that exists is changed with `create_dashboard`
-   `replace=true` (rewrites its rows) or `update_dashboard` (one tile at a time).
+   `replace=true` (rewrites every row) or `update_dashboard` (one tile at a time). A dashboard you
+   did not create in this task is someone's work: dry-run the change, show the user the current
+   and the new wireframe, and replace it only after they say yes. Prefer `update_dashboard` when
+   only some tiles change.
 2. **Ask each widget what it needs.** `widget_config_fields(widget=...)` for every widget you plan
    to use. `fits_here: false` means it is built for another page (for example a record's View
    Panel): pick another widget. `required` lists the settings it must have; `configured_on` names
@@ -65,3 +68,7 @@ top to bottom.
 - Never place a widget without calling `widget_config_fields` for it first.
 - Never invent setting values; copy a working tile or ask.
 - Never call a dashboard done on the create response alone.
+- Never `replace=true` a dashboard you did not create in this task without the user's yes, even
+  when its current tiles look empty or unconfigured: you cannot see what they mean to someone.
+- Never stop at the create response: read the dashboard back (`get_dashboard`) and compare its
+  wireframe with the dry run.

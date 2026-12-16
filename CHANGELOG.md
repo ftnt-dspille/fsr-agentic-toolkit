@@ -7,6 +7,7 @@
 
 ## Unreleased
 
+- Skills, from eval run 2: `dashboard-building` never replaces a dashboard the agent did not create without the user's yes (an agent rewrote one because its tile "looked unconfigured") and always reads the result back; `investigation` treats "do not change the alert" as no comment either (an agent posted its write-up anyway).
 - `create_dashboard` with the low-level `rows`/`tiles` forms honours `dry_run` (it saved before) and refuses a custom widget whose `info.json` pages do not include this page (a View-Panel-only widget on a dashboard), as the `widgets` form does; `allow_unconfigured=true` overrides. Found by the agent evals.
 - `install_connector` by name alone takes the Content Hub version (it failed with "version must be numeric").
 - `connector-secrets` skill: never install a connector the user did not ask for to get past a missing one.
