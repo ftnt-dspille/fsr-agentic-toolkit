@@ -56,9 +56,6 @@ the tool annotations this server advertises. Environment policy:
 - `FSR_MCP_READONLY=1` drops every write.
 - `FSR_MCP_TOOL_TIMEOUT=<seconds>` caps every tool call (default 120; `0` disables); a timed-out call returns a `ToolTimeout` error instead of hanging the session.
 - `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` take comma-separated names.
-- `FSR_MCP_TOOL_GROUPS=dashboards,widgets` (or `all`) lists the dashboard and widget tools. They are
-  hidden by default, so an agent that does not build dashboards sees a shorter surface. A call to one
-  while hidden is refused with the switch that turns it on.
 - `FSR_MCP_TOOL_GROUPS=appliance` lists the appliance command tools, which run commands on the box over SSH:
   `run_read_command` (a fixed list of reads such as `csadm services --status`, `df -h` and log tails; read-only),
   `run_csadm_command` (any csadm command) and `run_any_command` (any shell command), both destructive-hinted. They need SSH key access: `FSR_SSH_HOST` (default: the host of `FSR_BASE_URL`), `FSR_SSH_PORT`,

@@ -235,7 +235,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         _obj({"widget": {"type": "string", "description": "Widget name, e.g. recordDistribution."}, "kind": _KIND},
              ["widget"]),
         _h_widget_config_fields,
-        group="dashboards",
+
     ),
     ToolSpec(
         "list_dashboards",
@@ -243,7 +243,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         "each holds.",
         _obj({"kind": _KIND, "limit": {"type": "integer", "description": "Max items (default 100)."}}),
         _h_list_dashboards,
-        group="dashboards",
+
     ),
     ToolSpec(
         "get_dashboard",
@@ -253,7 +253,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         _obj({"dashboard": {"type": "string", "description": "Name or uuid."}, "kind": _KIND,
               "full": {"type": "boolean", "description": "Include the stored config."}}, ["dashboard"]),
         _h_get_dashboard,
-        group="dashboards",
+
     ),
     ToolSpec(
         "create_dashboard",
@@ -276,7 +276,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         _h_create_dashboard,
         mutating=True,
         destructive_when=lambda args: args.get("replace") is True,  # rewrites an existing dashboard's rows
-        group="dashboards",
+
     ),
     ToolSpec(
         "update_dashboard",
@@ -287,7 +287,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
                                                       "required": ["action"]}}}, ["dashboard", "actions"]),
         _h_update_dashboard,
         mutating=True,
-        group="dashboards",
+
     ),
     ToolSpec(
         "delete_dashboard",
@@ -296,7 +296,7 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         _h_delete_dashboard,
         mutating=True,
         destructive=True,
-        group="dashboards",
+
     ),
     ToolSpec(
         "update_view_layout",
@@ -312,6 +312,6 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
                                                       "required": ["action"]}}}, ["template", "actions"]),
         _h_update_view_layout,
         mutating=True,  # same actions as update_dashboard, which is mutating only: a tile removal is a layout edit
-        group="dashboards",
+
     ),
 )

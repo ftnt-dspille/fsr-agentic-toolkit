@@ -56,7 +56,7 @@ class ToolSpec:
     #: (a rename, a fixed mode flag, a default). An alias with no entry passes its arguments through.
     legacy_args: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = field(default_factory=dict)
     #: An optional group, hidden unless the operator enables it (FSR_MCP_TOOL_GROUPS=<group> or all):
-    #: the dashboard and widget tools. None means always listed.
+    #: the appliance command tools. None means always listed.
     group: str | None = None
     #: Per former name: a function that reshapes this tool's result into the former tool's result (the
     #: evidence a former tool returned at top level, nested under data here). Errors pass through unchanged.

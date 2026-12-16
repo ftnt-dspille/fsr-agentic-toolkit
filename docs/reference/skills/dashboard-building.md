@@ -10,8 +10,7 @@
 The practice: a dashboard is rows of columns of tiles, and a tile shows nothing until it has
 the settings its widget's form requires. Find out what each widget needs before you place it,
 copy settings that already work on the box rather than inventing them, and dry-run until
-nothing is missing. These tools are in two optional groups: if one is refused as disabled, the
-server needs `FSR_MCP_TOOL_GROUPS=dashboards,widgets` (or `all`).
+nothing is missing.
 
 ## Layouts
 
