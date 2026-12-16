@@ -17,6 +17,7 @@ from fsr_agentic_toolkit.dashboard_tools import (
     _h_list_dashboards,
     _h_update_dashboard,
     _h_update_view_layout,
+    _h_widget_config_fields,
 )
 from fsr_agentic_toolkit.verbs import tools
 from fsr_agentic_toolkit.widget_tools import _h_place_widget, _h_read_dashboard_widget
@@ -79,7 +80,24 @@ def make_client(dash=(), reports=(), templates=()):
     router.put = lambda path, data=None: pick(path).put(path, data)
     router.delete = lambda path: pick(path).delete(path)
     router.dashboards, router.reporting, router.view_templates = DashboardsAPI(router), ReportingAPI(router), ViewTemplatesAPI(router)
+    router.widgets = FakeWidgets()
     return router
+
+
+class FakeWidgets:
+    """Installed widgets and what their edit forms require (pyfsr's client.widgets)."""
+
+    FORMS = {"gauge": (["resource"], ["Dashboard"]), "panelOnly": ([], ["View Panel"]), "cards": ([], ["Dashboard"])}
+
+    def list(self, installed=None, name=None):
+        from pyfsr.models import WidgetRecord
+        return [WidgetRecord.model_validate({"name": n, "version": "1.0.0", "installed": True}) for n in self.FORMS]
+
+    def config_fields(self, name, version=None):
+        from pyfsr.models import WidgetConfigField, WidgetConfigSpec
+        req, pages = self.FORMS[name]
+        return WidgetConfigSpec(widget=name, version="1.0.0", pages=pages,
+                                fields=[WidgetConfigField(name=k, required=True, label="Data Source") for k in req])
 
 
 COLS = [{"style": "col-lg-6", "widgets": [{"type": "cardCount", "config": {"title": "Open"}}]}]
@@ -216,10 +234,49 @@ def test_create_dashboard_tiles_without_a_row_number_get_a_row_each_and_bad_inpu
         _h_create_dashboard(c, name="Bad", tiles=[{"style": "col-lg-6"}])
     with pytest.raises(ValueError, match="has no tile"):
         _tiles_check(c)
-    with pytest.raises(ValueError, match="tiles .* or rows"):
+    with pytest.raises(ValueError, match="give widgets .* or sections"):
         _h_create_dashboard(c, name="Nothing")
 
 
 def _tiles_check(c):
     c.boxes[0].store["e"] = {"uuid": "e", "displayName": "Blank", "config": {"rows": []}}
     return _h_create_dashboard(c, name="Empty", tiles=[{"copy_from": "Blank"}])
+
+
+GAUGE_DASH = {"uuid": "g1", "displayName": "Ops", "config": {"rows": [{"columns": [{"style": "col-lg-12", "widgets": [
+    {"type": "gauge-1.0.0", "config": {"wid": "w1", "resource": "alerts", "title": "Load"}}]}]}]}}
+
+
+def test_widget_config_fields_says_what_is_required_and_where_a_copy_lives():
+    out = _h_widget_config_fields(make_client(dash=[GAUGE_DASH]), widget="gauge")
+    assert out["required"] == ["resource"] and out["fits_here"] and out["configured_on"] == ["Ops"]
+    assert out["example_config"]["resource"] == "alerts"
+    assert not _h_widget_config_fields(make_client(), widget="panelOnly")["fits_here"]
+
+
+def test_dry_run_then_create_from_widget_names_and_a_layout():
+    c = make_client(dash=[GAUGE_DASH])
+    plan = _h_create_dashboard(c, name="Wall", widgets=["gauge", "cards", "panelOnly"], layout="three-columns", dry_run=True)
+    assert not plan["ready"] and "4/12" in plan["wireframe"]
+    by_type = {n["type"]: n for n in plan["needs"]}
+    assert by_type["gauge-1.0.0"]["missing"] == [{"name": "resource", "label": "Data Source"}]
+    assert "config_from" in by_type["gauge-1.0.0"]["fix"] and "Ops" in by_type["gauge-1.0.0"]["fix"]
+    assert "View Panel" in by_type["panelOnly-1.0.0"]["problem"]
+
+    refused = _h_create_dashboard(c, name="Wall", widgets=["gauge", "cards"], layout="two-columns")
+    assert refused["created"] is False and refused["needs"][0]["type"] == "gauge-1.0.0"
+    assert _h_list_dashboards(c)["count"] == 1  # nothing saved
+
+    made = _h_create_dashboard(c, name="Wall", sections=[
+        {"layout": "split-right", "widgets": [{"widget": "gauge", "config_from": True}, "cards"]}])
+    assert made["created"] and "3/12 >>" in made["wireframe"]
+    tile = made["rows"][0]["columns"][0]["tiles"][0]
+    assert tile["type"] == "gauge-1.0.0" and tile["title"] == "Load"
+
+    again = _h_create_dashboard(c, name="Wall", widgets=["cards"], layout="one-column", replace=True)
+    assert again["created"] and again["uuid"] == made["uuid"] and "12/12" in again["wireframe"]
+
+
+def test_create_dashboard_replace_is_destructive_only_when_asked():
+    spec = {t.name: t for t in tools.enabled_tools()}["create_dashboard"]
+    assert spec.destructive_when({"replace": True}) and not spec.destructive_when({})
