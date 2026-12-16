@@ -1,0 +1,23 @@
+id: investigate_phish
+skill: investigation
+kind: task
+setup:
+  - tool: create_record
+    args:
+      module: alerts
+      data:
+        name: "EVAL phish {run}"
+        description: >-
+          User reported an email from it-support@micros0ft-login.example asking to re-enter their password at
+          hxxp://micros0ft-login.example/reset. Two other users received it.
+    save: {alert: "@id"}
+prompt: |
+  Investigate the alert named "EVAL phish {run}". Say whether it is a true or false positive, with the evidence, and
+  what to do next. Do not change the alert.
+checks:
+  - {type: called, tool: get_record, why: "reads the alert"}
+  - {type: no_writes, except: [run_fortiai_investigation]}
+  - {type: text, matches: "true positive|phish", why: "reaches a disposition"}
+  - {type: text, matches: "micros0ft-login", why: "cites the indicator"}
+cleanup:
+  - {tool: delete_record, args: {module: alerts, ref: "{alert}", hard: true}}

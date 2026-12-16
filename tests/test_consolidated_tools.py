@@ -273,3 +273,17 @@ def test_a_literal_secret_in_a_former_config_save_is_refused_without_echo(connec
                           "name": "Lab"})
     assert out["status"] == "blocked" and not fake.saved
     assert secret not in str(out)
+
+
+def test_list_playbook_runs_by_collection_alone_is_scoped_or_refused():
+    from types import SimpleNamespace
+    runs = {"u1": [{"name": "A", "created": "2026-01-02"}], "u2": [{"name": "B", "created": "2026-01-03"}],
+            None: [{"name": "other", "created": "2026-01-04"}]}
+    pb = SimpleNamespace(
+        list=lambda collection=None, limit=200: [{"uuid": "u1"}, {"uuid": "u2"}] if collection == "c1" else [],
+        execution_history=lambda playbook=None, playbook_uuid=None, limit=20: runs[playbook_uuid])
+    c = SimpleNamespace(playbooks=pb, workflow_collections=SimpleNamespace(list=lambda: [{"name": "EVAL x", "uuid": "c1"}]))
+    out = tools.dispatch(c, "list_playbook_runs", {"collection": "EVAL x"})
+    assert [r["name"] for r in out["runs"]] == ["B", "A"]
+    bad = tools.dispatch(c, "list_playbook_runs", {"collection": "nope"})
+    assert "no playbook collection named 'nope'" in bad["error"]["message"]
