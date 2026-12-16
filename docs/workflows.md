@@ -4,8 +4,9 @@
 
 | Workflow | Tier | What it returns |
 |---|---|---|
-| `survey_box` | read | Module fields and picklists, read access (and the fix if access is broken), matching connectors |
-| `debug_playbook_run` | read | Why a playbook did or did not run: the failing step, its error, step args that don't render, the defined-vs-run diff, and the trigger or schedule check when no run has started since |
+| `survey_box` | read | Module fields and picklists, read access (and the fix if access is broken), matching connectors, and the box's playbook log level |
+| `debug_playbook_run` | read | Why a playbook did or did not run: the failing step, its error, step args that don't render, the defined-vs-run diff, and the trigger or schedule check when no run has started since. A failed run with no step error names the box's log setting when that is why the error is missing |
+| `set_playbook_log_config` | write (approval) | Turns on DEBUG logging for failed runs (`failed_runs`, the default) so their step errors are kept; `debug` and `allow_playbook_override` only when named; reads the setting back |
 | `repair_playbook` | read | Mechanical fixes applied to a playbook's YAML and re-validated; the rest listed |
 | `build_playbook` | read | Facts to write the playbook from, or a checked playbook plus the next calls |
 | `build_connector` | read | Scaffold and statically validate a connector directory; blocking issues plus the next call (deploy is a separate pyfsr call) |

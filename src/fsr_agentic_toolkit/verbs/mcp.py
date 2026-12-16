@@ -308,6 +308,7 @@ only when no workflow fits.
 - A playbook run misbehaved -> debug_playbook_run (playbook name or run pk; record=<uuid> or schedule=<name>
   when no run has started since: it checks the trigger), then get_playbook_yaml (the published playbook's
   YAML), then repair_playbook with the debug result id and that YAML, then publish_playbook.
+- A failed run shows no step error -> debug_playbook_run says whether the box keeps step logs; set_playbook_log_config(failed_runs=true) keeps them (rerun the playbook after it).
 - Count, group or find duplicates -> find_records (where, count_only=true, group_by=<field>, duplicates_only=true).
 - A record's history -> record_timeline (source: history, activity or comments).
 - Picklist values or an item's IRI -> picklists (no name lists them; name lists values; name + value resolves).

@@ -15,6 +15,7 @@ from typing import Any
 from fsr_playbooks.mcp_server import _shared
 from fsr_playbooks.run_failure import failure_of
 
+from .log_config import diagnose_into, run_has_no_step_text
 from .result import WorkflowResult, WorkflowRun
 from .run_view import (
     classify_error,
@@ -527,13 +528,20 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
                         [ev] + ([step_ev] if step_ev else []), "high")
             _add_fix(run, failing_step, template, [ev] + ([step_ev] if step_ev else []))
             break
+    # A failed run with no step error or output: the box may not be storing step logs (workflow_log_config).
+    # The settings are read only now, and only for this case (never on a run that already has a cause).
+    hidden = False
+    if kind == "failed" and not error and connector_route is None and not bad and run_has_no_step_text(steps):
+        name = resolved.get("playbook") or raw.get("playbook_name") or (
+            None if (pk.isdigit() or _UUID.fullmatch(playbook_or_id or "")) else playbook_or_id)
+        hidden = diagnose_into(run, _shared._live_client(), playbook=name, yaml_text=yaml_text, run_ev=run_ev)
     for h in raw.get("hints") or []:
         run.finding(str(h), [run_ev], "medium")
 
-    if kind == "failed" and not failing_step and not bad and connector_route is None:
+    if kind == "failed" and not failing_step and not bad and connector_route is None and not hidden:
         run.unknown("neither the run record nor a Jinja re-render names a cause: the run failed without "
                     "naming a step, so the cause is inside a connector operation or the platform")
-    if run._findings and connector_route is None and kind == "failed":
+    if run._findings and connector_route is None and kind == "failed" and not hidden:
         run.next(f"repair_playbook(follow_up='{run.id}')",
                  "edit the step(s) named above, then verify", 3)
     return run.result()
