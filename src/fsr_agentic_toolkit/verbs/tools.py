@@ -240,7 +240,7 @@ def _slim_field(f: Any) -> Any:
     Dropped: ``required: false`` (a row with no ``required`` key is optional), a null ``picklist_name``, an empty
     ``picklist_values``, a ``title`` that is just the name spelled out, and a ``form_type`` that restates ``type``.
     Kept when they say something: ``form_type`` datetime/richtext/textarea/email/file/lookup..., ``required: true``,
-    a picklist's name and values, a title that differs from the name.
+    a picklist's name and values (they replace its ``type: picklists``), a title that differs from the name.
     """
     if not isinstance(f, dict):
         return f
@@ -255,6 +255,8 @@ def _slim_field(f: Any) -> Any:
             continue
         if k == "form_type" and (v in _PLAIN_FORM_TYPES or v is None):
             continue
+        if k == "type" and v == "picklists" and f.get("picklist_name"):
+            continue  # picklist_name + picklist_values already say it
         out[k] = v
     return out
 

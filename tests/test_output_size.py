@@ -24,7 +24,7 @@ def test_describe_module_rows_drop_what_every_row_repeats():
     assert rows["ip"] == {"name": "ip", "type": "string"}
     assert rows["name"] == {"name": "name", "title": "Alert name", "type": "string", "required": True}
     assert rows["seen"] == {"name": "seen", "type": "integer", "form_type": "datetime"}
-    assert rows["sev"]["picklist_values"] == ["Low", "High"] and "form_type" not in rows["sev"]
+    assert rows["sev"] == {"name": "sev", "title": "Severity", "picklist_name": "Severity", "picklist_values": ["Low", "High"]}
 
 
 def test_wire_json_is_compact_and_the_transport_uses_it():
