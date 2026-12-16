@@ -39,10 +39,25 @@ def test_the_three_tools_are_registered_with_the_right_tiers():
     assert d.destructive_when({"bump": "none"}) and not d.destructive_when({"bump": "auto"})
 
 
-def test_find_widgets_returns_compact_rows():
+def test_find_widgets_returns_compact_rows_marked_installed_or_not():
     out = tools.dispatch(client(), "find_widgets", {"query": "count"})
     assert out["count"] == 1 and out["widgets"] == [
-        {"name": "w1", "label": "W One", "version": "1.0.0", "description": "d"}]
+        {"name": "w1", "label": "W One", "version": "1.0.0", "description": "d", "installed": False}]
+    assert "installed_only" in out["note"]
+
+
+def test_find_widgets_marks_the_installed_version_and_pages():
+    c = client([rec("w1", "1.0.0"), rec("w1", "1.2.0", pages=["Dashboard"]), rec("w1", "2.0.0", draft=True)])
+    row = tools.dispatch(c, "find_widgets", {})["widgets"][0]
+    assert row["installed"] is True and row["installed_version"] == "1.2.0" and row["pages"] == ["Dashboard"]
+
+
+def test_find_widgets_installed_only_lists_the_box_not_the_catalogue():
+    c = client([rec("gauge", "1.0.0", pages=["Dashboard"]), rec("cards", "1.0.0"),
+                rec("old", "1.0.0", installed=False)])
+    out = tools.dispatch(c, "find_widgets", {"installed_only": True, "query": "GA"})
+    assert out["widgets"] == [{"name": "gauge", "title": "Gauge", "version": "1.0.0", "installed": True,
+                               "pages": ["Dashboard"]}]
 
 
 def test_deploy_with_bump_none_runs_and_reports_live(tmp_path):

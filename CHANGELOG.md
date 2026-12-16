@@ -7,6 +7,7 @@
 
 ## Unreleased
 
+- `find_widgets` marks each Content Hub row `installed` (with `installed_version` and `pages`) and takes `installed_only=true` to list what the box has. It used to return catalogue rows only, so an agent building a dashboard picked widgets the box did not have; the `dashboard-building` skill now starts from `installed_only=true`.
 - Dashboards from widget names: `create_dashboard` takes `widgets` + `layout` (the layout editor's row structures: one to four equal columns, narrow-left/right 25/75, split-left/right with a collapsible narrow pane) or `sections` for mixed rows. `dry_run=true` returns a text `wireframe` and `needs`: every tile that would show empty (missing required settings, with the fix: `config_from` names dashboards with a configured copy) or that is built for another page. Without `dry_run` it refuses such tiles (`allow_unconfigured=true` overrides); `replace=true` rewrites an existing dashboard's rows (destructive-hinted). `get_dashboard` and `create_dashboard` return the `wireframe`.
 - New tool `widget_config_fields`: a widget's edit-form settings (required ones), the pages it is built for (`fits_here`), the dashboards where it is configured and one example config.
 - The dashboard and widget tools are listed by default (82 tools); only the appliance command tools stay behind `FSR_MCP_TOOL_GROUPS=appliance`. `FSR_MCP_TOOL_GROUPS=dashboards,widgets` is no longer needed.
