@@ -10,7 +10,7 @@
 - Dashboards from widget names: `create_dashboard` takes `widgets` + `layout` (the layout editor's row structures: one to four equal columns, narrow-left/right 25/75, split-left/right with a collapsible narrow pane) or `sections` for mixed rows. `dry_run=true` returns a text `wireframe` and `needs`: every tile that would show empty (missing required settings, with the fix: `config_from` names dashboards with a configured copy) or that is built for another page. Without `dry_run` it refuses such tiles (`allow_unconfigured=true` overrides); `replace=true` rewrites an existing dashboard's rows (destructive-hinted). `get_dashboard` and `create_dashboard` return the `wireframe`.
 - New tool `widget_config_fields`: a widget's edit-form settings (required ones), the pages it is built for (`fits_here`), the dashboards where it is configured and one example config.
 - New skill `dashboard-building`: look, ask each widget what it needs, dry-run, fill, create, prove it renders.
-- Needs pyfsr with `dashboards.build`/`plan`/`configured_tiles` and `widgets.config_fields` (pyfsr PR #98); the pyfsr floor is raised at that release.
+- Needs pyfsr 0.38.15 (`dashboards.build`/`plan`/`configured_tiles`, `widgets.config_fields`); the floor is raised to it.
 
 - The `widget-design` skill description says when to use it in plain "Use when" form (no quoted phrases), so the FortiAgent skill scan no longer raises `quality.description_trigger`.
 
