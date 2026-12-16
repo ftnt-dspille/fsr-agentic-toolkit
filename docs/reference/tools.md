@@ -3,12 +3,12 @@
 
 # Tools
 
-Every tool the MCP server can serve: 85 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
+Every tool the MCP server can serve: 86 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
 
 | Section | Tools |
 |---|---|
 | [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_playbook`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
-| [Everyday tools](#everyday-tools) | `list_modules`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
+| [Everyday tools](#everyday-tools) | `list_modules`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
 | [Building blocks](#building-blocks) | `validate_connector`, `scan_connector_code`, `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
 
@@ -66,6 +66,7 @@ What this box has for a goal, in one call: each named module's real field names 
 | `goal` | string |  |
 | `modules` | array of string |  |
 | `fresh` | boolean | Skip the 2-minute cache (after you changed the box). |
+| `detail` | boolean | Add the evidence block behind each finding (default false: shorter). |
 
 
 ### `provision_module`
@@ -482,6 +483,7 @@ List installed + configured connectors with their versions and configurations. m
 |---|---|---|
 | `match` | any | Keep connectors whose name or label contains this text, or any of a list. |
 | `limit` | integer | Maximum number of records to return. |
+| `configs` | boolean | With a narrow match, also list each connector's saved configurations: name, which is the default, and non-secret settings (URL, username, verify_ssl). Secrets are never shown. |
 
 
 ### `healthcheck_connector`
@@ -527,6 +529,23 @@ Execute one connector operation. Tell the user what will change before a write (
 | `config` | string | Configuration UUID or display name; omit for the default config. |
 | `agent` | string | Optional: the automation agent's name or agentId to run on. Omit for the hub; a configuration that lives on an agent is detected from config alone. |
 | `fields` | array of string | Optional: keep only these keys on each record of the result's main list (e.g. log rows), so more records fit in one response. |
+
+
+### `render_jinja`
+
+**read**
+
+
+Try a playbook Jinja expression on real data before you put it in a step. Renders on the box's own Jinja engine, so filters and `vars.steps.<Step>.data...` behave as in a run. Get the data by running a READ-ONLY operation first (lookup_connector_operation records every successful result as a sample); then steps={'Search Events': {'sample': 'fortinet-fortisiem:search_events'}} uses it. Or pass the data yourself under steps (bare data or a full envelope). A path the data does not have comes back under `missing` with the keys that exist, so you fix it before publishing. list_samples=true lists what is recorded.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `template` | string | The Jinja text, e.g. '{{ vars.steps.Get_Release.data.body.tag_name }}'. |
+| `steps` | object | Step display name -> {'sample': 'connector:operation'}, a full envelope, or the bare data payload. |
+| `input` | object | Values for vars.input.params.<name>. |
+| `record` | object | A trigger record, for vars.input.records[0]. |
+| `list_samples` | boolean | List the recorded samples instead of rendering. |
 
 
 ### `find_pyfsr_method`
@@ -601,6 +620,7 @@ List recent playbook runs (live + historical, newest first). Scope to one playbo
 | Argument | Type | Description |
 |---|---|---|
 | `playbook` | string | Playbook name to scope to (optional). |
+| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `status` | any | Keep runs with this status (e.g. failed, finished, active), or a list. |
 | `compact` | boolean | Only id, name, status and times per run. |
@@ -619,6 +639,7 @@ Fetch one playbook run by its pk (the trailing id of a run's @id). wait=true blo
 |---|---|---|
 | `run_pk` | string | The run's primary key. |
 | `playbook` | string | Playbook name. Scope to one playbook by its display name. |
+| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `wait` | boolean | Block until the run finishes (default false). |
 | `since` | string | With playbook and wait: only runs newer than this (ISO timestamp). |
@@ -757,6 +778,7 @@ Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc
 |---|---|---|
 | `name` (required) | string | Schedule display name. |
 | `playbook` | string | Playbook name. Scope to one playbook by its display name. |
+| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `cron` (required) | string | 5-field cron: 'minute hour day_of_month month_of_year day_of_week'. |
 | `timezone` | string | IANA timezone for the cron (default UTC). |
@@ -1192,12 +1214,13 @@ Change the layout of a module's detail or list template (the page an analyst see
 **write**
 
 
-Run an already-published playbook by name, and return its run pk and status. A manual playbook runs without a record, or on one record (record=<uuid>, module=<module>); a referenced playbook takes inputs={...}; an API-route playbook is called on its route with inputs as the body. A playbook triggered by a record change or a schedule is not started here (create or update a record, or use trigger_schedule_now). wait=true blocks until the run finishes.
+Run an already-published playbook by name, and return its run pk and status. Names are the way in: playbook=<name> with collection=<name> (a name in more than one collection must say which). A manual playbook runs without a record, or on one record (record=<uuid or /api/3/alerts/<uuid>>; module is read from the playbook's trigger when it names one); a referenced playbook takes inputs={...}; an API-route playbook is called on its route with inputs as the body. inputs are checked before the run: an undeclared name or a missing required one stops with the declared names, and a declared default is filled in. A playbook triggered by a record change or a schedule is not started here (create or update a record, or use trigger_schedule_now). wait=true blocks until the run finishes.
 
 
 | Argument | Type | Description |
 |---|---|---|
-| `playbook` (required) | string | Playbook name or uuid. |
+| `playbook` (required) | string | Playbook name (preferred) or uuid. |
+| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `record` | string | Record uuid or IRI, for a manual record action. |
 | `module` | string | Module of the record, when given as a uuid. |
 | `inputs` | object | Input values for a referenced playbook. A declared input reads as vars.input.params.<name> (the form every start path fills); vars.inputs.<name> is filled too. |

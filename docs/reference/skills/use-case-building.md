@@ -25,6 +25,8 @@ cannot tell you.
    `check_only=true`, then the same call without it after the user agrees. Publish takes minutes; let it finish.
 4. **Connectors.** For each one the plan needs: `list_connectors`, then
    `healthcheck_connector`. Missing or failing: follow `connector-secrets` (references only).
+   **No connector exists for the product** (any non-Fortinet product, or one we have not built):
+   use `generic-http` for its API or `ssh-v2` for a shell. See `no-connector.md` in `playbook-authoring`. Do not report the use case as impossible.
 5. **Playbook.** Follow `playbook-authoring`: `build_playbook(goal, yaml_text, modules)` until
    it is ready, then `publish_playbook`. Use `overwrite_changed=true` only when the user agrees
    to discard UI edits the YAML lacks.
