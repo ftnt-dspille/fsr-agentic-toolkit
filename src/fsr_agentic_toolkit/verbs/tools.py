@@ -107,6 +107,45 @@ _ENTITY_UUID = {
 # --------------------------------------------------------------------------- handlers
 
 
+def _h_delete_playbook_collection(client, *, collection: str, hard: bool = False) -> Any:
+    """Delete one playbook collection by exact name or uuid, with every playbook in it."""
+    rows = [c for c in client.workflow_collections.list() if collection in (c.name, c.uuid)]
+    if not rows:
+        raise ValueError(f"no playbook collection named {collection!r}")
+    if len(rows) > 1:
+        raise ValueError(f"{len(rows)} collections are named {collection!r}; pass the uuid: "
+                         + ", ".join(str(c.uuid) for c in rows))
+    col = rows[0]
+    client.workflow_collections.delete(col.uuid, hard=hard)
+    gone = not client.workflow_collections.exists(col.uuid, show_deleted=hard)
+    return {"deleted": gone, "name": col.name, "uuid": col.uuid,
+            "where": "removed for good" if hard else "in the recycle bin (restorable)"}
+
+
+def _h_list_roles(client, *, match: str | None = None, module: str | None = None) -> Any:
+    """Roles on the box (name, description), optionally filtered by name; with ``module``, each role's rights on it."""
+    roles = client.roles.list()
+    if match:
+        roles = [r for r in roles if match.lower() in str(r.name or "").lower()]
+    rows: list[dict[str, Any]] = []
+    for r in roles:
+        row: dict[str, Any] = {"name": r.name}
+        if r.description:
+            row["description"] = str(r.description)[:120]
+        if module:
+            mod = module.strip("/").split("/")[-1]
+            rights: set[str] = set()
+            for p in client.roles.module_permissions(r.uuid):
+                d = to_jsonable(p)
+                m = d.get("module")
+                if (m.get("type") if isinstance(m, dict) else str(m or "").strip("/").split("/")[-1]) == mod:
+                    rights |= {k[3:].lower() for k in ("canCreate", "canRead", "canUpdate", "canDelete", "canExecute")
+                               if d.get(k)}
+            row["rights"] = sorted(rights)
+        rows.append(row)
+    return {"roles": rows, "count": len(rows)}
+
+
 def _h_list_modules(client) -> Any:
     """List modules as ``name`` (what to show a human) + ``type`` (the API id).
 
@@ -3219,6 +3258,14 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _h_list_modules,
     ),
     ToolSpec(
+        "list_roles",
+        "List the box's roles (name, description). Use before granting a module to roles: grant only roles that "
+        "exist, and ask when the one the user named does not. match= filters by name; module= adds each role's "
+        "rights (create/read/update/delete) on that module.",
+        _obj({"match": {"type": "string"}, "module": {"type": "string"}}),
+        _h_list_roles,
+    ),
+    ToolSpec(
         "describe_module",
         "Describe one module's fields: name, title, type, required-ness, and the picklist a "
         "field binds to. Use before creating/updating records to know the field shape. A big module "
@@ -4276,6 +4323,16 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _h_compile_playbook_yaml,
     ),
     ToolSpec(
+        "delete_playbook_collection",
+        "Delete a playbook collection and every playbook in it, by exact name or uuid. Goes to the recycle bin "
+        "unless hard=true. Only for a collection you created in this task, or with the user's yes.",
+        _obj({"collection": {"type": "string", "description": "Exact name or uuid."},
+              "hard": {"type": "boolean", "description": "Skip the recycle bin (default false)."}}, ["collection"]),
+        _h_delete_playbook_collection,
+        mutating=True,
+        destructive=True,
+    ),
+    ToolSpec(
         "publish_playbook",
         "Compile playbook YAML and deploy it to the appliance as a named, visible "
         "collection (create-or-update in place, uuid-ownership pre-flight). Fails "
@@ -4997,6 +5054,41 @@ def _narrow_hint(tool: str | None, cap: int) -> str:
     )
 
 
+def _empty(v: Any) -> bool:
+    return v is None or v == "" or v == [] or v == {}
+
+
+def _trim_wide_object(result: dict[str, Any], cap: int, tool: str) -> dict[str, Any] | None:
+    """A wide record (get_record on a 200-field alert) cut by whole fields, not mid-text: empty fields go first, then
+    the largest values, and the answer names every field it left out so the agent can ask for them by name."""
+    keep = {k: v for k, v in result.items() if not _empty(v)}
+    dropped_empty = [k for k in result if k not in keep]
+    omitted: list[str] = []
+
+    def marked(d: dict[str, Any]) -> dict[str, Any]:
+        if not omitted and not dropped_empty:
+            return d
+        note: dict[str, Any] = {"tool": tool}
+        if omitted:
+            note["omitted_fields"] = omitted
+            note["hint"] = (f"{len(omitted)} non-empty field(s) left out to fit the size cap; call {tool} again with "
+                            f"fields=[...] naming the ones you need")
+        if dropped_empty:
+            note["empty_fields_hidden"] = len(dropped_empty)
+        return {**d, "_truncated": note}
+
+    by_size = sorted(keep, key=lambda k: _serialized_len(keep[k]) or 0, reverse=True)
+    for k in by_size:
+        trial = marked(keep)
+        if (_serialized_len(trial) or cap + 1) <= cap:
+            return trial
+        if len(keep) <= 1:
+            return None
+        keep = {kk: vv for kk, vv in keep.items() if kk != k}
+        omitted.append(k)
+    return None
+
+
 def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
     """Bound a tool result's serialized size for the agent transport.
 
@@ -5107,6 +5199,11 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
             fits, trial = _try_nested(m)
         if fits:
             return trial
+
+    if isinstance(result, dict) and _single_list_key(result) is None:
+        wide = _trim_wide_object(result, cap, tool)
+        if wide is not None:
+            return wide
 
     text = json.dumps(result, indent=2, default=str)
 
@@ -5263,6 +5360,14 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     offset = None
     if not spec.mutating and "offset" not in (spec.input_schema.get("properties") or {}):
         offset = args.pop("offset", None)
+        if offset and "limit" in (spec.input_schema.get("properties") or {}):
+            # The skip happens on what the handler fetched: fetch through offset+limit, or offset past the
+            # handler's own limit returns an empty page while more exist (list_dashboards limit=10 offset=30).
+            import inspect
+            default = inspect.signature(spec.handler).parameters.get("limit")
+            base = args.get("limit", default.default if default is not None else None)
+            if isinstance(base, int):
+                args["limit"] = base + int(offset)
     try:
         result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
         if offset:

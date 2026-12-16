@@ -75,3 +75,17 @@ def test_indicators_written_in_the_description_are_found_and_refanged():
     assert got["url"] == ["http://micros0ft-login.example/reset"]
     assert got["ip"] == ["203.0.113.9"] and got["hash"] == ["d41d8cd98f00b204e9800998ecf8427e"]
     assert got["domain"] == ["micros0ft-login.example"]
+
+
+def test_result_store_orders_writes_across_processes_and_a_clock_step_back(tmp_path, monkeypatch):
+    import time as _t
+
+    from fsr_agentic_toolkit.workflows import result as r
+    a, b = r.FileResultStore(tmp_path, keep=2), r.FileResultStore(tmp_path, keep=2)  # two writers, own counters
+    mk = lambda i: r.WorkflowResult.model_validate({**r.WorkflowRun("w").result().model_dump(), "id": f"id{i}"})
+    a.put(mk(1))
+    b.put(mk(2))
+    monkeypatch.setattr(_t, "time_ns", lambda: 1)  # the wall clock stepped back far
+    a.put(mk(3))
+    left = sorted(p.stem for p in tmp_path.glob("*.json"))
+    assert left == ["id2", "id3"], left  # the newest two survive; id3 is not taken as the oldest
