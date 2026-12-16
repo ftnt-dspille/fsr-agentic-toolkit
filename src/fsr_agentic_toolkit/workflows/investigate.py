@@ -51,9 +51,7 @@ _RX = {
 }
 #: A dotted name whose last label is not a two-letter country code or one of these is not taken as a domain:
 #: attack names ("MS.RDP.Brute.Force") and file names ("report.final") matched the pattern alone.
-_TLDS = frozenset(
-    "com net org edu gov mil int info biz name pro mobi xyz top site online app dev cloud tech shop club live "
-    "store work link click zip mov onion local lan corp internal".split())
+_TLDS = frozenset({"com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "name", "pro", "mobi", "xyz", "top", "site", "online", "app", "dev", "cloud", "tech", "shop", "club", "live", "store", "work", "link", "click", "zip", "mov", "onion", "local", "lan", "corp", "internal"})
 
 
 def _plausible_domain(name: str) -> bool:

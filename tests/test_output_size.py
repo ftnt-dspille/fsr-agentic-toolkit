@@ -112,7 +112,7 @@ def test_debug_data_states_each_fact_once():
     err = "CS-WF-8: division by zero"
     data = {
         "pb_execution": "7", "playbook": None, "run_status": "failed",
-        "steps": [{"name": "Calc", "status": "failed", "error": err, "output": "{'Error message': '%s'}" % err},
+        "steps": [{"name": "Calc", "status": "failed", "error": err, "output": f"{{'Error message': '{err}'}}"},
                   {"name": "Start", "status": "finished",
                    "output": "{'debug': True, 'task_id': 'abc', 'force_debug': True}"}],
         "resolved": {"playbook": "P", "chosen": "latest failed run", "run_status": "failed"},

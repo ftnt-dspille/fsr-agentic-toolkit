@@ -144,9 +144,9 @@ def _first_sentence(text: str, limit: int = 150, name: str = "") -> str:
 
 def glance_page() -> str:
     lines = [HEADER, "# Tools at a glance\n",
-             "One line per tool. Each name links to its full entry in the [detailed reference](tools.md): every "
+             ("One line per tool. Each name links to its full entry in the [detailed reference](tools.md): every "
              "argument, former names and the whole description. Some tools also have a guide that says what they "
-             "read, what comes back and how to read it.\n"]
+             "read, what comes back and how to read it.\n")]
     for title, note, tools in _sections():
         lines += [f"## {title}\n", note + "\n", "| Tool | What it does | Tier |", "|---|---|---|"]
         for t in tools:
@@ -192,10 +192,10 @@ def matrix_page() -> str:
             if m.group(1) not in known:
                 stale.setdefault(skill, set()).add(m.group(1))
     lines = [HEADER, "# Skills and the tools they recommend\n",
-             "Which tools each skill points the agent at, counted from the skill's own text (its `SKILL.md` and "
+             ("Which tools each skill points the agent at, counted from the skill's own text (its `SKILL.md` and "
              "reference files), and the reverse. Use it to check that a skill recommends the tool you would want, "
              "and that no tool is left out. The reasons behind each skill's choices are in the "
-             "[skill notes](../skill-notes/index.md).\n", "## By skill\n", "| Skill | Tools it names (mentions) |", "|---|---|"]
+             "[skill notes](../skill-notes/index.md).\n"), "## By skill\n", "| Skill | Tools it names (mentions) |", "|---|---|"]
     for skill, counts in uses.items():
         row = ", ".join(f"`{t}` ({n})" for t, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
         lines.append(f"| [{skill}](skills/{skill}.md) | {row or '(none)'} |")
@@ -205,11 +205,11 @@ def matrix_page() -> str:
             lines.append(f"| `{t.name}` | " + ", ".join(f"[{s}](skills/{s}.md)" for s in by_tool[t.name]) + " |")
     unnamed = [t.name for t in _TOOLS if t.name not in by_tool]
     lines += ["", "## Tools no skill names\n",
-              "These are served to the agent but no skill tells it when to use them. Each is either self-explanatory "
-              "from its description, or a gap in a skill.\n", ", ".join(f"`{n}`" for n in unnamed) or "(none)", ""]
+              ("These are served to the agent but no skill tells it when to use them. Each is either self-explanatory "
+              "from its description, or a gap in a skill.\n"), ", ".join(f"`{n}`" for n in unnamed) or "(none)", ""]
     lines += ["## Tool-like names in a skill that are not tools\n",
-              "A name written as a call in a skill (`name(...)`) that is not in the tool list. It may be a pyfsr "
-              "method, a Jinja function or an example, or it may be a stale reference to a renamed tool.\n"]
+              ("A name written as a call in a skill (`name(...)`) that is not in the tool list. It may be a pyfsr "
+              "method, a Jinja function or an example, or it may be a stale reference to a renamed tool.\n")]
     if stale:
         lines += ["| Skill | Names |", "|---|---|"]
         lines += [f"| {k} | " + ", ".join(f"`{n}`" for n in sorted(v)) + " |" for k, v in sorted(stale.items())]
