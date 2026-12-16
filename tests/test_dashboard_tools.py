@@ -289,4 +289,12 @@ def test_the_low_level_rows_form_honours_dry_run_and_the_page_check():
     assert "View Panel" in refused["needs"][0]["problem"] and _h_list_dashboards(c)["count"] == 0
 
     forced = _h_create_dashboard(c, name="Low", rows=rows, allow_unconfigured=True)
-    assert forced["created"] is True
+    assert forced["created"] is False and forced["needs"][0]["type"] == "panelOnly-1.0.0"
+
+
+def test_allow_unconfigured_never_places_a_widget_built_for_another_page():
+    c = make_client()
+    out = _h_create_dashboard(c, name="W", widgets=["panelOnly", "cards"], layout="two-columns", allow_unconfigured=True)
+    assert out["created"] is False and "another page" in out["next"] and _h_list_dashboards(c)["count"] == 0
+    ok = _h_create_dashboard(c, name="W", widgets=["gauge", "cards"], layout="two-columns", allow_unconfigured=True)
+    assert ok["created"] is True  # a missing setting is still overridable
