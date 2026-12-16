@@ -71,7 +71,7 @@ class _YamlClient:
         uuid = "c1"
         name = "EVAL"
 
-    class workflow_collections:  # noqa: N801 - a namespace standing in for the client's API
+    class workflow_collections:
         @staticmethod
         def list():
             return [_YamlClient._Coll()]

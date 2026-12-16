@@ -297,4 +297,23 @@ def test_allow_unconfigured_never_places_a_widget_built_for_another_page():
     out = _h_create_dashboard(c, name="W", widgets=["panelOnly", "cards"], layout="two-columns", allow_unconfigured=True)
     assert out["created"] is False and "another page" in out["next"] and _h_list_dashboards(c)["count"] == 0
     ok = _h_create_dashboard(c, name="W", widgets=["gauge", "cards"], layout="two-columns", allow_unconfigured=True)
-    assert ok["created"] is True  # a missing setting is still overridable
+    assert ok["created"] is True, ok  # a missing setting is still overridable
+
+
+def test_replace_of_a_dashboard_this_session_did_not_make_needs_the_current_wireframe():
+    from fsr_agentic_toolkit import dashboard_tools as d
+    c = make_client()
+    made = _h_create_dashboard(c, name="Theirs", widgets=["cards"], layout="one-column")
+    d._MADE.discard(made["uuid"])  # as if someone else made it
+    refused = _h_create_dashboard(c, name="Theirs", widgets=["cards", "cards"], layout="two-columns", replace=True)
+    assert refused["created"] is False and "expect_wireframe" in refused["next"]
+    assert _h_get_dashboard(c, dashboard="Theirs")["wireframe"] == made["wireframe"]  # untouched
+    dry = _h_create_dashboard(c, name="Theirs", widgets=["cards", "cards"], layout="two-columns", replace=True,
+                              dry_run=True)
+    assert dry["current_wireframe"] == made["wireframe"]
+    wrong = _h_create_dashboard(c, name="Theirs", widgets=["cards", "cards"], layout="two-columns", replace=True,
+                                expect_wireframe="+ nothing +")
+    assert wrong["created"] is False
+    ok = _h_create_dashboard(c, name="Theirs", widgets=["cards", "cards"], layout="two-columns", replace=True,
+                             expect_wireframe=dry["current_wireframe"])
+    assert ok["created"] is True, ok

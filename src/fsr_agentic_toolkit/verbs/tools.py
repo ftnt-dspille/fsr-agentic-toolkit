@@ -244,7 +244,7 @@ def _slim_field(f: Any) -> Any:
     """
     if not isinstance(f, dict):
         return f
-    squash = lambda t: re.sub(r"[^a-z0-9]", "", str(t).lower())  # noqa: E731
+    squash = lambda t: re.sub(r"[^a-z0-9]", "", str(t).lower())
     out = {}
     for k, v in f.items():
         if k == "required" and not v:

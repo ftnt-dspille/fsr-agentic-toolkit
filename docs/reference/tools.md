@@ -652,7 +652,7 @@ List recent playbook runs (live + historical, newest first). Scope to one playbo
 | `collection` | string | Collection name: with playbook, picks it when its name is in more than one collection; alone, lists the runs of every playbook in that collection (an unknown collection is an error). |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `status` | any | Keep runs with this status (e.g. failed, finished, active), or a list. |
-| `compact` | boolean | Only id, name, status and times per run. |
+| `compact` | boolean | Default true: pk, name, status, times and error per run. false returns each run whole (steps, env, route graph: ~25 KB a run); read one run with get_playbook_run instead. |
 | `limit` | integer | Maximum number of records to return. |
 
 
@@ -931,6 +931,7 @@ Read a published playbook back as editable YAML, by name -- including one built 
 |---|---|---|
 | `playbook` (required) | string | The playbook's exact name. |
 | `collection` | string | Its collection's name, when the name is in several. |
+| `part` | integer | A long YAML comes in parts that fit the output cap (the answer says how many): 1 is the default, pass 2, 3... for the rest, then join their yaml_text in order. |
 
 
 ### `compile_playbook_yaml`
@@ -1202,7 +1203,8 @@ Create a dashboard (or report) from widget names and a layout: widgets + layout 
 | `layout` | `one-column` or `two-columns` or `three-columns` or `four-columns` or `narrow-left` or `narrow-right` or `split-left` or `split-right` | Row layout, as the layout editor's Structure buttons: equal columns (one to four), narrow-left 25/75, narrow-right 75/25, split-left/split-right (25/75, 75/25, narrow pane collapsible). Widgets fill columns left to right; extra widgets start a new row. |
 | `sections` | array of object | Rows with different layouts, top to bottom: [{layout, widgets}]. |
 | `dry_run` | boolean | Return the wireframe and needs; write nothing. |
-| `replace` | boolean | Rewrite the rows of an existing dashboard with this name. |
+| `replace` | boolean | Rewrite the rows of an existing dashboard with this name. On a dashboard this session did not create, needs expect_wireframe (from a dry run). |
+| `expect_wireframe` | string | With replace: the current_wireframe a dry_run returned. The replace is refused when it does not match the dashboard as it is now. |
 | `allow_unconfigured` | boolean | Save even with tiles missing required settings (they show empty until someone configures them). Never covers a widget built for another page (a View Panel widget): that is always refused. |
 | `tiles` | array of object |  |
 | `rows` | array of object |  |
