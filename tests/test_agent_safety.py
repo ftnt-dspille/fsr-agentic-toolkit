@@ -54,8 +54,8 @@ class _FakeConnectors:
     def clear_cache(self):
         pass
 
-    def list_configured(self, refresh=False):
-        return list(self.box)
+    def list_configured(self, refresh=False, name=None):
+        return [r for r in self.box if name in (None, getattr(r, "name", None))]
 
     def operations(self, connector, *, version=None):
         self.ops_asked = (connector, version)

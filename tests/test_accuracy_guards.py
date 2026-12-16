@@ -222,7 +222,7 @@ def _conn_client(bumped=None, box_versions=("0.9.0",)):
     conns = SimpleNamespace(
         install_from_file=install,
         clear_cache=lambda: None,
-        list_configured=lambda refresh=False: [
+        list_configured=lambda refresh=False, name=None: [
             SimpleNamespace(name="dadjoke", version=v) for v in box["versions"]],
         republish=lambda name: calls.append(("republish", name)) or {"ok": True},
         healthcheck=lambda name: {"status": "Available"},
@@ -249,7 +249,7 @@ def test_installed_version_is_what_the_box_lists_even_when_it_bumped_silently(tm
     conns = SimpleNamespace(
         install_from_file=lambda path, **k: box.append("1.0.1") or {"name": "dadjoke"},
         clear_cache=lambda: None,
-        list_configured=lambda refresh=False: [SimpleNamespace(name="dadjoke", version=v) for v in box],
+        list_configured=lambda refresh=False, name=None: [SimpleNamespace(name="dadjoke", version=v) for v in box],
         republish=lambda name: {"ok": True},
         healthcheck=lambda name: {"status": "Available"},
     )
@@ -263,7 +263,7 @@ def test_replacing_the_same_version_reports_that_version(tmp_path):
     conns = SimpleNamespace(
         install_from_file=lambda path, **k: {"name": "dadjoke"},  # replace in place: nothing new listed
         clear_cache=lambda: None,
-        list_configured=lambda refresh=False: [SimpleNamespace(name="dadjoke", version=v) for v in box],
+        list_configured=lambda refresh=False, name=None: [SimpleNamespace(name="dadjoke", version=v) for v in box],
         republish=lambda name: {"ok": True},
         healthcheck=lambda name: {"status": "Available"},
     )
