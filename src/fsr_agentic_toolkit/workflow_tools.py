@@ -26,6 +26,7 @@ WORKFLOW_TIERS: dict[str, int] = {
     "debug_playbook_run": 1,
     "verify_write": 1,
     "survey_box": 1,
+    "set_playbook_log_config": 2,  # changes the box's playbook log level; the client's approval gates it
     "provision_module": 2,  # creates and publishes a module; publish_only is high-impact per call
     "repair_playbook": 1,  # edits a playbook's YAML; pushing it is a separate call
     "investigate_alert": 1,
@@ -118,6 +119,17 @@ def _live(client: Any) -> Any:
     if live is None:
         raise ValueError("no FortiSOAR instance is configured")
     return live
+
+
+def _set_log_config_tool(client: Any, *, failed_runs: bool | None = None, debug: bool | None = None,
+                         allow_playbook_override: bool | None = None) -> dict[str, Any]:
+    """set_playbook_log_config: the playbook log level, only the settings named, read back."""
+    from .workflows.log_config import set_log_config
+
+    client = _live(client)
+    _bind(client)
+    return set_log_config(client, failed_runs=failed_runs, debug=debug,
+                          allow_playbook_override=allow_playbook_override).to_tool()
 
 
 def _debug_playbook_run(client: Any, *, playbook_or_id: str = "", yaml_text: str | None = None,
@@ -456,6 +468,22 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         _orient_tool,
         workflow=True,
         aliases=("orient",),
+    ),
+    ToolSpec(
+        "set_playbook_log_config",
+        "Set the box's playbook log level so failed runs keep their step errors. With nothing named it turns on "
+        "failed_runs: DEBUG logging for failed runs only, the cheapest setting, with no per-playbook change. debug=true "
+        "turns DEBUG on for EVERY run (a storage cost on every run) and is never set unless named; "
+        "allow_playbook_override=true lets a playbook's own debug: true count. Only the settings named are written, "
+        "and each is read back. A run that started before the change keeps no step logs: rerun the playbook after it.",
+        _obj({"failed_runs": {"type": "boolean",
+                              "description": "DEBUG logging for failed runs (default true when nothing is named)."},
+              "debug": {"type": "boolean",
+                        "description": "DEBUG logging for every run. Not set unless named: it costs storage on every run."},
+              "allow_playbook_override": {"type": "boolean",
+                                          "description": "Honour a playbook's own debug: true."}}),
+        _set_log_config_tool,
+        workflow=True,
     ),
     ToolSpec(
         "provision_module",

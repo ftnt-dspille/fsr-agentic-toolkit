@@ -55,7 +55,7 @@ from pyfsr.config import EnvConfig
 from pyfsr.instances import InstanceRegistry
 
 from .hints import tool_hints
-from .tools import dispatch, tool_schemas
+from .tools import dispatch, tool_schemas, wire_dumps
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mcp.server.lowlevel import Server
@@ -95,7 +95,7 @@ def _cap_output(text: str, cap: int = MAX_TOOL_OUTPUT_CHARS) -> str:
                 ),
                 "preview": preview,
             },
-            indent=2,
+            separators=(",", ":"),
         )
 
     # Start with headroom for the wrapper, then shrink until the *serialized*
@@ -233,7 +233,7 @@ def _text_content(obj: Any, *, tool: str | None = None) -> ToolContent:
     from .tools import _NAMED_OPS_TOOL_CAP
 
     cap = max(MAX_TOOL_OUTPUT_CHARS, _NAMED_OPS_TOOL_CAP) if tool == "list_connector_operations" else MAX_TOOL_OUTPUT_CHARS
-    text = _cap_output(json.dumps(obj, indent=2, default=str), cap)
+    text = _cap_output(wire_dumps(obj), cap)
     content = ToolContent([types.TextContent(type="text", text=text)])
     content.is_error = _is_error_payload(obj)
     return content
@@ -308,6 +308,7 @@ only when no workflow fits.
 - A playbook run misbehaved -> debug_playbook_run (playbook name or run pk; record=<uuid> or schedule=<name>
   when no run has started since: it checks the trigger), then get_playbook_yaml (the published playbook's
   YAML), then repair_playbook with the debug result id and that YAML, then publish_playbook.
+- A failed run shows no step error -> debug_playbook_run says whether the box keeps step logs; set_playbook_log_config(failed_runs=true) keeps them (rerun the playbook after it).
 - Count, group or find duplicates -> find_records (where, count_only=true, group_by=<field>, duplicates_only=true).
 - A record's history -> record_timeline (source: history, activity or comments).
 - Picklist values or an item's IRI -> picklists (no name lists them; name lists values; name + value resolves).

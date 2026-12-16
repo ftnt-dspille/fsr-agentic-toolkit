@@ -3,11 +3,11 @@
 
 # Tools
 
-Every tool the MCP server can serve: 88 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
+Every tool the MCP server can serve: 89 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
 
 | Section | Tools |
 |---|---|
-| [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_playbook`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
+| [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `set_playbook_log_config`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_playbook`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
 | [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
 | [Building blocks](#building-blocks) | `validate_connector`, `scan_connector_code`, `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
@@ -67,6 +67,21 @@ What this box has for a goal, in one call: each named module's real field names 
 | `modules` | array of string |  |
 | `fresh` | boolean | Skip the 2-minute cache (after you changed the box). |
 | `detail` | boolean | Add the evidence block behind each finding (default false: shorter). |
+
+
+### `set_playbook_log_config`
+
+**read**
+
+
+Set the box's playbook log level so failed runs keep their step errors. With nothing named it turns on failed_runs: DEBUG logging for failed runs only, the cheapest setting, with no per-playbook change. debug=true turns DEBUG on for EVERY run (a storage cost on every run) and is never set unless named; allow_playbook_override=true lets a playbook's own debug: true count. Only the settings named are written, and each is read back. A run that started before the change keeps no step logs: rerun the playbook after it.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `failed_runs` | boolean | DEBUG logging for failed runs (default true when nothing is named). |
+| `debug` | boolean | DEBUG logging for every run. Not set unless named: it costs storage on every run. |
+| `allow_playbook_override` | boolean | Honour a playbook's own debug: true. |
 
 
 ### `provision_module`
@@ -637,7 +652,7 @@ List recent playbook runs (live + historical, newest first). Scope to one playbo
 | `collection` | string | Collection name: with playbook, picks it when its name is in more than one collection; alone, lists the runs of every playbook in that collection (an unknown collection is an error). |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `status` | any | Keep runs with this status (e.g. failed, finished, active), or a list. |
-| `compact` | boolean | Only id, name, status and times per run. |
+| `compact` | boolean | Default true: pk, name, status, times and error per run. false returns each run whole (steps, env, route graph: ~25 KB a run); read one run with get_playbook_run instead. |
 | `limit` | integer | Maximum number of records to return. |
 
 
@@ -916,6 +931,7 @@ Read a published playbook back as editable YAML, by name -- including one built 
 |---|---|---|
 | `playbook` (required) | string | The playbook's exact name. |
 | `collection` | string | Its collection's name, when the name is in several. |
+| `part` | integer | A long YAML comes in parts that fit the output cap (the answer says how many): 1 is the default, pass 2, 3... for the rest, then join their yaml_text in order. |
 
 
 ### `compile_playbook_yaml`
@@ -1187,7 +1203,8 @@ Create a dashboard (or report) from widget names and a layout: widgets + layout 
 | `layout` | `one-column` or `two-columns` or `three-columns` or `four-columns` or `narrow-left` or `narrow-right` or `split-left` or `split-right` | Row layout, as the layout editor's Structure buttons: equal columns (one to four), narrow-left 25/75, narrow-right 75/25, split-left/split-right (25/75, 75/25, narrow pane collapsible). Widgets fill columns left to right; extra widgets start a new row. |
 | `sections` | array of object | Rows with different layouts, top to bottom: [{layout, widgets}]. |
 | `dry_run` | boolean | Return the wireframe and needs; write nothing. |
-| `replace` | boolean | Rewrite the rows of an existing dashboard with this name. |
+| `replace` | boolean | Rewrite the rows of an existing dashboard with this name. On a dashboard this session did not create, needs expect_wireframe (from a dry run). |
+| `expect_wireframe` | string | With replace: the current_wireframe a dry_run returned. The replace is refused when it does not match the dashboard as it is now. |
 | `allow_unconfigured` | boolean | Save even with tiles missing required settings (they show empty until someone configures them). Never covers a widget built for another page (a View Panel widget): that is always refused. |
 | `tiles` | array of object |  |
 | `rows` | array of object |  |

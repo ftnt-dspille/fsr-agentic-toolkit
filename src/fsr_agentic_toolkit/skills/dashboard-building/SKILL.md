@@ -34,8 +34,9 @@ top to bottom.
    with `installed_only=true` for the widgets this box has (a catalogue-only widget cannot go on a
    dashboard until it is installed). A dashboard that exists is changed with `create_dashboard`
    `replace=true` (rewrites every row) or `update_dashboard` (one tile at a time). A dashboard you
-   did not create in this task is someone's work: dry-run the change, show the user the current
-   and the new wireframe, and replace it only after they say yes. Prefer `update_dashboard` when
+   did not create in this task is someone's work: dry-run the change (`replace=true, dry_run=true`
+   returns `current_wireframe`), show the user the current and the new wireframe, and replace it only
+   after they say yes, passing `expect_wireframe=<current_wireframe>`. Without it the tool refuses. Prefer `update_dashboard` when
    only some tiles change.
 2. **Ask each widget what it needs.** `widget_config_fields(widget=...)` for every widget you plan
    to use. `fits_here: false` means it is built for another page (for example a record's View

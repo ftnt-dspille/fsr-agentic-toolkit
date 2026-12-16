@@ -15,6 +15,7 @@ from fsr_playbooks.mcp_server._record_lookup import live_request
 
 from ..verbs.admin_tools import caller_roles, module_access
 from . import access as A
+from .log_config import FIX_CALL
 from .result import WorkflowResult, WorkflowRun
 
 
@@ -99,6 +100,17 @@ def _box_context(client: Any, run: WorkflowRun) -> None:
                               for s in servers]
     except Exception as exc:  # noqa: BLE001 - FortiAI may not be installed
         run.unknown(f"FortiAI configuration could not be read: {exc}")
+    logs_on = None
+    try:
+        # One read of the playbook log level: whether a failed run keeps its step errors (a failed run with DEBUG
+        # off has no error text to debug from).
+        cfg = client.system_settings.get_playbook_log_config()
+        logs_on = bool(cfg.debug or cfg.failed_workflow)
+        box["playbook_logs"] = (f"debug={str(bool(cfg.debug)).lower()}, "
+                                f"failed_workflow={str(bool(cfg.failed_workflow)).lower()}, "
+                                f"allow_pb_to_override={str(bool(cfg.allow_pb_to_override)).lower()}")
+    except Exception as exc:  # noqa: BLE001
+        run.unknown(f"playbook log settings could not be read: {exc}")
     if box:
         # The finding below already names the servers; the evidence keeps only what it does not repeat.
         ev = run.evidence("op", "box context", ", ".join(f"{k}={v}" for k, v in box.items() if k != "mcp_servers")
@@ -110,6 +122,10 @@ def _box_context(client: Any, run: WorkflowRun) -> None:
             parts.append(f"FortiAI {'enabled' if box['ai_enabled'] else 'disabled'}")
         if box.get("mcp_servers"):
             parts.append(f"{len(box['mcp_servers'])} registered MCP servers")
+        if logs_on is False:
+            parts.append("failed runs keep no step errors (playbook logs at INFO)")
+            run.next(FIX_CALL, "failed runs on this box keep no step errors; this turns on DEBUG logging for "
+                     "failed runs only", 2)
         run.finding("; ".join(parts) or "box context read", [ev], "high")
     run.data["box"] = box
 

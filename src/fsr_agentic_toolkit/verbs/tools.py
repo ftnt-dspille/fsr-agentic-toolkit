@@ -230,6 +230,35 @@ def _taggable(client, module: str) -> bool:
         return False
 
 
+#: ``form_type`` values that just restate ``type`` (a plain text box, a picklist, a relation...): not worth a key.
+_PLAIN_FORM_TYPES = {"text", "picklist", "integer", "object", "checkbox", "manyToMany"}
+
+
+def _slim_field(f: Any) -> Any:
+    """One field row without the boilerplate repeated on every row of a 100-field module.
+
+    Dropped: ``required: false`` (a row with no ``required`` key is optional), a null ``picklist_name``, an empty
+    ``picklist_values``, a ``title`` that is just the name spelled out, and a ``form_type`` that restates ``type``.
+    Kept when they say something: ``form_type`` datetime/richtext/textarea/email/file/lookup..., ``required: true``,
+    a picklist's name and values, a title that differs from the name.
+    """
+    if not isinstance(f, dict):
+        return f
+    squash = lambda t: re.sub(r"[^a-z0-9]", "", str(t).lower())
+    out = {}
+    for k, v in f.items():
+        if k == "required" and not v:
+            continue
+        if k in ("picklist_name", "picklist_values") and not v:
+            continue
+        if k == "title" and squash(v) == squash(f.get("name")):
+            continue
+        if k == "form_type" and (v in _PLAIN_FORM_TYPES or v is None):
+            continue
+        out[k] = v
+    return out
+
+
 def _h_describe_module(client, *, module: str, match=None, required_only=False, compact=False) -> Any:
     if module in _PICKLIST_STORES:
         return {
@@ -264,6 +293,8 @@ def _h_describe_module(client, *, module: str, match=None, required_only=False, 
                 }
             )
         out = {**out, "fields": fields, "tags": "recordTags"}
+    out = {k: v for k, v in out.items() if k not in ("error", "available") or v}  # empty = nothing to say
+    out = {**out, "fields": [_slim_field(f) for f in out.get("fields") or []]}
     if not (match or required_only or compact) or not isinstance(out, dict):
         return out
     terms = [str(t).lower() for t in ([match] if isinstance(match, str) else (match or [])) if str(t).strip()]
@@ -1491,7 +1522,7 @@ def _runs_in_collection(client, collection: str, limit: int) -> list:
     return rows[:limit]
 
 
-def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False,
+def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=True,
                           collection=None) -> Any:
     if collection and not playbook and not playbook_uuid:
         rows = _runs_in_collection(client, collection, limit)
@@ -1644,6 +1675,14 @@ def _run_detail(client, run_pk, *, steps=None) -> Any:
     # The full step records run to ~100 KB and the output cap would cut the digest off the end, so the digest
     # comes first and the raw steps (each with its whole output) are not repeated in the envelope.
     rest = {k: v for k, v in clean.items() if k != "steps"}
+    # A run record carries a copy of the playbook's whole route graph (8 KB for a 10-step playbook). The steps
+    # that ran are in step_digest; the graph is the playbook's, and get_playbook_yaml reads it.
+    graph = rest.pop("metadata", None)
+    routes = ((graph or {}).get("metadata") or {}).get("routes") if isinstance(graph, dict) else None
+    if isinstance(routes, list):
+        rest["route_graph"] = f"{len(routes)} routes left out; get_playbook_yaml shows the playbook's steps and routes"
+    elif graph is not None:
+        rest["metadata"] = graph
     result: dict[str, Any] = {
         "step_digest": digest,
         **rest,
@@ -1656,6 +1695,16 @@ def _run_detail(client, run_pk, *, steps=None) -> Any:
         absent = [n for n in wanted if n not in by_name]
         if absent:
             result["steps_absent"] = absent
+    # A failed run with no step error or output may be a box that does not store step logs: name the setting
+    # (read only for this case, and never allowed to fail the run read itself).
+    from ..workflows.log_config import hidden_logs_report, run_has_no_step_text
+
+    steps = [s for s in clean.get("steps") or [] if isinstance(s, dict)]
+    if run_summary(clean)["kind"] == "failed" and run_has_no_step_text(steps):
+        try:
+            result["log_config"] = hidden_logs_report(client, str(clean.get("playbook") or "") or None)
+        except Exception as exc:  # noqa: BLE001 -- the run read stands without the settings check
+            result["log_config"] = {"code": "unreadable", "cause": f"{type(exc).__name__}: {exc}"[:200]}
     return result
 
 
@@ -1985,7 +2034,7 @@ def _h_list_connector_operations(
             if owed:
                 owed.append(name)
                 continue
-            size = len(json.dumps(by_name[name], default=str, indent=2))
+            size = len(wire_dumps(by_name[name]))
             if shown and size > budget:
                 owed.append(name)
                 continue
@@ -2345,7 +2394,7 @@ def _grounded_required_fixes(yaml_text: str, client: Any = None) -> list[dict[st
     return [f for f in (v.get("required_fixes") or []) if isinstance(f, dict)]
 
 
-def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None) -> Any:
+def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None, part: int | None = None) -> Any:
     """A published playbook as editable YAML, by name: the source repair_playbook and publish_playbook take.
 
     Live: a student broke a playbook in the designer and asked the agent to fix it. debug_playbook_run named the
@@ -2380,17 +2429,67 @@ def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None
     source = client.workflow_collections.export_to_yaml(colls[0])
     doc = _yaml.safe_load(source) or {}
     pbs = [pb for pb in (doc.get("playbooks") or []) if isinstance(pb, dict) and pb.get("name") == playbook]
-    if pbs:
-        doc["playbooks"] = pbs  # publishing only this one updates it in place; the collection's others are untouched
-    return {
+    if not pbs:
+        # The collection exists but holds no playbook of this name: never hand back another playbook's YAML.
+        names = [str(pb.get("name")) for pb in (doc.get("playbooks") or []) if isinstance(pb, dict)]
+        return {
+            "ok": False,
+            "error": f"no playbook named {playbook!r} in collection {doc.get('collection') or doc.get('name')!r}",
+            "playbooks_in_collection": names[:40],
+            "next": "retry with one of these exact names",
+        }
+    doc["playbooks"] = pbs  # publishing only this one updates it in place; the collection's others are untouched
+    head = {
         "ok": True,
         "collection": doc.get("collection") or doc.get("name"),
         "playbook": playbook,
-        "is_active": pbs[0].get("is_active") if pbs else None,
-        "yaml_text": _yaml.safe_dump(doc, sort_keys=False, allow_unicode=True),
-        "note": "Edit this YAML, then repair_playbook (with a debug_playbook_run id) or compile_playbook_yaml, "
-        "then publish_playbook. Only this playbook is in it; publishing it leaves the collection's other playbooks as they are.",
+        "is_active": pbs[0].get("is_active"),
     }
+    note = (
+        "Edit this YAML, then repair_playbook (with a debug_playbook_run id) or compile_playbook_yaml, "
+        "then publish_playbook. Only this playbook is in it; publishing it leaves the collection's other playbooks as they are."
+    )
+    text = _yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    parts = _split_text_to_fit(text, head, _output_cap(), reserve=len(note) + 220)
+    if len(parts) == 1:
+        return {**head, "yaml_text": text, "note": note}
+    k = 1 if part is None else int(part)
+    if not 1 <= k <= len(parts):
+        raise ValueError(f"part must be 1..{len(parts)}")
+    more = (
+        f"call get_playbook_yaml again with part={k + 1} for the next part"
+        if k < len(parts)
+        else "that is the last part"
+    )
+    return {
+        **head,
+        "part": k,
+        "parts": len(parts),
+        "yaml_text": parts[k - 1],
+        "note": f"Part {k} of {len(parts)} of the YAML (cut at line boundaries; {more}). Read every part and join their "
+        "yaml_text in order to get the whole file, then " + note[0].lower() + note[1:],
+    }
+
+
+def _split_text_to_fit(text: str, head: dict[str, Any], cap: int, *, reserve: int) -> list[str]:
+    """Cut ``text`` at line boundaries into parts that each fit the output cap with ``head`` and a note around them.
+
+    The parts joined in order are the original text byte for byte. One part when the cap is off or the text fits.
+    """
+    if not cap or (_serialized_len({**head, "yaml_text": text}) or 0) + reserve <= cap:
+        return [text]
+    parts: list[str] = []
+    current: list[str] = []
+    for line in text.splitlines(keepends=True):
+        trial = "".join(current) + line
+        if current and (_serialized_len({**head, "yaml_text": trial}) or 0) + reserve > cap:
+            parts.append("".join(current))
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        parts.append("".join(current))
+    return parts
 
 
 def _noop_payload_warnings(yaml_text: str) -> list[dict[str, Any]]:
@@ -3854,7 +3953,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "description": "Keep runs with this status (e.g. failed, finished, active), or a list.",
                     "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                 },
-                "compact": {"type": "boolean", "description": "Only id, name, status and times per run."},
+                "compact": {"type": "boolean", "description": "Default true: pk, name, status, times and error per run. false returns each run whole (steps, env, route graph: ~25 KB a run); read one run with get_playbook_run instead."},
                 "limit": _LIMIT,
             }
         ),
@@ -4302,6 +4401,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
             {
                 "playbook": {"type": "string", "description": "The playbook's exact name."},
                 "collection": {"type": "string", "description": "Its collection's name, when the name is in several."},
+                "part": {
+                    "type": "integer",
+                    "description": "A long YAML comes in parts that fit the output cap (the answer says how many): "
+                    "1 is the default, pass 2, 3... for the rest, then join their yaml_text in order.",
+                },
             },
             ["playbook"],
         ),
@@ -4902,16 +5006,23 @@ def _output_cap() -> int:
     return v if v >= 0 else 4000
 
 
-def _serialized_len(obj: Any) -> int | None:
-    """Length of ``obj`` as the agent will actually receive it (indent=2 JSON).
+def wire_dumps(obj: Any) -> str:
+    """The one serialization an agent receives: compact JSON (no indent, no spaces after separators).
 
-    The MCP transport serializes results with ``indent=2``, so the cap decision
-    must measure the *same* form -- a compact-JSON measurement here would let a
-    result slip past this cap only to be blindly sliced by the transport layer.
+    Pretty-printing cost about a third of every result in whitespace the model never needed, and the 4000-char
+    cap counted it. The cap decision, the truncation envelope and the transport all use this one form, so a result
+    that fits here is never re-cut later.
+    """
+    return json.dumps(obj, separators=(",", ":"), default=str)
+
+
+def _serialized_len(obj: Any) -> int | None:
+    """Length of ``obj`` as the agent will actually receive it (:func:`wire_dumps`).
+
     Returns None if the object isn't JSON-serializable.
     """
     try:
-        return len(json.dumps(obj, indent=2, default=str))
+        return len(wire_dumps(obj))
     except (TypeError, ValueError):
         return None
 
@@ -5033,6 +5144,15 @@ def _project_fields(result: Any, fields: list[str]) -> Any:
     return _with_list_at(result, path, rows)
 
 
+#: What to do instead of paging, for the tools where paging through everything is rarely what the agent wants.
+_PAGE_TIPS = {
+    "describe_module": " -- or pass match='<word>' (or required_only=true) to get only the fields you need",
+    "find_records": " -- or add where=... / fields=[...] so fewer, narrower rows come back",
+    "search_records": " -- or add fields=[...] so narrower rows come back",
+    "list_connector_operations": " -- or pass match='<word>' or operation=[...] for just the ones you need",
+}
+
+
 def _narrow_hint(tool: str | None, cap: int) -> str:
     """Tell the agent how to shrink THIS tool's output: only the narrowing arguments its schema accepts.
 
@@ -5148,7 +5268,8 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
                     "total": box_total if box_total is not None else fetched,
                     "next_offset": start + m,
                     "hint": f"showing items {start}-{start + m - 1} of {box_total if box_total is not None else fetched}"
-                    f"; call {tool} again with the same arguments and offset={start + m} for the next ones",
+                    f"; call {tool} again with the same arguments and offset={start + m} for the next ones"
+                    + _PAGE_TIPS.get(tool or "", ""),
                 }
                 s = _serialized_len(trial)
                 return (s is not None and s <= cap), trial
@@ -5205,7 +5326,7 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
         if wide is not None:
             return wide
 
-    text = json.dumps(result, indent=2, default=str)
+    text = wire_dumps(result)
 
     def _envelope(preview: str) -> dict[str, Any]:
         return {
@@ -5402,7 +5523,28 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
 
     if full:
         return scrub(to_jsonable(result))
-    return _cap_output(scrub(to_jsonable(result)), tool=name)
+    shown = scrub(to_jsonable(result))
+    if args.get("summary"):
+        shown = _clip_long_text(shown)
+    return _cap_output(shown, tool=name)
+
+
+_SUMMARY_TEXT_LIMIT = 200
+
+
+def _clip_long_text(obj: Any, limit: int = _SUMMARY_TEXT_LIMIT) -> Any:
+    """A summary row is for choosing a record, not reading one: a long free-text value is cut with its true length.
+
+    A 2 KB description repeated across ten rows is most of the page and none of the decision. The cut value ends
+    ``... (+N chars)`` so it never reads as the whole text; ``get_record`` returns it complete.
+    """
+    if isinstance(obj, str):
+        return obj if len(obj) <= limit else f"{obj[:limit]}... (+{len(obj) - limit} chars)"
+    if isinstance(obj, list):
+        return [_clip_long_text(v, limit) for v in obj]
+    if isinstance(obj, dict):
+        return {k: _clip_long_text(v, limit) for k, v in obj.items()}
+    return obj
 
 
 def quiet_insecure(client) -> None:
