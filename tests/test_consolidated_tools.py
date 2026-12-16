@@ -14,7 +14,7 @@ from fsr_agentic_toolkit.workflows import MemoryResultStore, set_result_store
 from fsr_agentic_toolkit.workflows import connector_setup as CS
 
 OPTIONAL_ENV = ("FSR_MCP_TOOL_GROUPS", "FSR_MCP_ALLOW_TOOLS", "FSR_MCP_DENY_TOOLS", "FSR_MCP_READONLY")
-DEFAULT_VISIBLE = 69  # 86 registered tools, less the 17 dashboard and widget tools hidden by default (lint_widget is always listed; soarshelf_login is always listed)
+DEFAULT_VISIBLE = 83  # 86 registered tools, less the 3 appliance tools hidden by default
 
 
 @pytest.fixture(autouse=True)
@@ -25,20 +25,21 @@ def _clean_policy(monkeypatch):
 
 
 # -- the surface -------------------------------------------------------------
-def test_default_surface_is_the_base_set_with_the_optional_groups_hidden():
+def test_default_surface_lists_dashboards_and_widgets_and_hides_appliance():
     visible = tools.enabled_tools({})
     assert len(visible) == DEFAULT_VISIBLE
     assert len(tools.list_tools()) == 86
     assert all(t.group is None for t in visible)
     names = {t.name for t in visible}
-    assert {"find_widgets", "create_dashboard", "place_widget"}.isdisjoint(names)
+    assert {"find_widgets", "create_dashboard", "place_widget", "widget_config_fields"} <= names
+    assert {"run_read_command", "run_csadm_command", "run_any_command"}.isdisjoint(names)
     assert {"debug_playbook_run", "find_records", "picklists", "record_timeline"} <= names
 
 
-def test_the_widget_group_switch_surfaces_only_widgets():
-    names = {t.name for t in tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "widgets"})}
-    assert len(names) == DEFAULT_VISIBLE + 7  # lint_widget is always listed, so the group adds seven more
-    assert "find_widgets" in names and "create_dashboard" not in names
+def test_the_appliance_group_switch_adds_the_appliance_tools():
+    names = {t.name for t in tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "appliance"})}
+    assert len(names) == DEFAULT_VISIBLE + 3
+    assert "run_read_command" in names
 
 
 def test_all_switches_every_group_on():
@@ -46,14 +47,14 @@ def test_all_switches_every_group_on():
 
 
 def test_an_allow_on_a_hidden_tool_surfaces_it_alone():
-    names = {t.name for t in tools.enabled_tools({"FSR_MCP_ALLOW_TOOLS": "find_widgets"})}
-    assert names == {"find_widgets"}
+    names = {t.name for t in tools.enabled_tools({"FSR_MCP_ALLOW_TOOLS": "run_read_command"})}
+    assert names == {"run_read_command"}
 
 
 def test_a_hidden_tool_called_by_name_is_refused_with_the_switch():
-    out = tools.dispatch(None, "find_widgets", {})
+    out = tools.dispatch(None, "run_read_command", {})
     assert out["error"]["type"] == "ToolDisabled"
-    assert "FSR_MCP_TOOL_GROUPS=widgets" in out["error"]["message"]
+    assert "FSR_MCP_TOOL_GROUPS=appliance" in out["error"]["message"]
 
 
 def test_the_merged_tools_replace_the_retired_names_in_the_catalog():

@@ -4472,8 +4472,8 @@ del _t
 # - FSR_MCP_READONLY=1        refuse every mutating tool (destructive included).
 # - FSR_MCP_ALLOW_TOOLS=a,b*  expose only matching tools (fnmatch globs).
 # - FSR_MCP_DENY_TOOLS=a,b*   hide matching tools (applied after ALLOW).
-# - FSR_MCP_TOOL_GROUPS=dashboards,widgets (or all)  list an optional group, hidden by default (the
-#                             dashboard and widget tools). FSR_MCP_ALLOW_TOOLS on one of them lists it too.
+# - FSR_MCP_TOOL_GROUPS=appliance (or all)  list an optional group, hidden by default (the appliance
+#                             command tools). FSR_MCP_ALLOW_TOOLS on one of them lists it too.
 #
 # No tool asks for a confirmation argument. Whether a call runs is the MCP client's approval prompt, which
 # reads the destructive/read-only annotations this server advertises (see verbs/hints.py).
@@ -4494,7 +4494,7 @@ def _globs(var: str, env: dict[str, str] | None = None) -> list[str]:
 
 
 def group_enabled(group: str, env: dict[str, str] | None = None) -> bool:
-    """Whether an optional tool group (dashboards, widgets) is switched on: FSR_MCP_TOOL_GROUPS lists groups
+    """Whether an optional tool group (appliance) is switched on: FSR_MCP_TOOL_GROUPS lists groups
     (comma-separated), and ``all`` switches every group on."""
     on = {g.lower() for g in _globs("FSR_MCP_TOOL_GROUPS", env)}
     return group in on or "all" in on
