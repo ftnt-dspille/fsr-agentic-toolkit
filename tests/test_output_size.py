@@ -90,3 +90,17 @@ def test_get_playbook_yaml_never_answers_with_another_playbooks_yaml():
     assert miss["ok"] is False and miss["playbooks_in_collection"] == ["EVAL - one"]
     hit = tools._h_get_playbook_yaml(_YamlClient(), playbook="EVAL - one", collection="EVAL")
     assert hit["ok"] is True and hit["is_active"] is True and "part" not in hit
+
+
+def test_list_playbook_runs_is_a_status_list_by_default():
+    class _PB:
+        @staticmethod
+        def execution_history(**_k):
+            return [{"pk": "1", "name": "P", "status": "finished", "steps": [{"x": "y" * 5000}], "env": {"a": "b" * 5000}}]
+
+    class _C:
+        playbooks = _PB()
+
+    out = tools._h_list_playbook_runs(_C())
+    assert out["runs"] == [{"pk": "1", "name": "P", "status": "finished"}]
+    assert "steps" in tools._h_list_playbook_runs(_C(), compact=False)["runs"][0]

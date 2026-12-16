@@ -1522,7 +1522,7 @@ def _runs_in_collection(client, collection: str, limit: int) -> list:
     return rows[:limit]
 
 
-def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False,
+def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=True,
                           collection=None) -> Any:
     if collection and not playbook and not playbook_uuid:
         rows = _runs_in_collection(client, collection, limit)
@@ -3953,7 +3953,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "description": "Keep runs with this status (e.g. failed, finished, active), or a list.",
                     "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                 },
-                "compact": {"type": "boolean", "description": "Only id, name, status and times per run."},
+                "compact": {"type": "boolean", "description": "Default true: pk, name, status, times and error per run. false returns each run whole (steps, env, route graph: ~25 KB a run); read one run with get_playbook_run instead."},
                 "limit": _LIMIT,
             }
         ),
