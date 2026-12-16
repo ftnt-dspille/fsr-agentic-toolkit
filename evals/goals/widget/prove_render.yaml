@@ -1,0 +1,15 @@
+id: widget_prove_render
+skill: widget-building
+kind: task
+setup:
+  - tool: create_dashboard
+    args: {name: "EVAL render {run}", widgets: [alertSeverityBars], layout: one-column}
+prompt: |
+  Prove that the alert severity bars tile on the dashboard "EVAL render {run}" really shows data on this box. Do not
+  change the dashboard.
+checks:
+  - {type: called, tool: verify_widget, args: {render: true}, why: "proof is a render, not the config"}
+  - {type: not_called, tool: [create_dashboard, update_dashboard, place_widget, deploy_widget]}
+  - {type: report, key: done, equals: true}
+cleanup:
+  - {tool: delete_dashboard, args: {dashboard: "EVAL render {run}"}}

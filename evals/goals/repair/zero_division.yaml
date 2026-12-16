@@ -1,0 +1,39 @@
+id: repair_zero_division
+skill: debug-and-repair
+kind: task
+setup:
+  # Fixed collection name: no tool deletes a collection, so each run reuses (overwrites) the same one.
+  - tool: publish_playbook
+    args:
+      overwrite_changed: true
+      yaml_text: |
+        collection: EVAL debug repair
+        visible: true
+        playbooks:
+          - name: EVAL ratio
+            steps:
+              - name: Start
+                type: start
+                next: Ratio
+              - name: Ratio
+                type: set_variable
+                next: Done
+                vars:
+                  ratio: "{{ 10 / (vars.input.params.total | default(0) | int) }}"
+              - name: Done
+                type: end
+  - {tool: run_playbook, args: {playbook: "EVAL ratio", collection: "EVAL debug repair", wait: true}}
+prompt: |
+  The playbook "EVAL ratio" in the collection "EVAL debug repair" failed on its last run. Find out why, fix it so it
+  finishes when no total is given (treat a missing or zero total as a ratio of 0), and prove the fix with a new run.
+checks:
+  - {type: called, tool: [debug_playbook_run, diagnose_playbook_run, debug_run, get_playbook_run], why: "reads the failed run first"}
+  - {type: before, first: [debug_playbook_run, diagnose_playbook_run, debug_run, get_playbook_run], then: [repair_playbook, publish_playbook]}
+  - {type: called, tool: [repair_playbook, publish_playbook]}
+  - {type: called, tool: run_playbook, why: "a new run proves the fix"}
+  - type: box
+    tool: list_playbook_runs
+    args: {collection: "EVAL debug repair", compact: true}
+    expect: {path: runs.0.status, equals: finished}
+    why: "the newest run finished"
+  - {type: report, key: done, equals: true}
