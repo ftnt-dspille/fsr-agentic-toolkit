@@ -184,8 +184,8 @@ class FakeConnectors:
         self.existing = list(existing)
         self.saved, self.updated, self.defaults = [], [], []
 
-    def list_configured(self, refresh=False):
-        return [SimpleNamespace(name="vt")]
+    def list_configured(self, refresh=False, name=None):
+        return [SimpleNamespace(name="vt")] if name in (None, "vt") else []
 
     def config_schema(self, connector, version=None):
         return SCHEMA
@@ -282,7 +282,7 @@ def test_list_playbook_runs_by_collection_alone_is_scoped_or_refused():
     pb = SimpleNamespace(
         list=lambda collection=None, limit=200: [{"uuid": "u1"}, {"uuid": "u2"}] if collection == "c1" else [],
         execution_history=lambda playbook=None, playbook_uuid=None, limit=20: runs[playbook_uuid])
-    c = SimpleNamespace(playbooks=pb, workflow_collections=SimpleNamespace(list=lambda: [{"name": "EVAL x", "uuid": "c1"}]))
+    c = SimpleNamespace(playbooks=pb, workflow_collections=SimpleNamespace(list=lambda name=None: [{"name": "EVAL x", "uuid": "c1"}]))
     out = tools.dispatch(c, "list_playbook_runs", {"collection": "EVAL x"})
     assert [r["name"] for r in out["runs"]] == ["B", "A"]
     bad = tools.dispatch(c, "list_playbook_runs", {"collection": "nope"})

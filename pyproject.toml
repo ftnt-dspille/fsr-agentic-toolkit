@@ -10,9 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-  # Pinned to the pyfsr PR that adds system_settings.get/set_playbook_log_config (ftnt-dspille/pyfsr#104).
-  # Back to a `pyfsr>=<release>` floor once that release is on PyPI.
-  "pyfsr @ git+https://github.com/ftnt-dspille/pyfsr.git@3dce09b0fb33e12bd6cccd62a034ed2a0a8f9f77",
+  # Pinned to the pyfsr branch that adds the server-side by-name filters (ftnt-dspille/pyfsr#106, stacked on
+  # #105 and #104). Back to a `pyfsr>=<release>` floor once that release is on PyPI.
+  "pyfsr @ git+https://github.com/ftnt-dspille/pyfsr.git@fd746833a0188aa87b6f0e82c79691dbf32abd40",
   "fsr-playbooks>=0.14.8",
   "mcp>=2.3,<3",
   "pydantic>=2",

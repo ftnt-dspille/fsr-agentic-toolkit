@@ -46,10 +46,12 @@ from typing import Any
 from pyfsr.exceptions import (
     FortiSOARException,
     PicklistResolutionError,
+    ResourceNotFoundError,
     UnsupportedAuthOperationError,
 )
 from pyfsr.exceptions import PermissionError as FortiSOARPermissionError
 from pyfsr.projection import project, to_jsonable
+from pyfsr.utils.validation import is_uuid
 
 # --------------------------------------------------------------------------- spec
 from ..filters import typed_body
@@ -109,7 +111,15 @@ _ENTITY_UUID = {
 
 def _h_delete_playbook_collection(client, *, collection: str, hard: bool = False) -> Any:
     """Delete one playbook collection by exact name or uuid, with every playbook in it."""
-    rows = [c for c in client.workflow_collections.list() if collection in (c.name, c.uuid)]
+    # By name: a server-side name filter (the unfiltered list is ~1s on a box with ~90
+    # collections), re-checked for an exact name. By uuid: one direct read.
+    if is_uuid(collection):
+        try:
+            rows = [client.workflow_collections.get(collection, relationships=False)]
+        except ResourceNotFoundError:
+            rows = []
+    else:
+        rows = [c for c in client.workflow_collections.list(name=collection) if c.name == collection]
     if not rows:
         raise ValueError(f"no playbook collection named {collection!r}")
     if len(rows) > 1:
@@ -1507,7 +1517,7 @@ def _run_rows(runs: Any) -> list:
 def _runs_in_collection(client, collection: str, limit: int) -> list:
     """The newest runs of every playbook in one collection (by its display name). A collection that does not
     exist is an error, never an unscoped list: an unscoped list would show other playbooks' runs as this one's."""
-    cols = [c for c in client.workflow_collections.list() if (c.get("name") or "") == collection]
+    cols = [c for c in client.workflow_collections.list(name=collection) if (c.get("name") or "") == collection]
     if not cols:
         raise ValueError(f"no playbook collection named {collection!r}")
     uuids = {str(c.get("uuid")) for c in cols}
@@ -2076,7 +2086,7 @@ def _installed_versions(client, name: str) -> set[str] | None:
     when the listing cannot be read."""
     try:
         client.connectors.clear_cache()
-        return {c.version for c in client.connectors.list_configured(refresh=True) if c.name == name and c.version}
+        return {c.version for c in client.connectors.list_configured(name=name) if c.name == name and c.version}
     except Exception:  # noqa: BLE001 - a failed read-back must not turn a finished install into an error
         return None
 
@@ -2412,7 +2422,8 @@ def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None
         if isinstance(iri, str) and iri:
             colls.append(iri.rstrip("/").rsplit("/", 1)[-1])
     if collection:
-        named = [c.uuid for c in client.workflow_collections.list() if getattr(c, "name", None) == collection]
+        named = [c.uuid for c in client.workflow_collections.list(name=collection)
+                 if getattr(c, "name", None) == collection]
         colls = [c for c in colls if c in named] or named[:1]
     if not colls:
         return {

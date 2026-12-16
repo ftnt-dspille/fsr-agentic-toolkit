@@ -7,6 +7,7 @@
 
 ## Unreleased
 
+- Playbook-collection and connector lookups by name ask the box for the name instead of listing everything: `delete_playbook_collection`, `get_playbook_yaml`, the runs-in-a-collection read and `export_from_box` (playbook) took ~1.0 s each on a box with ~90 collections and now take ~0.2 s; an installed-version read after an install asks for the one connector (~0.8 s to ~0.2 s). Each filtered result keeps the exact-name check. Needs pyfsr #106.
 
 - `create_dashboard replace=true` on a dashboard this session did not create is refused unless `expect_wireframe` matches the dashboard as it is now (a dry run returns it as `current_wireframe`). Agents that auto-approve tool calls replaced dashboards in 2 of 3 eval runs.
 - A failed run with no step error or output is explained: `debug_playbook_run`, `get_playbook_run` and the wait tools read the box's playbook log level only in that case and say which setting is why the step logs are empty (failed-run DEBUG off, a playbook's `debug: true` ignored because `allow_pb_to_override` is off, or the settings on and still empty), with the fix.
