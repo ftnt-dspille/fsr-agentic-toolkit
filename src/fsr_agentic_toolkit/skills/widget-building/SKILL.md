@@ -43,6 +43,8 @@ commands (`npm install`, `npm test`, `npx jest`), run from inside the widget fol
    lints first and uploads nothing on a lint error). Then `verify_widget` with `expect_version`,
    `place_widget` on a test dashboard, have the tile opened and its settings saved, reload, and
    `read_dashboard_widget`: `has_wid` and `has_settings` must both be true (reference 6).
+   To lay out a whole dashboard from installed widgets (several tiles, a named layout), use the
+   `dashboard-building` skill instead: `widget_config_fields`, then `create_dashboard` with `dry_run`.
 7. **See it on the page.** `verify_widget` with `render: true` returns the page text, a tile
    screenshot, `widget_problems` (console errors and failed requests from your scripts), and
    with `edit: true` a settings screenshot. Any failing request from your widget makes `ok`
