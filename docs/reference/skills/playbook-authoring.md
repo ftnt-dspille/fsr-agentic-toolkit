@@ -172,6 +172,10 @@ The compile check flags these; know why so you fix them right:
   runner's `inputs=` also fills `vars.inputs.<name>`, but a parent playbook's call and the
   Execute dialog do not, so `vars.inputs.<name>` is only for the runner. The compiler rewrites a
   declared `vars.inputs.<name>` to `vars.input.params.<name>` and warns about it.
+  A name under `parameters:` only (no `inputVariables:` row) is filled by a parent playbook's call, but a run
+  started through the API (`run_playbook`, `run_playbook_yaml`) leaves `vars.input.params.<name>` and
+  `vars.inputs.<name>` empty there; only `vars.<name>` holds it. Add the `inputVariables:` row for a playbook
+  you will run directly.
 - Connector operations that start a search task (FortiAnalyzer `start_..._log_search_request`,
   then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
   them as reads; a write-named operation goes through `run_connector_operation`.
