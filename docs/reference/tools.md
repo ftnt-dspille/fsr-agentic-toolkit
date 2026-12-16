@@ -1160,7 +1160,7 @@ Create a dashboard (or report) from widget names and a layout: widgets + layout 
 | `sections` | array of object | Rows with different layouts, top to bottom: [{layout, widgets}]. |
 | `dry_run` | boolean | Return the wireframe and needs; write nothing. |
 | `replace` | boolean | Rewrite the rows of an existing dashboard with this name. |
-| `allow_unconfigured` | boolean | Save even with tiles missing required settings (they show empty until someone configures them). |
+| `allow_unconfigured` | boolean | Save even with tiles missing required settings (they show empty until someone configures them). Never covers a widget built for another page (a View Panel widget): that is always refused. |
 | `tiles` | array of object |  |
 | `rows` | array of object |  |
 

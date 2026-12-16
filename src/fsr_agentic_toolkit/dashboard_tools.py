@@ -153,6 +153,14 @@ def _h_create_dashboard(client, *, name: str, widgets: list[Any] | None = None, 
             raise ValueError("give widgets/sections, or rows/tiles, not both")
         if dry_run:
             return _h_plan_dashboard(client, widgets=widgets, layout=layout, sections=sections, name=name, kind=kind)
+        if allow_unconfigured:
+            # allow_unconfigured covers missing settings only: a widget built for another page never works here.
+            plan = api.plan(_widget_entries(client, widgets), layout=layout, rows=_sections(client, sections), name=name)
+            wrong = [n for n in _needs(client, api, plan, name) if n.get("problem")]
+            if wrong:
+                return {"created": False, "name": name, "wireframe": plan.wireframe, "needs": wrong,
+                        "next": "a widget built for another page cannot go here, even with allow_unconfigured: "
+                                "pick another widget (find_widgets installed_only=true) or tell the user"}
         try:
             rec = api.build(name, _widget_entries(client, widgets), layout=layout, rows=_sections(client, sections),
                             if_exists="replace" if replace else "error", strict=not allow_unconfigured)
@@ -167,7 +175,7 @@ def _h_create_dashboard(client, *, name: str, widgets: list[Any] | None = None, 
         raise ValueError("give widgets (+ layout) or sections; rows and tiles are the low-level forms")
     # Typed rows: a picklist label in a tile's count query is saved as its IRI (refused when unknown, before any write).
     all_rows = resolve_rows(client, list(rows or [])) + (_tiles_as_rows(api, tiles) if tiles else [])
-    wrong = [] if allow_unconfigured else _wrong_page_tiles(client, all_rows, kind)
+    wrong = _wrong_page_tiles(client, all_rows, kind)  # allow_unconfigured does not cover a widget for another page
     if dry_run or wrong:
         out: dict[str, Any] = {"created": False, "name": name, "wireframe": Layout({"rows": all_rows}).wireframe(),
                                "rows": all_rows}
@@ -300,7 +308,8 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
               "dry_run": {"type": "boolean", "description": "Return the wireframe and needs; write nothing."},
               "replace": {"type": "boolean", "description": "Rewrite the rows of an existing dashboard with this name."},
               "allow_unconfigured": {"type": "boolean", "description": "Save even with tiles missing required "
-                                     "settings (they show empty until someone configures them)."},
+                                     "settings (they show empty until someone configures them). Never covers a widget built for "
+                                     "another page (a View Panel widget): that is always refused."},
               "tiles": {"type": "array", "items": _TILE_FROM},
               "rows": {"type": "array", "items": {"type": "object", "properties": {"columns": {"type": "array", "items": _COLUMN}}}}},
              ["name"]),
