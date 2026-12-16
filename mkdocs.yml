@@ -37,7 +37,10 @@ nav:
   - Workflows and safety: workflows.md
   - Agent skills: skills.md
   - Reference:
-      - Tools: reference/tools.md
+      - Tools at a glance: reference/tools-at-a-glance.md
+      - Tools, in full: reference/tools.md
+      - Tool guides:
+          - survey_box: tool-guides/survey_box.md
       - Skills:
           - reference/skills.md
   - One server for a team: hosted-mode.md
