@@ -91,6 +91,9 @@ class _FakeClient:
         self.users = _FakeUsers()
         self.system = _FakeSystem()
         self.connectors = _FakeConnectors()
+        # Content Hub: an install by name alone takes the hub's version
+        self.content_hub = SimpleNamespace(search_available_connectors=lambda q, limit=30: [
+            {"name": "virustotal", "version": "2.0.0"}])
 
     def version(self):  # API-key-safe probe (/cyops_version.json, /api/3/appliances)
         return {"version": "8.0.0"}
@@ -347,7 +350,7 @@ def test_list_connector_operations_slims_live_ops(client):
 
 def test_install_connector_from_hub_with_healthcheck(client):
     out = tools.dispatch(client, "install_connector", {"name": "virustotal", "confirm": True})
-    assert client.connectors.installed == [("hub", "virustotal", None)]
+    assert client.connectors.installed == [("hub", "virustotal", "2.0.0")]
     assert out["healthcheck"]["status"] == "Available"
     assert out["installed_version"] == "2.0.0"  # read back from the box, not the request
 

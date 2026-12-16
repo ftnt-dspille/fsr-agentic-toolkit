@@ -287,3 +287,17 @@ def test_list_playbook_runs_by_collection_alone_is_scoped_or_refused():
     assert [r["name"] for r in out["runs"]] == ["B", "A"]
     bad = tools.dispatch(c, "list_playbook_runs", {"collection": "nope"})
     assert "no playbook collection named 'nope'" in bad["error"]["message"]
+
+
+def test_install_connector_by_name_alone_takes_the_hub_version():
+    from types import SimpleNamespace
+    seen = {}
+    hub = SimpleNamespace(search_available_connectors=lambda q, limit=30: [
+        {"name": "zendesk-legacy", "version": "1.0.0"}, {"name": "zendesk", "version": "2.0.0"}])
+    conns = SimpleNamespace(install=lambda n, version=None, wait=True, timeout=300: seen.update(n=n, v=version) or {"ok": 1},
+                            list=lambda **k: [])
+    c = SimpleNamespace(content_hub=hub, connectors=conns)
+    tools.dispatch(c, "install_connector", {"name": "zendesk"})
+    assert seen == {"n": "zendesk", "v": "2.0.0"}
+    out = tools.dispatch(c, "install_connector", {"name": "nope"})
+    assert "no connector named 'nope'" in out["error"]["message"]

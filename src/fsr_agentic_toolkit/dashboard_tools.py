@@ -167,7 +167,38 @@ def _h_create_dashboard(client, *, name: str, widgets: list[Any] | None = None, 
         raise ValueError("give widgets (+ layout) or sections; rows and tiles are the low-level forms")
     # Typed rows: a picklist label in a tile's count query is saved as its IRI (refused when unknown, before any write).
     all_rows = resolve_rows(client, list(rows or [])) + (_tiles_as_rows(api, tiles) if tiles else [])
+    wrong = [] if allow_unconfigured else _wrong_page_tiles(client, all_rows, kind)
+    if dry_run or wrong:
+        out: dict[str, Any] = {"created": False, "name": name, "wireframe": Layout({"rows": all_rows}).wireframe(),
+                               "rows": all_rows}
+        if wrong:
+            out["needs"] = wrong
+            out["next"] = "replace each widget in needs with one built for this page (find_widgets installed_only=true)"
+        return out
     return {**_summary(api.create(name, all_rows)), "created": True}
+
+
+def _wrong_page_tiles(client, rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    """Custom widgets placed in rows that their info.json says are not built for this kind of page (they show
+    empty or a placeholder there). Built-in tiles and widgets with no pages list pass."""
+    page = "Reports" if kind in ("report", "reporting") else "Dashboard"
+    out = []
+    for ri, row in enumerate(rows):
+        for ci, col in enumerate(row.get("columns") or []):
+            for w in col.get("widgets") or []:
+                wtype = str(w.get("type") or "")
+                widget, _, version = wtype.rpartition("-")
+                if not widget or not version[:1].isdigit():
+                    continue
+                try:
+                    spec = client.widgets.config_fields(widget, version=version)
+                except Exception:  # noqa: BLE001, S112 - not an installed custom widget (a built-in tile): nothing to check
+                    continue
+                pages = list(getattr(spec, "pages", None) or [])
+                if pages and page not in pages:
+                    out.append({"row": ri, "column": ci, "type": wtype,
+                                "problem": f"built for {', '.join(pages)}, not {page}"})
+    return out
 
 
 def _h_update_dashboard(client, *, dashboard: str, actions: list[dict[str, Any]], kind: str = "dashboard") -> Any:
