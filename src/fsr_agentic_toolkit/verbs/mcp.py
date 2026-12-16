@@ -55,7 +55,7 @@ from pyfsr.config import EnvConfig
 from pyfsr.instances import InstanceRegistry
 
 from .hints import tool_hints
-from .tools import dispatch, tool_schemas
+from .tools import dispatch, tool_schemas, wire_dumps
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mcp.server.lowlevel import Server
@@ -95,7 +95,7 @@ def _cap_output(text: str, cap: int = MAX_TOOL_OUTPUT_CHARS) -> str:
                 ),
                 "preview": preview,
             },
-            indent=2,
+            separators=(",", ":"),
         )
 
     # Start with headroom for the wrapper, then shrink until the *serialized*
@@ -233,7 +233,7 @@ def _text_content(obj: Any, *, tool: str | None = None) -> ToolContent:
     from .tools import _NAMED_OPS_TOOL_CAP
 
     cap = max(MAX_TOOL_OUTPUT_CHARS, _NAMED_OPS_TOOL_CAP) if tool == "list_connector_operations" else MAX_TOOL_OUTPUT_CHARS
-    text = _cap_output(json.dumps(obj, indent=2, default=str), cap)
+    text = _cap_output(wire_dumps(obj), cap)
     content = ToolContent([types.TextContent(type="text", text=text)])
     content.is_error = _is_error_payload(obj)
     return content

@@ -1,0 +1,92 @@
+"""Tool output carries what an agent decides with, not boilerplate repeated on every row."""
+
+from __future__ import annotations
+
+import json
+
+from fsr_agentic_toolkit.verbs import tools
+from fsr_agentic_toolkit.verbs.mcp import _text_content
+
+
+class _Client:
+    def describe_module(self, m):
+        return {"module": m, "fields": [
+            {"name": "ip", "title": "IP", "type": "string", "form_type": "text", "required": False,
+             "picklist_name": None, "picklist_values": []},
+            {"name": "name", "title": "Alert name", "type": "string", "form_type": "text", "required": True},
+            {"name": "seen", "title": "Seen", "type": "integer", "form_type": "datetime", "required": False},
+            {"name": "sev", "title": "Severity", "type": "picklists", "form_type": "picklist",
+             "picklist_name": "Severity", "picklist_values": ["Low", "High"], "required": False}]}
+
+
+def test_describe_module_rows_drop_what_every_row_repeats():
+    rows = {f["name"]: f for f in tools._h_describe_module(_Client(), module="alerts")["fields"]}
+    assert rows["ip"] == {"name": "ip", "type": "string"}
+    assert rows["name"] == {"name": "name", "title": "Alert name", "type": "string", "required": True}
+    assert rows["seen"] == {"name": "seen", "type": "integer", "form_type": "datetime"}
+    assert rows["sev"]["picklist_values"] == ["Low", "High"] and "form_type" not in rows["sev"]
+
+
+def test_wire_json_is_compact_and_the_transport_uses_it():
+    assert tools.wire_dumps({"a": [1, 2], "b": "x"}) == '{"a":[1,2],"b":"x"}'
+    assert _text_content({"a": [1]})[0].text == '{"a":[1]}'
+
+
+def test_summary_rows_clip_long_text_and_say_how_much():
+    clipped = tools._clip_long_text({"members": [{"name": "n", "description": "x" * 500}]})
+    text = clipped["members"][0]["description"]
+    assert text.startswith("x" * 200) and text.endswith("... (+300 chars)")
+    assert clipped["members"][0]["name"] == "n"
+    json.dumps(clipped)
+
+
+def test_a_run_read_leaves_out_the_playbooks_route_graph():
+    class _Playbooks:
+        def get_execution(self, pk, step_detail=True):
+            return {"pk": pk, "name": "P", "status": "finished", "steps": [],
+                    "metadata": {"id": 1, "metadata": {"routes": [{"name": f"r{i}"} for i in range(40)]}}}
+
+    class _C:
+        playbooks = _Playbooks()
+
+    out = tools._run_detail(_C(), "7")
+    assert "metadata" not in out
+    assert out["route_graph"].startswith("40 routes left out") and "get_playbook_yaml" in out["route_graph"]
+
+
+def test_a_long_playbook_yaml_comes_in_parts_that_join_back_exactly():
+    text = "".join(f"- type: no_op\n  name: step {i}\n  note: '{'x' * 60}'\n" for i in range(120))
+    head = {"ok": True, "collection": "C", "playbook": "P", "is_active": True}
+    parts = tools._split_text_to_fit(text, head, 4000, reserve=500)
+    assert len(parts) > 1 and "".join(parts) == text
+    for i, chunk in enumerate(parts, 1):
+        body = {**head, "part": i, "parts": len(parts), "yaml_text": chunk, "note": "n" * 400}
+        assert len(tools.wire_dumps(body)) <= 4000
+    assert tools._split_text_to_fit("short\n", head, 4000, reserve=500) == ["short\n"]
+    assert tools._split_text_to_fit(text, head, 0, reserve=500) == [text]
+
+
+class _YamlClient:
+    class _Coll:
+        uuid = "c1"
+        name = "EVAL"
+
+    class workflow_collections:  # noqa: N801 - a namespace standing in for the client's API
+        @staticmethod
+        def list():
+            return [_YamlClient._Coll()]
+
+        @staticmethod
+        def export_to_yaml(_uuid):
+            return "collection: EVAL\nplaybooks:\n- name: EVAL - one\n  is_active: true\n  steps: []\n"
+
+    @staticmethod
+    def get(*_a, **_k):
+        return {"hydra:member": []}
+
+
+def test_get_playbook_yaml_never_answers_with_another_playbooks_yaml():
+    miss = tools._h_get_playbook_yaml(_YamlClient(), playbook="One", collection="EVAL")
+    assert miss["ok"] is False and miss["playbooks_in_collection"] == ["EVAL - one"]
+    hit = tools._h_get_playbook_yaml(_YamlClient(), playbook="EVAL - one", collection="EVAL")
+    assert hit["ok"] is True and hit["is_active"] is True and "part" not in hit
