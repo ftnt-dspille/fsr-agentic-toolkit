@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.43
+
+- Depends on `pyfsr>=0.38.16` (released) instead of a git commit. 0.4.42 has the same code but was never uploaded to PyPI, which refuses a git dependency; use 0.4.43.
+
 ## 0.4.42
 
 - Tool output is lean: the wire form is compact JSON (about a third smaller), `describe_module` rows drop defaults and pages with a `match=` hint, `get_playbook_run` and `list_playbook_runs` are compact by default, `debug_playbook_run` and the workflow envelopes say each fact once, and `survey_box` returns its data without findings that restate it (`detail=true` for everything). Anything over 4000 characters pages instead of truncating; `get_playbook_yaml` pages with `part=`.

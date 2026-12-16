@@ -4,15 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fsr-agentic-toolkit"
-version = "0.4.42"
+version = "0.4.43"
 description = "The agent layer for FortiSOAR: workflows and tools behind one safety gate, served as an MCP server, CLI, and Python API, on pyfsr and fsr-playbooks."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-  # Pinned to the pyfsr PR that adds system_settings.get/set_playbook_log_config (ftnt-dspille/pyfsr#104).
-  # Back to a `pyfsr>=<release>` floor once that release is on PyPI.
-  "pyfsr @ git+https://github.com/ftnt-dspille/pyfsr.git@3dce09b0fb33e12bd6cccd62a034ed2a0a8f9f77",
+  "pyfsr>=0.38.16",
   "fsr-playbooks>=0.14.8",
   "mcp>=2.3,<3",
   "pydantic>=2",
@@ -36,10 +34,6 @@ Workshop = "https://ftnt-dspille.github.io/fsr-agentic-workshop/"
 
 [project.scripts]
 fsr-agentic-toolkit = "fsr_agentic_toolkit.cli:main"
-
-[tool.hatch.metadata]
-# pyfsr is pinned to a git commit until its release is on PyPI (see [project] dependencies).
-allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fsr_agentic_toolkit"]

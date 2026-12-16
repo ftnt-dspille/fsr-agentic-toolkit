@@ -381,7 +381,7 @@ wheels = [
 
 [[package]]
 name = "fsr-agentic-toolkit"
-version = "0.4.42"
+version = "0.4.43"
 source = { editable = "." }
 dependencies = [
     { name = "fsr-playbooks" },
@@ -409,7 +409,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "playwright", marker = "extra == 'render'", specifier = ">=1.40" },
     { name = "pydantic", specifier = ">=2" },
-    { name = "pyfsr", git = "https://github.com/ftnt-dspille/pyfsr.git?rev=3dce09b0fb33e12bd6cccd62a034ed2a0a8f9f77" },
+    { name = "pyfsr", specifier = ">=0.38.16" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
     { name = "pyyaml", specifier = ">=6" },
@@ -987,12 +987,16 @@ wheels = [
 
 [[package]]
 name = "pyfsr"
-version = "0.38.15.post1.dev2+g3dce09b0f"
-source = { git = "https://github.com/ftnt-dspille/pyfsr.git?rev=3dce09b0fb33e12bd6cccd62a034ed2a0a8f9f77#3dce09b0fb33e12bd6cccd62a034ed2a0a8f9f77" }
+version = "0.38.16"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4a/54/80f0e88092e63b7f0f9049531e28bfaa587d2436d59f5ccbf86e813b0f21/pyfsr-0.38.16.tar.gz", hash = "sha256:564c57eecb1d1e7428565851d6b1c457ecc8abe38f2354840ae592f45f7aed00", size = 2792548, upload-time = "2026-12-16T19:48:20.146Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5b/16/2e724f37e66399248365aea44077418240d5cdc5e0ba90c37903caa1e8d8/pyfsr-0.38.16-py3-none-any.whl", hash = "sha256:a10bc8cab5c661562c3769ec50413bb55586bfd27ea56e5f57ee21c9f98af288", size = 1406444, upload-time = "2026-12-16T19:48:18.346Z" },
 ]
 
 [[package]]
