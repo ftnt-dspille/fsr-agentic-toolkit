@@ -130,3 +130,27 @@ def test_debug_data_states_each_fact_once():
     assert out["resolved"] == "latest failed run" and out["playbook"] == "P" and out["playbook_uuid"] == "u"
     assert out["definition_vs_run"] == {"not_reached": ["End"], "failing_step": "Calc"}
     assert out["schedule"] == {"fired": False, "problems": []}  # other checks keep their keys
+
+
+def test_ai_config_never_shows_an_api_key():
+    from fsr_agentic_toolkit.output_scrub import scrub
+
+    class _Ai:
+        def features_enabled(self):
+            return True
+
+        def list_llm_configs(self):
+            return [{"name": "Claude", "modelname": "m", "provider": "anthropic", "isdefault": True, "active": True,
+                     "apikey": "sk-ant-api03-" + "x" * 40, "baseurl": None, "uuid": "u", "config": {}}]
+
+        def list_mcp_servers(self):
+            return [{"name": "FortiSIEM", "id": "i"}]
+
+    class _C:
+        ai = _Ai()
+
+    out = tools._h_list_ai_config(_C())
+    assert "sk-" not in str(out) and out["llm_configs"][0]["api_key_set"] is True
+    assert out["llm_configs"][0] == {"name": "Claude", "model": "m", "provider": "anthropic", "default": True,
+                                     "active": True, "uuid": "u", "api_key_set": True}
+    assert scrub({"x": "apikey='sk-ant-api03-" + "y" * 40 + "' name='n'"})["x"] == "apikey='[redacted]' name='n'"

@@ -1756,13 +1756,39 @@ def _h_get_investigation_result(client, *, task_id, wait=False, timeout=600) -> 
     return _investigation_out(task_id, status, client.ai.get_result(task_id) if status in TERMINAL_STATUSES else None)
 
 
+def _attr(obj: Any, name: str) -> Any:
+    return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+
+
+def _llm_row(c: Any) -> dict[str, Any]:
+    """One reasoning profile: name, model, provider, default/active. Never its API key (only whether one is set),
+    and none of the None fields a typed repr listed."""
+    cfg = _attr(c, "config")
+    row = {
+        "name": _attr(c, "name"),
+        "model": _attr(c, "modelname") or _attr(c, "model"),
+        "provider": _attr(c, "provider"),
+        "default": bool(_attr(c, "isdefault")),
+        "active": bool(_attr(c, "active")),
+        "uuid": _attr(c, "uuid"),
+        "api_key_set": bool(_attr(c, "apikey")) and _attr(c, "apikey") != "default",
+        "base_url": _attr(c, "baseurl"),
+        "connector": (cfg or {}).get("connector_name") if isinstance(cfg, dict) else None,
+    }
+    return {k: v for k, v in row.items() if v not in (None, "")}
+
+
+def _mcp_row(m: Any) -> dict[str, Any]:
+    return {k: v for k, v in {"name": _attr(m, "name"), "id": _attr(m, "id")}.items() if v}
+
+
 def _h_list_ai_config(client) -> Any:
     try:
         return {
             "available": True,
             "features_enabled": client.ai.features_enabled(),
-            "llm_configs": client.ai.list_llm_configs(),
-            "mcp_servers": client.ai.list_mcp_servers(),
+            "llm_configs": [_llm_row(c) for c in client.ai.list_llm_configs()],
+            "mcp_servers": [_mcp_row(m) for m in client.ai.list_mcp_servers()],
         }
     except Exception as exc:  # a FortiSOC tenant / pre-8.0 box has no /api/ai routes (live: a 404 "No route found")
         if "No route found" in str(exc) or type(exc).__name__ == "ResourceNotFoundError":

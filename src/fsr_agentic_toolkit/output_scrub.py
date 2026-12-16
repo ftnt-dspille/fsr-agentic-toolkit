@@ -26,6 +26,10 @@ _SENSITIVE_KEY = re.compile(
     r"bearer|token)$"
 )
 
+#: A provider API key or bearer secret written into a string value (a repr, a log line): never shown, whatever the key.
+_SECRET_IN_TEXT = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{20,})")
+
+
 def _request_summary(request: dict[str, Any]) -> dict[str, Any]:
     """The method and path of a run's request, without the host, headers or user."""
     out: dict[str, Any] = {}
@@ -57,6 +61,8 @@ def scrub(value: Any) -> Any:
         return out
     if isinstance(value, list):
         return [scrub(item) for item in value]
+    if isinstance(value, str) and ("sk-" in value or "Bearer" in value):
+        return _SECRET_IN_TEXT.sub("[redacted]", value)
     if isinstance(value, tuple):
         return [scrub(item) for item in value]
     return value
