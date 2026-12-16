@@ -182,3 +182,23 @@ def test_lean_trims_drop_only_what_is_said_twice():
     hc = L.healthcheck({"status": "Available", "_status": True, "request_id": None, "reachable": None,
                         "read_check": {"performed": False, "reachable": None}})
     assert hc == {"status": "Available", "reachable": None, "read_check": {"performed": False}}
+
+
+def test_survey_box_default_keeps_data_and_problems_not_restatements(monkeypatch):
+    from fsr_agentic_toolkit import workflow_tools as W
+    from fsr_agentic_toolkit.workflows.result import WorkflowRun
+
+    run = WorkflowRun("survey_box")
+    e = run.evidence("schema", "alerts", "126 fields")
+    p = run.evidence("permission", "/api/3/alerts", "HTTP 403")
+    run.finding("alerts has 126 fields; relevant to the goal: name", [e], "high")
+    run.finding("the caller can read incidents", [e], "high")
+    run.finding("the caller cannot read alerts: unpublished (publish the module)", [p], "high")
+    run.data["modules"] = {"alerts": {"field_count": 126}}
+    monkeypatch.setattr(W, "_orient", lambda **_k: run.result())
+    monkeypatch.setattr(W, "_bind", lambda _c: None)
+
+    out = W._orient_tool(None, goal="g", modules=["alerts"])
+    assert [f["claim"] for f in out["findings"]] == ["the caller cannot read alerts: unpublished (publish the module)"]
+    assert out["evidence"] == {p: "permission /api/3/alerts"} and out["data"]["modules"]["alerts"]["field_count"] == 126
+    assert len(W._orient_tool(None, goal="g", modules=["alerts"], detail=True)["findings"]) == 3

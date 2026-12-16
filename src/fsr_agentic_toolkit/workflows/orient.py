@@ -182,7 +182,7 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
             info["fields_note"] = (f"{len(shown)} of {len(fields)} fields: the ones the goal names, plus required ones. "
                                    f"describe_module(module='{module}', match='<word>', compact=true) finds any other.")
             run.next(f"describe_module(module='{module}', match='<word>', compact=true)",
-                     f"find a field of {module} the goal did not name (cheaper than the full {len(fields)})", 2)
+                     f"find a field of {module} the goal did not name (cheaper than the full {len(fields)})", 1)
         from fsr_playbooks.mcp_server.tools_records import (
             _field_picklist,
             _picklist_items,

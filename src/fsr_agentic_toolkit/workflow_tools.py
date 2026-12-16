@@ -84,20 +84,37 @@ def _orient(*, goal: str = "", modules: list | None = None, fresh: bool = False)
     return orient(goal=goal, modules=modules, fresh=fresh)
 
 
+#: survey_box findings that only restate a value already in ``data`` (the version line, field names, picklists, the
+#: read check passing, connector counts and matches). A finding that is not one of these is a problem or a gap.
+_RESTATES_DATA = re.compile(
+    r"^(FortiSOAR \d|\S+ has \d+ fields|\S+ picklist values:|the caller can read |\d+ connectors have a saved "
+    r"configuration|configured connectors whose name or label matches)"
+)
+
+
 def _orient_tool(client: Any, *, goal: str = "", modules: list | None = None, fresh: bool = False,
                  detail: bool = False) -> dict[str, Any]:
-    """survey_box, short by default.
+    """survey_box: ``data`` is the answer; the rest only when it adds something.
 
-    Every finding was repeated as evidence and again as structured data, so a survey of one module ran 6k characters
-    against a 4k cap and arrived cut off. The default keeps the findings, unknowns, next steps and the data
-    (field names and types, picklists, access, matched connectors); ``detail=true`` adds the evidence block back.
+    Each fact was written as a finding, again as evidence and again in ``data`` (a survey of one module ran 6k
+    characters against a 4k cap). The default is ``data`` plus the unknowns, the next calls, and any finding that
+    is a problem (a module the caller cannot read, a missing grant) with its fix. ``detail=true`` is the full
+    result with every finding and its evidence.
     """
     _bind(client)
     out = _orient(goal=goal, modules=modules, fresh=fresh).to_tool(detail=detail)
     if detail or not isinstance(out, dict):
         return out
+    kept = [f for f in out.get("findings") or [] if not _RESTATES_DATA.match(str(f.get("claim") or ""))]
+    cited = {i for f in kept for i in f.get("evidence") or []}
+    out["findings"] = kept
+    out["evidence"] = {i: v for i, v in (out.get("evidence") or {}).items() if i in cited}
+    if not out["evidence"]:
+        out.pop("evidence")
+    if not kept:
+        out.pop("findings")
     box = (out.get("data") or {}).get("box")
-    if isinstance(box, dict) and box.get("mcp_servers"):
+    if isinstance(box, dict) and isinstance(box.get("mcp_servers"), list):
         box["mcp_servers"] = len(box["mcp_servers"])
     return out
 
