@@ -93,13 +93,9 @@ def _orient_tool(client: Any, *, goal: str = "", modules: list | None = None, fr
     (field names and types, picklists, access, matched connectors); ``detail=true`` adds the evidence block back.
     """
     _bind(client)
-    out = _orient(goal=goal, modules=modules, fresh=fresh).to_tool()
+    out = _orient(goal=goal, modules=modules, fresh=fresh).to_tool(detail=detail)
     if detail or not isinstance(out, dict):
         return out
-    out.pop("evidence", None)
-    for f in out.get("findings") or []:
-        if isinstance(f, dict):
-            f.pop("evidence", None)
     box = (out.get("data") or {}).get("box")
     if isinstance(box, dict) and box.get("mcp_servers"):
         box["mcp_servers"] = len(box["mcp_servers"])
@@ -214,6 +210,64 @@ def _debug_playbook_run(client: Any, *, playbook_or_id: str = "", yaml_text: str
         subs["errors"] = errors
     out["data"] = {**(out.get("data") or {}), **subs}
     return out
+
+
+_BARE_TRIGGER_OUTPUT = re.compile(r"^\{'debug': True, 'task_id': '[^']*', 'force_debug': True\}$")
+
+
+def _drop_empty(obj: Any) -> Any:
+    """``obj`` without None / empty values at any depth (a null says nothing)."""
+    if isinstance(obj, dict):
+        cleaned = {k: _drop_empty(v) for k, v in obj.items()}
+        return {k: v for k, v in cleaned.items() if v not in (None, "", [], {})}
+    if isinstance(obj, list):
+        return [_drop_empty(v) for v in obj]
+    return obj
+
+
+def _lean_debug_data(data: dict[str, Any]) -> dict[str, Any]:
+    """debug_playbook_run's data with each fact stated once.
+
+    The run id, its status and its error were each written three or four times (the run block, the step digest, the
+    definition diff, the resolution note), and the step list twice (once with errors, once with step types). The
+    finding already carries the error; the digest carries each step's status; the diff keeps only what is new.
+    """
+    d = dict(data)
+    run_pk = str(d.get("pb_execution") or "")
+    steps = [dict(r) for r in d.get("steps") or [] if isinstance(r, dict)]
+    diff = dict(d.get("definition_vs_run") or {})
+    # step types live on the digest rows; the definition's own list repeated names and statuses
+    types = {r.get("name"): r.get("step_type") for r in diff.pop("definition_steps", None) or [] if isinstance(r, dict)}
+    for r in steps:
+        if types.get(r.get("name")):
+            r["step_type"] = types[r["name"]]
+        err, out = str(r.get("error") or ""), r.get("output")
+        if isinstance(out, str) and (_BARE_TRIGGER_OUTPUT.match(out) or (err and err in out)):
+            r.pop("output")  # the trigger's bare debug stub, or the error text again
+    d["steps"] = steps
+    run = diff.get("run")
+    if isinstance(run, dict) and str(run.get("pk") or "") == run_pk:
+        diff.pop("run")  # its pk, name and status are pb_execution, playbook and run_status
+    if diff.get("verdict") == d.get("run_status"):
+        diff.pop("verdict")
+    if diff.get("error_message") and any(r.get("error") == diff["error_message"] for r in steps):
+        diff.pop("error_message")  # the failing step's row already has it
+    diff.pop("summary", None)  # a sentence made of the run id, status, failing step and step counts above
+    pb = diff.get("playbook")
+    if isinstance(pb, dict) and pb.get("name") == (d.get("resolved") or {}).get("playbook"):
+        d["playbook"] = pb["name"]
+        d["playbook_uuid"] = pb.get("uuid")
+        diff.pop("playbook")
+    if "definition_vs_run" in d:
+        d["definition_vs_run"] = diff
+    res = d.get("resolved")
+    if isinstance(res, dict):
+        d["resolved"] = res.get("chosen")  # its playbook and run_status were already stated
+        d.setdefault("playbook", res.get("playbook"))
+    for k in ("steps", "definition_vs_run"):
+        if k in d:
+            d[k] = _drop_empty(d[k])  # the schedule and trigger blocks keep their keys: a false or empty there is an answer
+    return {k: v for k, v in d.items() if v not in (None, "")}
 
 
 def _provision_module_tool(client: Any, *, module: str = "", label: str = "", plural: str = "",

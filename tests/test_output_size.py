@@ -104,3 +104,29 @@ def test_list_playbook_runs_is_a_status_list_by_default():
     out = tools._h_list_playbook_runs(_C())
     assert out["runs"] == [{"pk": "1", "name": "P", "status": "finished"}]
     assert "steps" in tools._h_list_playbook_runs(_C(), compact=False)["runs"][0]
+
+
+def test_debug_data_states_each_fact_once():
+    from fsr_agentic_toolkit.workflow_tools import _lean_debug_data
+
+    err = "CS-WF-8: division by zero"
+    data = {
+        "pb_execution": "7", "playbook": None, "run_status": "failed",
+        "steps": [{"name": "Calc", "status": "failed", "error": err, "output": "{'Error message': '%s'}" % err},
+                  {"name": "Start", "status": "finished",
+                   "output": "{'debug': True, 'task_id': 'abc', 'force_debug': True}"}],
+        "resolved": {"playbook": "P", "chosen": "latest failed run", "run_status": "failed"},
+        "definition_vs_run": {
+            "verdict": "failed", "summary": "P: run 7 failed", "playbook": {"name": "P", "uuid": "u"},
+            "definition_steps": [{"name": "Calc", "step_type": "SetVariable", "status": "failed"}],
+            "executed_not_defined": [], "not_reached": ["End"],
+            "run": {"pk": "7", "name": "P", "status": "failed", "uuid": None},
+            "failing_step": "Calc", "error_message": err},
+        "schedule": {"fired": False, "problems": []},
+    }
+    out = _lean_debug_data(data)
+    assert out["steps"] == [{"name": "Calc", "status": "failed", "error": err, "step_type": "SetVariable"},
+                            {"name": "Start", "status": "finished"}]
+    assert out["resolved"] == "latest failed run" and out["playbook"] == "P" and out["playbook_uuid"] == "u"
+    assert out["definition_vs_run"] == {"not_reached": ["End"], "failing_step": "Calc"}
+    assert out["schedule"] == {"fired": False, "problems": []}  # other checks keep their keys

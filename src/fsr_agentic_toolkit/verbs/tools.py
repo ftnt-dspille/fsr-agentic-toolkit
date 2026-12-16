@@ -5519,6 +5519,10 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     # model→dict coercion; plain dict/list/str results pass through unchanged.
     if reshape is not None:
         result = reshape(to_jsonable(result))  # the former tool's result shape, for a caller that parses it
+    elif spec.name == "debug_playbook_run" and isinstance(result, dict) and isinstance(result.get("data"), dict):
+        from ..workflow_tools import _lean_debug_data
+
+        result = {**result, "data": _lean_debug_data(result["data"])}  # each fact once; the former tools keep theirs
     # Output layer: header, cookie, credential and client-address keys never reach the agent, for any tool
     # (run and step records carry the request that started them).
     from ..output_scrub import scrub

@@ -76,9 +76,21 @@ class WorkflowResult(BaseModel):
     follow_up_of: str | None = None
     data: dict[str, Any] = Field(default_factory=dict)  # workflow-specific payload
 
-    def to_tool(self) -> dict[str, Any]:
-        """The MCP / LLM tool envelope: ok + the result fields."""
-        return {"ok": self.status != "blocked", **self.model_dump(exclude_none=True)}
+    def to_tool(self, *, detail: bool = False) -> dict[str, Any]:
+        """The MCP / LLM tool envelope.
+
+        Lean by default, nothing said twice. A finding keeps the ids of its evidence (an answer cites them), and
+        ``evidence`` shrinks to ``{id: "kind ref"}``: where to open it. The excerpt restated the claim, so it is
+        left out. ``workflow`` (the tool just called) and ``ok`` (``status`` says it) are dropped, and so is any
+        empty list. ``detail=True`` is the full record with the excerpts.
+        """
+        full = {"ok": self.status != "blocked", **self.model_dump(exclude_none=True)}
+        if detail:
+            return full
+        full["evidence"] = {i: f"{e['kind']} {e['ref']}" for i, e in (full.get("evidence") or {}).items()}
+        for k in ("ok", "workflow"):
+            full.pop(k, None)
+        return {k: v for k, v in full.items() if k == "findings" or v not in ([], {}, None)}
 
 
 class InvalidCitation(ValueError):
