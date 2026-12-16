@@ -7,6 +7,11 @@
 
 ## Unreleased
 
+- New `delete_playbook_collection` (recycle bin unless `hard=true`, destructive) and `list_roles` (`module=` adds each role's rights on it).
+- Paging: `offset` on a tool with its own `limit` fetches through offset+limit, so `list_dashboards limit=10 offset=30` no longer returns an empty page while more exist.
+- A result too big for the output cap that is one wide object (`get_record` on a 200-field alert) is cut by whole fields: empty fields hidden first, then the largest, with the left-out field names to ask for via `fields=`.
+- `verify_widget render`: finds the tile of a widget that sets its own `scope.config` (cardView), so the tile screenshot is taken.
+- Result store: stamps are ordered across processes and survive a wall-clock step back (directory lock + newest-on-disk), so prune never drops the newest result.
 - `module-building` skill: no publish before the user's yes to the plan, and no swapping a missing named role for Full App Permissions (an eval agent did both).
 - Read-only gate: names that END in a read verb (`ioc_search`, `threat_intel_search`, `domain_lookup`), `predict`/`classify`, and `get_verdict_set` now count as reads; `train`, `set_verdict` and friends stay writes. Found in an eval: FortiGuard IOC search and the phishing classifier were refused as writes.
 - `investigate_alert`: indicators written in the description/name/source data (refanged: hxxp, [.]) are extracted when no indicator field holds them, and reported apart.

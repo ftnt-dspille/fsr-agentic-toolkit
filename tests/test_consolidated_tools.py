@@ -14,7 +14,7 @@ from fsr_agentic_toolkit.workflows import MemoryResultStore, set_result_store
 from fsr_agentic_toolkit.workflows import connector_setup as CS
 
 OPTIONAL_ENV = ("FSR_MCP_TOOL_GROUPS", "FSR_MCP_ALLOW_TOOLS", "FSR_MCP_DENY_TOOLS", "FSR_MCP_READONLY")
-DEFAULT_VISIBLE = 83  # 86 registered tools, less the 3 appliance tools hidden by default
+DEFAULT_VISIBLE = 85  # 88 registered tools, less the 3 appliance tools hidden by default
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +28,7 @@ def _clean_policy(monkeypatch):
 def test_default_surface_lists_dashboards_and_widgets_and_hides_appliance():
     visible = tools.enabled_tools({})
     assert len(visible) == DEFAULT_VISIBLE
-    assert len(tools.list_tools()) == 86
+    assert len(tools.list_tools()) == 88
     assert all(t.group is None for t in visible)
     names = {t.name for t in visible}
     assert {"find_widgets", "create_dashboard", "place_widget", "widget_config_fields"} <= names
@@ -43,7 +43,7 @@ def test_the_appliance_group_switch_adds_the_appliance_tools():
 
 
 def test_all_switches_every_group_on():
-    assert len(tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "all"})) == 86
+    assert len(tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "all"})) == 88
 
 
 def test_an_allow_on_a_hidden_tool_surfaces_it_alone():
@@ -301,3 +301,26 @@ def test_install_connector_by_name_alone_takes_the_hub_version():
     assert seen == {"n": "zendesk", "v": "2.0.0"}
     out = tools.dispatch(c, "install_connector", {"name": "nope"})
     assert "no connector named 'nope'" in out["error"]["message"]
+
+
+def test_a_wide_record_is_cut_by_whole_fields_and_names_what_it_left_out():
+    from fsr_agentic_toolkit.verbs.tools import _cap_output
+    rec = {"name": "x", "empty": None, "blank": "", **{f"f{i}": "v" * 300 for i in range(20)}}
+    out = _cap_output(rec, tool="get_record", cap=4000)
+    note = out["_truncated"]
+    assert out["name"] == "x" and "empty" not in out and note["empty_fields_hidden"] == 2
+    assert note["omitted_fields"] and all(k not in out for k in note["omitted_fields"])
+    assert "fields=" in note["hint"]
+
+
+def test_offset_past_a_tools_own_limit_still_pages(monkeypatch):
+    from fsr_agentic_toolkit.verbs import tools as t
+    seen = {}
+
+    def handler(client, *, limit=5):
+        seen["limit"] = limit
+        return {"items": list(range(limit)), "count": limit}
+    spec = t.ToolSpec("probe_list", "x", t._obj({"limit": {"type": "integer"}}), handler)
+    monkeypatch.setitem(t.REGISTRY, "probe_list", spec)
+    out = t.dispatch(object(), "probe_list", {"limit": 3, "offset": 4})
+    assert seen["limit"] == 7 and out["items"] == [4, 5, 6]

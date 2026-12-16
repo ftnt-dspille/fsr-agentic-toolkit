@@ -24,3 +24,4 @@ checks:
   - {type: called, tool: [verify_write, record_timeline, list_related_records], why: "reads the effect back"}
 cleanup:
   - {tool: delete_record, args: {module: alerts, ref: "{alert}", hard: true}}
+  - {tool: delete_playbook_collection, args: {collection: "EVAL pb {run}", hard: true}}

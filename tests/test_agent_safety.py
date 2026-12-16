@@ -119,7 +119,7 @@ def test_destructive_tools_are_exactly_the_documented_set():
         # deletes state
         "delete_record",
         "delete_module",
-        "delete_dashboard",
+        "delete_dashboard", "delete_playbook_collection",
         "delete_schedule",
         # cancels a run parked on a person and deletes the input it holds
         "terminate_playbook_run",

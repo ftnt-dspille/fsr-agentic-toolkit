@@ -3,12 +3,12 @@
 
 # Tools
 
-Every tool the MCP server can serve: 86 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
+Every tool the MCP server can serve: 88 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md).
 
 | Section | Tools |
 |---|---|
 | [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_playbook`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
-| [Everyday tools](#everyday-tools) | `list_modules`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
+| [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
 | [Building blocks](#building-blocks) | `validate_connector`, `scan_connector_code`, `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
 
@@ -244,6 +244,20 @@ Direct reads and writes the workflows don't cover.
 
 
 List every module on the FortiSOAR appliance as {type[, label][, plural]} (label/plural shown only when they differ from type). Start here to discover the correct module type before reading or writing records.
+
+
+### `list_roles`
+
+**read**
+
+
+List the box's roles (name, description). Use before granting a module to roles: grant only roles that exist, and ask when the one the user named does not. match= filters by name; module= adds each role's rights (create/read/update/delete) on that module.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `match` | string |  |
+| `module` | string |  |
 
 
 ### `describe_module`
@@ -915,6 +929,20 @@ Check a playbook's YAML OFFLINE (no appliance I/O): compile fsr_playbooks-format
 | Argument | Type | Description |
 |---|---|---|
 | `yaml_text` (required) | string | The playbook collection YAML source. |
+
+
+### `delete_playbook_collection`
+
+**destructive**
+
+
+Delete a playbook collection and every playbook in it, by exact name or uuid. Goes to the recycle bin unless hard=true. Only for a collection you created in this task, or with the user's yes.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `collection` (required) | string | Exact name or uuid. |
+| `hard` | boolean | Skip the recycle bin (default false). |
 
 
 ### `publish_playbook`

@@ -237,10 +237,15 @@ def _open_dashboard(page, origin: str, name: str) -> None:
 _MARK_TILE = """(wid) => {
   // A tile's own elements carry config.wid in their scope; its .widget-placement wrapper is an isolated
   // scope that does not. So look inside each placement and mark the placement.
-  const mine = (el) => { try { const sc = window.angular.element(el).scope();
-    return !!(sc && sc.config && sc.config.wid === wid); } catch (e) { return false; } };
+  // Walk a few $parent levels too: a widget that wraps its body in its own child scopes (cardView's card list)
+  // carries config only on an ancestor scope, and its first 40 divs may all be such children.
+  const mine = (el) => { try { let sc = window.angular.element(el).scope();
+    // A widget that sets its own scope.config (cardView) keeps the tile's wid only on scope.widget.config.
+    for (let i = 0; sc && i < 6; i++, sc = sc.$parent) {
+      if ((sc.config && sc.config.wid === wid) || (sc.widget && sc.widget.config && sc.widget.config.wid === wid)) return true; }
+    return false; } catch (e) { return false; } };
   const box = Array.from(document.querySelectorAll('.widget-placement'))
-    .filter((pl) => Array.from(pl.querySelectorAll('div, table')).slice(0, 40).some(mine))
+    .filter((pl) => Array.from(pl.querySelectorAll('*')).slice(0, 400).some(mine))
     .sort((a, b) => a.getBoundingClientRect().height - b.getBoundingClientRect().height)[0];
   if (!box) return false;
   box.setAttribute('data-render-tile', wid); return true;

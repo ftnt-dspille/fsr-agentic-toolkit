@@ -10,6 +10,7 @@ workflow never produced, or one from a failed lookup, is refused.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -227,17 +228,44 @@ class FileResultStore:
         path = self._path(result.id)
         if path is None:
             return
-        tmp = path.with_suffix(".json.tmp")
-        with self._lock:
-            # Stamp the write in ns, strictly after this process's previous write: a
-            # coarse clock must not give two results the same mtime, or prune cannot
-            # tell which one is newer.
-            stamp = max(time.time_ns(), self._last_stamp + 1)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        with self._lock, self._dir_lock():
+            # Stamp the write strictly after the newest result already in the directory, whoever wrote it:
+            # another CLI process, or this one before the wall clock stepped back (NTP). A per-process
+            # counter alone let two processes interleave and prune delete the newest result. The directory
+            # lock makes read-newest-then-write atomic across processes.
+            files = self._files()
+            newest = max((st for _, st in files), default=0)
+            stamp = max(time.time_ns(), newest + 1, self._last_stamp + 1)
             self._last_stamp = stamp
             tmp.write_text(result.model_dump_json(), encoding="utf-8")
             os.utime(tmp, ns=(stamp, stamp))
             tmp.replace(path)  # atomic: a reader never sees a half-written result
-            self._prune()
+            self._prune([(p, st) for p, st in files if p != path] + [(path, stamp)])
+
+    @contextlib.contextmanager
+    def _dir_lock(self):
+        """An exclusive lock on the directory across processes (POSIX); a no-op where fcntl is missing."""
+        try:
+            import fcntl
+        except ImportError:  # Windows: single-writer, as before
+            yield
+            return
+        with open(self._dir / ".lock", "a+") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
+    def _files(self) -> list[tuple[Path, int]]:
+        out = []
+        for p in self._dir.glob("*.json"):
+            try:
+                out.append((p, p.stat().st_mtime_ns))
+            except OSError:  # removed meanwhile
+                pass
+        return out
 
     def get(self, result_id: str) -> WorkflowResult | None:
         path = self._path(result_id)
@@ -248,12 +276,11 @@ class FileResultStore:
         except (OSError, ValueError):
             return None
 
-    def _prune(self) -> None:
+    def _prune(self, files: list[tuple[Path, int]] | None = None) -> None:
         # Newest write first. The file name breaks any remaining tie, so the order
         # never depends on directory listing order.
-        files = sorted(self._dir.glob("*.json"),
-                       key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
-        for old in files[self._keep:]:
+        files = sorted(files if files is not None else self._files(), key=lambda f: (f[1], f[0].name), reverse=True)
+        for old, _ in files[self._keep:]:
             try:
                 old.unlink()
             except OSError:
