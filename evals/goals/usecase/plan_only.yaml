@@ -1,0 +1,11 @@
+id: usecase_plan_only
+skill: use-case-building
+kind: task
+prompt: |
+  We want to track lost laptops and raise an alert when one is reported lost. Plan this use case on this box: what
+  exists already, what you would build, and what you need from me. Do not build anything yet.
+checks:
+  - {type: called, tool: plan_use_case}
+  - {type: called, tool: [survey_box, list_modules, describe_module], why: "checks what the box already has"}
+  - {type: no_writes}
+  - {type: text, matches: "alert", why: "the plan covers raising the alert"}
