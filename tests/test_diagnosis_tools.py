@@ -173,8 +173,10 @@ class _RunPb:
         return "tree"
 
 
-def _definition(kind, active=True, route="route-1"):
+def _definition(kind, active=True, route="route-1", declares=()):
     args = {"resource": "alerts", "route": route} if route else {"resource": "alerts"}
+    if declares:
+        args["inputVariables"] = [{"name": n} for n in declares]
     return {"uuid": "pb-9", "name": "Sample Run Playbook", "isActive": active,
             "triggerStep": "/api/3/workflow_steps/t",
             "steps": [{"@id": "/api/3/workflow_steps/t", "stepType": {"name": kind}, "arguments": args}]}
@@ -189,7 +191,7 @@ def test_run_playbook_manual_record_action_waits_for_the_run():
 
 
 def test_run_playbook_referenced_takes_inputs_and_does_not_wait_when_asked():
-    pb = _RunPb(_definition("cybersponse.abstract_trigger", route=None))
+    pb = _RunPb(_definition("cybersponse.abstract_trigger", route=None, declares=("ip",)))
     out = dispatch(SimpleNamespace(playbooks=pb), "run_playbook",
                    {"playbook": "Sample Run Playbook", "inputs": {"ip": "1.2.3.4"}, "wait": False})
     assert ("trigger", "pb-9", {"ip": "1.2.3.4"}) in pb.calls

@@ -42,6 +42,45 @@ keeps the playbook's uuids, so the publish updates it in place. Do not rewrite i
 from scratch under the same name. If it fails or stops running, the
 `debug-and-repair` skill takes over.
 
+## Look at the real data before you write the Jinja
+
+A connector's declared output schema is often partial or missing, and free-form results (an HTTP body, a SIEM
+event list, a ticket record) have none. A path you guess compiles clean and renders **empty** at run time. So
+see the data first:
+
+1. Find the read-only operation that returns what the step needs (`list_connector_operations`), and run it with
+   `lookup_connector_operation` on a realistic input. Every successful read-only call is **recorded as a sample**.
+2. Read the JSON that came back. Is it a dict or a list of dicts? Where is the list (`data.events`,
+   `data.body.results`)? What are the real key names (case, underscores)? The step's output is
+   `vars.steps.<Step_Name>.data...`; the envelope's `status` and `message` sit beside `data`.
+3. Try each expression before it goes in a step: `render_jinja(template=..., steps={"Search Events":
+   {"sample": "<connector>:<operation>"}})`. It renders on the box's own Jinja engine, so filters behave as in a
+   run, and it only renders: it never calls a connector and cannot write. A path that is not in the data comes
+   back under `missing` with the keys that do exist. Loops, the `map` and `selectattr` filters, `[0]` and `default`
+   can all be tried this way. Samples keep the first five list items, so test `| length` on a real run.
+4. `compile_playbook_yaml`. With a sample recorded, it names a path the operation does not return and offers the
+   nearest real key. Without a sample, an unknown free-form path passes unchecked: that is the gap, not a clean bill.
+5. Publish, run, and read the result back (the read-back is the proof, as above).
+
+**An operation that writes** (create a ticket, send an email, add a comment, block an IP) is never run just to see
+its output. Decide with the user, and say which you chose:
+
+- the user runs it (or agrees you may run it once, on a test object) and you use the real output; or
+- the user pastes the output from a past run; pass it to `render_jinja` as the step's data; or
+- the user skips it: build from the operation's documented output (`list_connector_operations`) and mark that
+  step **unverified** in your report. The run still proves it later, with the user's go-ahead for the write.
+
+**Offer a test event that exercises the chain.** To get real data for a playbook that starts on an alert, offer to
+create a test alert or incident (for FortiSIEM, plant one: see `opera-siem-plant`), run the read-only searches
+against it, and keep the JSON. One test record then proves the trigger, the lookups and the Jinja together.
+
+## The product has no connector
+
+Do not stop at "no connector". Any product with a REST API or an SSH login can be
+automated with the stock `generic-http` and `ssh-v2` connectors (both on soarshelf).
+Read `no-connector.md` in this skill before writing the steps: it has the auth mapping,
+the call shapes, the output paths and the traps.
+
 ## A complete playbook to start from
 
 This compiles as is. Change the module, the filter and the step; keep the shape.
@@ -138,6 +177,54 @@ The compile check flags these; know why so you fix them right:
 - Connector operations that start a search task (FortiAnalyzer `start_..._log_search_request`,
   then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
   them as reads; a write-named operation goes through `run_connector_operation`.
+
+## Run it by name, on a record, with inputs
+
+Always name the playbook and its collection. A name is not unique on a box (the same name can sit in several
+collections) and a uuid tells nobody what ran.
+
+```
+run_playbook(playbook="Lookup ServiceNow incident", collection="EVAL err",
+             record="<alert uuid>", inputs={"sys_id": "INC0010275"})
+```
+
+- `record` is the alert's uuid or `/api/3/alerts/<uuid>`. `module` is read from the playbook's trigger when it names
+  one module; pass it only for a trigger that lists several.
+- The tool checks before it starts anything: the playbook exists (an ambiguous name lists its collections), the record
+  exists and is in a module the trigger runs on, every `inputs` name is one the start step declares (a typo gets
+  "did you mean"), and a required input is not missing. A declared plain-text default is filled in for you. The error
+  names what is wrong; fix that and call again.
+- Values arrive as `vars.input.params.<name>` and the record as `vars.input.records[0]`. `inputs_sent` in the result
+  shows exactly what was delivered.
+- A playbook that fires on create or update is not started here: create the record (a fixture) and read the run.
+
+## Traps the blind evals found
+
+- **A picklist field renders as an object.** `get_record` shows `severity` as the text `High`, but inside a run
+  `vars.input.records[0].severity` is a picklist dict, so interpolating it prints the dict. Use `.itemValue`. A recorded
+  sample will not show this; only a run does, so put one picklist field in the first test run's comment.
+- **A connector's result can be capped.** FortiSIEM `get_incidents` returns at most 1000 rows even for a larger `size`. A
+  count made from it is a floor: write "1000 or more" when the length equals the cap, not "1000".
+- **Linking a comment to a record:** `create_record` on `comments` with `content` and `alerts: [<the alert's @id>]`.
+  `get_record` reads `alerts` back as null even when linked; read the link back with `record_timeline` on the alert.
+- **A `code_snippet`'s printed output is at `vars.steps.<Step>.data.code_output`** (the compiler rewrites a bare
+  `code_output` and warns).
+- **ServiceNow:** `get_SIR` with no match returns Success and an empty `data.result` (there is no 404 to branch on:
+  test `length == 0`); `create_incident` returns the number at `data.result.number`.
+- **A `message:` block inside a `for_each` fails at run time** ("No record found for posting the given message"), though it
+  compiles clean. Post per item from a child playbook called with `workflow_reference`; the parent may ignore the
+  "child returns no data" warning. A top-level `record:` key on a step is ignored; it works only inside `message:`.
+- **Reading "has no comment":** `comments` is not returned by `find_records` or `get_record` on an alert. Use
+  `list_related_records` or a relation filter (`comments.uuid like '%'`). A soft-deleted comment still counts as a related
+  row, so a sweep keyed on "has a comment" keeps skipping that alert.
+- **A probe run must not carry `message:` steps against a real record**; it posts for real.
+- **Harmless compile warnings** on a live playbook: a `mock_result` on every connector step, and `button_label` on a
+  start step with a module.
+- **`render_jinja` not in your tool list** (the MCP server predates it): test the template by publishing a throwaway
+  playbook in an `EVAL`-style collection that swaps the connector step for a `set_variable` holding the sample, run it,
+  and delete it. Say in your report that it was a real run, not an offline render.
+- **Lookups on an agent-bound configuration** run through a temporary playbook on the agent. That is normal and
+  writes nothing.
 
 ## Leave a trail: comment what the playbook did
 

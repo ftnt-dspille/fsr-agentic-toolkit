@@ -83,6 +83,28 @@ def _orient(*, goal: str = "", modules: list | None = None, fresh: bool = False)
     return orient(goal=goal, modules=modules, fresh=fresh)
 
 
+def _orient_tool(client: Any, *, goal: str = "", modules: list | None = None, fresh: bool = False,
+                 detail: bool = False) -> dict[str, Any]:
+    """survey_box, short by default.
+
+    Every finding was repeated as evidence and again as structured data, so a survey of one module ran 6k characters
+    against a 4k cap and arrived cut off. The default keeps the findings, unknowns, next steps and the data
+    (field names and types, picklists, access, matched connectors); ``detail=true`` adds the evidence block back.
+    """
+    _bind(client)
+    out = _orient(goal=goal, modules=modules, fresh=fresh).to_tool()
+    if detail or not isinstance(out, dict):
+        return out
+    out.pop("evidence", None)
+    for f in out.get("findings") or []:
+        if isinstance(f, dict):
+            f.pop("evidence", None)
+    box = (out.get("data") or {}).get("box")
+    if isinstance(box, dict) and box.get("mcp_servers"):
+        box["mcp_servers"] = len(box["mcp_servers"])
+    return out
+
+
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
@@ -428,8 +450,10 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "role or team, with the fix), and the configured connectors matching the goal.",
         _obj({"goal": _STR, "modules": _STRS,
               "fresh": {"type": "boolean",
-                        "description": "Skip the 2-minute cache (after you changed the box)."}}),
-        _wf(_orient),
+                        "description": "Skip the 2-minute cache (after you changed the box)."},
+              "detail": {"type": "boolean",
+                         "description": "Add the evidence block behind each finding (default false: shorter)."}}),
+        _orient_tool,
         workflow=True,
         aliases=("orient",),
     ),

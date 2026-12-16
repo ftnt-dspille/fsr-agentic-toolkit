@@ -1012,7 +1012,31 @@ def _h_search_content_hub(client, *, search: str = "", limit: int = 20) -> Any:
     return {"connectors": out, "note": "install with install_connector(name=<name>, version=<version>)"}
 
 
-def _h_list_connectors(client, *, match=None, limit=None) -> Any:
+_CONFIG_SHOWN = ("server_url", "url", "host", "hostname", "address", "port", "username", "user", "verify_ssl",
+                 "authentication_type", "auth_type", "auth_method", "domain", "tenant")
+
+
+def _config_rows(client, connector: str) -> list[dict]:
+    """One row per saved configuration: name, default flag, and the non-secret settings by value.
+
+    Live: a blind agent could not tell which ServiceNow configuration was the mock, or what URL a configuration
+    pointed at, and guessed names. Only a short allow-list of settings is shown with its value; every other
+    field (passwords, tokens, keys) is named but never valued.
+    """
+    rows = []
+    for cfg in client.connectors.list_configurations(connector=connector):
+        d = cfg.model_dump() if hasattr(cfg, "model_dump") else dict(cfg)
+        values = d.get("config") if isinstance(d.get("config"), dict) else {}
+        rows.append({
+            "name": d.get("name"),
+            "default": bool(d.get("default")),
+            "settings": {k: values[k] for k in _CONFIG_SHOWN if k in values and values[k] not in (None, "")},
+            "other_fields": sorted(k for k in values if k not in _CONFIG_SHOWN),
+        })
+    return rows
+
+
+def _h_list_connectors(client, *, match=None, limit=None, configs=False) -> Any:
     """List configured connectors as one compact line each.
 
     The full ``InstalledConnector`` is ~10 KB apiece (93% base64 icons), so a
@@ -1051,7 +1075,13 @@ def _h_list_connectors(client, *, match=None, limit=None) -> Any:
     total = len(rows)
     if limit:
         rows = rows[: int(limit)]
-    return {"connectors": rows, "count": len(rows), **({"total": total} if total != len(rows) else {})}
+    result = {"connectors": rows, "count": len(rows), **({"total": total} if total != len(rows) else {})}
+    if configs:
+        if not terms or len(rows) > 5:
+            result["configurations_note"] = "configs=true needs match= narrowing to at most 5 connectors"
+        else:
+            result["configurations"] = {r.split(" ")[0]: _config_rows(client, r.split(" ")[0]) for r in rows}
+    return result
 
 
 def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]:
@@ -1206,7 +1236,23 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
     _drop_live_read_caches(client)  # a configuration made or removed since the last call must not resolve to a stale id
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
+    _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
+
+
+def _keep_sample(connector, operation, meta, params, out) -> None:
+    """Record a successful READ-ONLY result as the sample the playbook checks and render_jinja use."""
+    from .. import samples
+    from . import lookups
+
+    try:
+        read_only, _why = lookups.is_read_only_operation(
+            operation, annotation=(meta or {}).get("annotation"), category=(meta or {}).get("category")
+        )
+    except Exception:  # noqa: BLE001 -- sampling is best effort
+        return
+    if read_only:
+        samples.record(connector, operation, out, params)
 
 
 def _execute_connector(client, connector, operation, *, params=None, config=None, agent=None) -> Any:
@@ -1241,6 +1287,38 @@ def _refuse_missing_required(meta: dict, connector: str, operation: str, params)
             "params={...}; list_connector_operations(connector=..., operation=...) lists each "
             "input with its type and options."
         )
+
+
+def _h_render_jinja(client, *, template, steps=None, input=None, record=None, list_samples=False) -> Any:
+    """Render a Jinja template on the box's own engine against real data, before it goes into a playbook step.
+
+    The data is a recorded sample (``{"sample": "connector:operation"}`` from an earlier read-only call), a full
+    envelope, or the bare ``data`` payload. A path that stops short of the data is named with the keys that exist."""
+    from .. import samples
+
+    if list_samples:
+        return {"samples": samples.listing()}
+    ctx, unresolved = samples.context_from(steps, input, record)
+    if unresolved:
+        return {
+            "error": {
+                "type": "no_sample",
+                "message": f"no recorded sample for {', '.join(unresolved)}: run that read-only operation first "
+                "(lookup_connector_operation), or pass the data itself.",
+                "tool": "render_jinja",
+            }
+        }
+    rendered = client.playbooks.render_jinja(template, ctx)
+    missing = samples.missing_paths(template, ctx)
+    text = rendered.strip()
+    empty = text in ("", "None") or text.replace(" ", "").replace("\n", "") == '{"result":""}'
+    out: dict[str, Any] = {"rendered": "" if empty and text != "None" else rendered, "empty": empty}
+    if missing:
+        out["missing"] = missing
+        out["note"] = "these paths are not in the data: the step would render them empty. Fix the path from `available`."
+    elif empty:
+        out["note"] = "rendered empty although every path exists: the value is empty, or a filter dropped it."
+    return out
 
 
 def _h_find_pyfsr_method(client, *, task, limit=8) -> Any:
@@ -1292,6 +1370,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
     _refuse_missing_required(meta, connector, operation, params)
     _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
+    _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
 
 
@@ -1324,7 +1403,31 @@ def _latest_run(result: Any) -> Any:
     return rows[0] if rows else {"run": None}
 
 
-def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False) -> Any:
+def _playbook_in_collection(client, playbook, playbook_uuid, collection, *, strict=False):
+    """``(playbook, playbook_uuid)`` with a name plus collection turned into the one playbook's uuid.
+
+    A name can sit in several collections; a run list or a wait scoped by bare name mixes them. ``strict`` (a write,
+    such as a schedule) also refuses a bare name that is not unique.
+    """
+    if playbook_uuid or not playbook or not (collection or strict):
+        return playbook, playbook_uuid
+    from .diagnosis_tools import _collection_name, _resolve_playbook
+
+    if collection:
+        return None, str(_resolve_playbook(client, playbook, collection).get("uuid") or "") or None
+    finder = getattr(client.playbooks, "find", None)
+    rows = list(finder(name=playbook, limit=20)) if finder else []
+    if len(rows) > 1:
+        where = sorted({_collection_name(client, (r.get("collection") if isinstance(r, dict) else getattr(r, "collection", None)))
+                        for r in rows})
+        raise ValueError(f"{len(rows)} playbooks are named {playbook!r} (collections: {', '.join(where)}): "
+                         "pass collection=<name> to pick one")
+    return playbook, None
+
+
+def _h_list_playbook_runs(client, *, playbook=None, playbook_uuid=None, limit=20, status=None, compact=False,
+                          collection=None) -> Any:
+    playbook, playbook_uuid = _playbook_in_collection(client, playbook, playbook_uuid, collection)
     scope = {"playbook_uuid": playbook_uuid} if playbook_uuid else {}
     runs = to_jsonable(client.playbooks.execution_history(playbook=playbook, limit=limit, **scope))
     rows = (
@@ -1362,6 +1465,7 @@ def _h_get_playbook_run(
     fields=None,
     steps=None,
     record=None,
+    collection=None,
 ) -> Any:
     """One run by pk. With wait=true: block until that run is terminal (run_pk), or until the playbook's
     newest run (optionally one newer than ``since``) is (playbook / playbook_uuid).
@@ -1371,6 +1475,7 @@ def _h_get_playbook_run(
     the box's host, client addresses) are removed from every path."""
     from ..output_scrub import narrow, scrub
 
+    playbook, playbook_uuid = _playbook_in_collection(client, playbook, playbook_uuid, collection)
     if record and not run_pk:
         if not (playbook or playbook_uuid):
             raise ValueError("record needs playbook (or playbook_uuid): the run of that playbook the record started")
@@ -2154,6 +2259,9 @@ def _grounded_required_fixes(yaml_text: str, client: Any = None) -> list[dict[st
         from fsr_playbooks.mcp_server.tools_verify import verify_playbook
     except Exception:  # noqa: BLE001 -- optional dependency / older library
         return None
+    from .. import samples
+
+    samples.load_into_verify()  # shapes measured from real read-only calls, so a typo'd path is named
     try:
         # The same catalog the compile read: a grounded check against the packaged one reports the box's own
         # connectors as unknown.
@@ -2608,7 +2716,9 @@ def _h_schedule_playbook(
     timezone="UTC",
     enabled=True,
     exit_if_running=True,
+    collection=None,
 ) -> Any:
+    playbook, playbook_uuid = _playbook_in_collection(client, playbook, playbook_uuid, collection, strict=True)
     if playbook_uuid is not None:
         workflow_iri = f"/api/3/workflows/{playbook_uuid}"
     elif playbook is not None:
@@ -3442,6 +3552,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
                     "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                 },
                 "limit": _LIMIT,
+                "configs": {"type": "boolean", "description": "With a narrow match, also list each connector's saved "
+                            "configurations: name, which is the default, and non-secret settings (URL, username, "
+                            "verify_ssl). Secrets are never shown."},
             }
         ),
         _h_list_connectors,
@@ -3533,6 +3646,29 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_run_connector_operation,
         mutating=True,
+    ),
+    ToolSpec(
+        "render_jinja",
+        "Try a playbook Jinja expression on real data before you put it in a step. Renders on the box's own "
+        "Jinja engine, so filters and `vars.steps.<Step>.data...` behave as in a run. Get the data by running a "
+        "READ-ONLY operation first (lookup_connector_operation records every successful result as a sample); "
+        "then steps={'Search Events': {'sample': 'fortinet-fortisiem:search_events'}} uses it. Or pass the data "
+        "yourself under steps (bare data or a full envelope). A path the data does not have comes back under "
+        "`missing` with the keys that exist, so you fix it before publishing. list_samples=true lists what is recorded.",
+        _obj(
+            {
+                "template": {"type": "string", "description": "The Jinja text, e.g. '{{ vars.steps.Get_Release.data.body.tag_name }}'."},
+                "steps": {
+                    "type": "object",
+                    "description": "Step display name -> {'sample': 'connector:operation'}, a full envelope, or the bare data payload.",
+                },
+                "input": {"type": "object", "description": "Values for vars.input.params.<name>."},
+                "record": {"type": "object", "description": "A trigger record, for vars.input.records[0]."},
+                "list_samples": {"type": "boolean", "description": "List the recorded samples instead of rendering."},
+            },
+            [],
+        ),
+        _h_render_jinja,
     ),
     ToolSpec(
         "find_pyfsr_method",
@@ -3628,6 +3764,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         _obj(
             {
                 "playbook": {"type": "string", "description": "Playbook name to scope to (optional)."},
+                "collection": {"type": "string", "description": "Collection name, to pick the playbook when its name "
+                               "is in more than one collection."},
                 "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
                 "status": {
                     "description": "Keep runs with this status (e.g. failed, finished, active), or a list.",
@@ -3653,6 +3791,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
             {
                 "run_pk": {"type": "string", "description": "The run's primary key."},
                 "playbook": _PLAYBOOK,
+                "collection": {"type": "string", "description": "Collection name, to pick the playbook when its name "
+                               "is in more than one collection."},
                 "playbook_uuid": {"type": "string", "description": "Identify the playbook by UUID instead of name."},
                 "wait": {"type": "boolean", "description": "Block until the run finishes (default false)."},
                 "since": {
@@ -3877,6 +4017,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
             {
                 "name": {"type": "string", "description": "Schedule display name."},
                 "playbook": _PLAYBOOK,
+                "collection": {"type": "string", "description": "Collection name, to pick the playbook when its name "
+                               "is in more than one collection."},
                 "playbook_uuid": {
                     "type": "string",
                     "description": "Identify the playbook by UUID instead of name.",
