@@ -1,13 +1,12 @@
 # Changelog
 
-## 0.4.41
+## 0.4.42
 
-- `get_record` says what a missing record returns: a NotFound error, and `find_records` with its total (0) is the way to prove a record is gone. A FortiAgent teardown read back with `get_record` showed that error in its picture.
-- `schedule_playbook` no longer returns the new schedule's `id`: it is a per-request encrypted token (pyfsr `ScheduledTask.id`), not a stable key. Schedules are addressed by name.
-
-## Unreleased
-
-
+- Tool output is lean: the wire form is compact JSON (about a third smaller), `describe_module` rows drop defaults and pages with a `match=` hint, `get_playbook_run` and `list_playbook_runs` are compact by default, `debug_playbook_run` and the workflow envelopes say each fact once, and `survey_box` returns its data without findings that restate it (`detail=true` for everything). Anything over 4000 characters pages instead of truncating; `get_playbook_yaml` pages with `part=`.
+- `list_ai_config` returns structured rows with `api_key_set` and never a key; provider keys and Bearer tokens are masked in any string value.
+- `get_playbook_yaml` with a name that matches no playbook returns the real names instead of another playbook's YAML.
+- `investigate_alert`: attack names are not taken as domains, indicators are listed once, and an MCP tool that does not say whether it only reads is labelled as such. `setup_connector` reports a refused secret once. `run_playbook_yaml` lists steps in run order. `set_playbook_log_config` is marked as a write. `verify_write`'s picklist mismatch hint is shorter.
+- Docs: a one-line-per-tool page, a guide for each workflow tool, a note per skill (why it recommends the tools it does) and a generated skill-to-tool matrix.
 - `create_dashboard replace=true` on a dashboard this session did not create is refused unless `expect_wireframe` matches the dashboard as it is now (a dry run returns it as `current_wireframe`). Agents that auto-approve tool calls replaced dashboards in 2 of 3 eval runs.
 - A failed run with no step error or output is explained: `debug_playbook_run`, `get_playbook_run` and the wait tools read the box's playbook log level only in that case and say which setting is why the step logs are empty (failed-run DEBUG off, a playbook's `debug: true` ignored because `allow_pb_to_override` is off, or the settings on and still empty), with the fix.
 - New `set_playbook_log_config` (tier 2, approval): turns on DEBUG logging for failed runs (`failed_runs`, the default) so their step errors are kept. `debug` (every run) and `allow_playbook_override` change only when named. Reads the setting back.
@@ -40,6 +39,12 @@
 - The `widget-design` skill description says when to use it in plain "Use when" form (no quoted phrases), so the FortiAgent skill scan no longer raises `quality.description_trigger`.
 
 - `run_connector_operation` and `lookup_connector_operation` take an optional `agent` (name or agentId). An operation on an agent-bound configuration runs on that agent through a temporary playbook (pyfsr `execute(agent=...)`), so the result is real instead of the fire-and-forget empty `data`. The result names the agent and the temporary playbook and confirms it was removed. Hub configurations are unchanged. Needs pyfsr 0.38.12 or later (the release after the `execute(agent=...)` change, pyfsr PR #94); the pyfsr floor in `pyproject.toml` is raised at that release.
+
+## 0.4.41
+
+- `get_record` says what a missing record returns: a NotFound error, and `find_records` with its total (0) is the way to prove a record is gone. A FortiAgent teardown read back with `get_record` showed that error in its picture.
+- `schedule_playbook` no longer returns the new schedule's `id`: it is a per-request encrypted token (pyfsr `ScheduledTask.id`), not a stable key. Schedules are addressed by name.
+
 
 ## 0.4.39
 
