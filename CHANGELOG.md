@@ -7,6 +7,7 @@
 
 ## Unreleased
 
+- `module-building` skill: no publish before the user's yes to the plan, and no swapping a missing named role for Full App Permissions (an eval agent did both).
 - Read-only gate: names that END in a read verb (`ioc_search`, `threat_intel_search`, `domain_lookup`), `predict`/`classify`, and `get_verdict_set` now count as reads; `train`, `set_verdict` and friends stay writes. Found in an eval: FortiGuard IOC search and the phishing classifier were refused as writes.
 - `investigate_alert`: indicators written in the description/name/source data (refanged: hxxp, [.]) are extracted when no indicator field holds them, and reported apart.
 - `create_dashboard`: `allow_unconfigured` covers missing settings only; a widget built for another page (View Panel) is always refused. In an eval run an agent used the flag to force one onto a dashboard.

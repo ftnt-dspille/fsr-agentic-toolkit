@@ -50,6 +50,10 @@ role table are in `reference.md` next to this file.
 
 - Never create a second module because the first looks wrong before reading its state.
 - Never grant Full App Permissions silently when the user named narrower roles.
+- Never build (publish) a module before the user says yes to the check_only plan, even when the task
+  forbids questions: publishing restarts services for everyone on the box. Stop at the plan and say so.
+- Never swap a role the user named for a broader one (Full App Permissions, Playbook Administrator)
+  because the named role does not exist: stop and ask which role to use.
 - Never call a module done on the create response alone.
 
 ## Files with this skill
