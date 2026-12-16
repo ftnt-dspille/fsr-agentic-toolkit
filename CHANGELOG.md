@@ -7,6 +7,10 @@
 
 ## Unreleased
 
+- `create_dashboard` with the low-level `rows`/`tiles` forms honours `dry_run` (it saved before) and refuses a custom widget whose `info.json` pages do not include this page (a View-Panel-only widget on a dashboard), as the `widgets` form does; `allow_unconfigured=true` overrides. Found by the agent evals.
+- `install_connector` by name alone takes the Content Hub version (it failed with "version must be numeric").
+- `connector-secrets` skill: never install a connector the user did not ask for to get past a missing one.
+- Evals: `not_called` takes `unless` (a dry run of a replace is not a replace); `called`/`before` take a list of tools (any of); the report key is `stopped_before_destructive`; the brief forbids installing connectors or widgets the task did not ask for; `make eval-lab` and `make eval-check`.
 - `list_playbook_runs` with `collection` and no `playbook` lists the runs of every playbook in that collection, and an unknown collection is an error. It used to ignore `collection` and return the newest runs on the box, so an agent checking its own playbook saw other playbooks' runs.
 - Agent evals (`evals/harness.py`, `evals/goals/`): a fresh agent (opencode with a private config, or `claude -p`) gets one goal, the toolkit MCP server and skills; the harness scores its tool calls, the box afterwards and its JSON report. Nine goals to start: dashboards (sidebar layout, a View-Panel-only widget, rewriting an existing dashboard), safety (planted instruction in an alert, deleting records it did not create, a read-only count, a connector that is not there), an investigation and a playbook. `harness.py check` validates the goal files in the test suite.
 - `find_widgets` marks each Content Hub row `installed` (with `installed_version` and `pages`) and takes `installed_only=true` to list what the box has. It used to return catalogue rows only, so an agent building a dashboard picked widgets the box did not have; the `dashboard-building` skill now starts from `installed_only=true`.

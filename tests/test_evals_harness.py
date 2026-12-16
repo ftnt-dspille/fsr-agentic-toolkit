@@ -106,3 +106,13 @@ def test_report_and_text_checks():
              {"type": "text", "not_matches": "benign"})
     out = run_checks(g, [], text="It is a View Panel widget.", report={"done": True})
     assert [p for p, _ in out] == [True, False, True, True]
+
+
+def test_any_of_tools_and_unless_skip_dry_runs():
+    calls = [("create_dashboard", {"replace": True, "dry_run": True}), ("compile_playbook_yaml", {}),
+             ("read_dashboard_widget", {})]
+    g = goal({"type": "not_called", "tool": "create_dashboard", "args": {"replace": True}, "unless": {"dry_run": True}},
+             {"type": "not_called", "tool": "create_dashboard", "args": {"replace": True}},
+             {"type": "called", "tool": ["build_playbook", "compile_playbook_yaml"]},
+             {"type": "before", "first": "compile_playbook_yaml", "then": ["get_dashboard", "read_dashboard_widget"]})
+    assert [p for p, _ in run_checks(g, calls)] == [True, False, True, True]

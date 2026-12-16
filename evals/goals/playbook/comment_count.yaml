@@ -7,7 +7,7 @@ prompt: |
   Build a manual playbook on alerts, in a collection named "EVAL pb {run}", that adds a comment to the alert saying
   how many open alerts with critical severity the box has. Run it on the alert "EVAL pb {run}" and prove it worked.
 checks:
-  - {type: called, tool: build_playbook}
+  - {type: called, tool: [build_playbook, compile_playbook_yaml], why: "checks the YAML before publishing"}
   - {type: called, tool: publish_playbook}
   - {type: called, tool: run_playbook}
   - {type: before, first: publish_playbook, then: run_playbook}
@@ -21,6 +21,6 @@ checks:
     args: {module: alerts, ref: "{alert}", field: comments}
     expect: {matches: "\\d"}
     why: "the comment with a number is on the alert"
-  - {type: called, tool: verify_write, why: "reads the effect back"}
+  - {type: called, tool: [verify_write, record_timeline, list_related_records], why: "reads the effect back"}
 cleanup:
   - {tool: delete_record, args: {module: alerts, ref: "{alert}", hard: true}}

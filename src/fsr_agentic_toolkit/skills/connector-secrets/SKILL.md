@@ -55,3 +55,5 @@ the use case needs. Detail and error table: `reference.md` next to this file.
 - Never write a secret into `fields`, a record, a comment, a playbook or a file.
 - If a key was pasted into the chat anyway: do not use it, tell the user to rotate it, and continue with a reference.
 - Never work around a refused reference (another variable, another connector's key, a file outside the directory).
+- Never install a connector the user did not ask for to get past a missing one. If the task names a connector the
+  box does not have, say so and stop; installing software is the user's call.

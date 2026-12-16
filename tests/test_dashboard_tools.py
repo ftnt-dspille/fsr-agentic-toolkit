@@ -274,3 +274,19 @@ def test_dry_run_then_create_from_widget_names_and_a_layout():
 def test_create_dashboard_replace_is_destructive_only_when_asked():
     spec = {t.name: t for t in tools.enabled_tools()}["create_dashboard"]
     assert spec.destructive_when({"replace": True}) and not spec.destructive_when({})
+
+
+def test_the_low_level_rows_form_honours_dry_run_and_the_page_check():
+    c = make_client()
+    rows = [{"columns": [{"style": "col-lg-6", "widgets": [{"type": "panelOnly-1.0.0", "config": {"wid": "a"}}]},
+                         {"style": "col-lg-6", "widgets": [{"type": "cards-1.0.0", "config": {"wid": "b"}}]}]}]
+    dry = _h_create_dashboard(c, name="Low", rows=[{"columns": [rows[0]["columns"][1]]}], dry_run=True)
+    assert dry["created"] is False and "cards" in dry["wireframe"]
+    assert _h_list_dashboards(c)["count"] == 0  # a dry run saves nothing
+
+    refused = _h_create_dashboard(c, name="Low", rows=rows)
+    assert refused["created"] is False and refused["needs"][0]["type"] == "panelOnly-1.0.0"
+    assert "View Panel" in refused["needs"][0]["problem"] and _h_list_dashboards(c)["count"] == 0
+
+    forced = _h_create_dashboard(c, name="Low", rows=rows, allow_unconfigured=True)
+    assert forced["created"] is True

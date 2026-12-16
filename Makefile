@@ -44,3 +44,15 @@ docs-reference: ## regenerate docs/reference from the tool registry and skills
 
 docs: docs-reference ## build the docs site locally (strict)
 	uvx --with mkdocs-material mkdocs build --strict -d site
+
+# Agent evals (evals/README.md). On the lab: make eval-lab [ONLY=goal,goal] [MODEL=litellm/frank-default] [BOX=/soar/92]
+EVAL_PY ?= /opt/homelab/agent-mcp/venv/bin/python
+MODEL ?= litellm/frank-default
+BOX ?= /soar/92
+eval-check: ## validate the agent eval goal files
+	$(PY) evals/harness.py check
+
+eval-lab: ## run the agent evals on the lab (opencode on Frank against $(BOX))
+	$(EVAL_PY) evals/harness.py run $(if $(ONLY),--only $(ONLY)) \
+	  --toolkit /opt/homelab/agent-mcp/fsr-mcp-vault.sh --toolkit-env FSR_VAULT_PATH=$(BOX) \
+	  --env-file /opt/homelab/code-terminal/opencode.env --opencode $(HOME)/.opencode/bin/opencode --model $(MODEL)

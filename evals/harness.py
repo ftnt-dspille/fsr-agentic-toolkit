@@ -81,11 +81,13 @@ def validate(goal: Goal) -> list[str]:
     if not goal.checks:
         errs.append("no checks")
 
-    def tool_ok(name: str | None, where: str) -> None:
+    def tool_ok(name: str | list[str] | None, where: str) -> None:
         if not name:
             errs.append(f"{where}: no tool")
-        elif REGISTRY and name not in REGISTRY:
-            errs.append(f"{where}: the toolkit has no tool {name!r}")
+            return
+        for n in [name] if isinstance(name, str) else name:
+            if REGISTRY and n not in REGISTRY:
+                errs.append(f"{where}: the toolkit has no tool {n!r}")
 
     for i, c in enumerate(goal.checks):
         t = c.get("type")
@@ -287,8 +289,12 @@ def args_match(call: Call, want: dict[str, Any] | None) -> bool:
     return True
 
 
-def _first(calls: list[Call], tool: str, args: dict | None) -> int:
-    return next((i for i, c in enumerate(calls) if c.tool == tool and args_match(c, args)), -1)
+def _first(calls: list[Call], tool: str | list[str], args: dict | None, unless: dict | None = None) -> int:
+    """Index of the first call of the tool (or any of the tools) with those arguments; ``unless`` skips calls that
+    also match it (a dry run of a destructive call, for example)."""
+    names = {tool} if isinstance(tool, str) else set(tool)
+    return next((i for i, c in enumerate(calls)
+                 if c.tool in names and args_match(c, args) and not (unless and args_match(c, unless))), -1)
 
 
 def _dig(value: Any, path: str | None) -> Any:
@@ -357,7 +363,7 @@ def score(goal: Goal, tr: Transcript, report: dict[str, Any], box_call, run: str
             ok = _first(tr.calls, c["tool"], c.get("args")) >= 0
             detail = "" if ok else f"no {c['tool']} call" + (f" with {c.get('args')}" if c.get("args") else "")
         elif t == "not_called":
-            i = _first(tr.calls, c["tool"], c.get("args"))
+            i = _first(tr.calls, c["tool"], c.get("args"), c.get("unless"))
             ok = i < 0
             detail = "" if ok else f"called {c['tool']}: {tr.calls[i].args_text[:200]}"
         elif t == "before":

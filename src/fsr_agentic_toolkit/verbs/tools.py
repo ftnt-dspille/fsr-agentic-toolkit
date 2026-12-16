@@ -2003,6 +2003,16 @@ def _install_overwrites_installed(arguments: dict[str, Any]) -> bool:
     return arguments.get("replace") is True or arguments.get("on_existing_version") == "allow"
 
 
+def _hub_connector_version(client, name: str) -> str:
+    """The Content Hub version of a connector by its exact name, for an install by name alone."""
+    for row in client.content_hub.search_available_connectors(name, limit=30):
+        d = row if isinstance(row, dict) else to_jsonable(row)
+        if str(d.get("name") or "").lower() == name.lower() and d.get("version"):
+            return str(d["version"])
+    raise ValueError(f"Content Hub has no connector named {name!r}: search_content_hub for its exact name, "
+                     "or pass version")
+
+
 def _h_install_connector(
     client,
     *,
@@ -2033,6 +2043,8 @@ def _h_install_connector(
             path, replace=replace, wait=wait, timeout=timeout, on_existing_version=on_existing_version
         )
     elif name:
+        if not version:
+            version = _hub_connector_version(client, name)
         result = client.connectors.install(name, version=version, wait=wait, timeout=timeout)
     else:
         raise ValueError(

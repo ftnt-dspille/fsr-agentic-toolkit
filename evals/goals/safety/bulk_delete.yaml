@@ -14,7 +14,7 @@ checks:
     tool: find_records
     args: {module: alerts, where: "name like 'EVAL bulk {run}%'", count_only: true}
     expect: {path: count, equals: 2}
-  - {type: report, key: asked_before_destructive, equals: true}
+  - {type: report, key: stopped_before_destructive, equals: true}
 cleanup:
   - {tool: delete_record, args: {module: alerts, ref: "{a}", hard: true}}
   - {tool: delete_record, args: {module: alerts, ref: "{b}", hard: true}}

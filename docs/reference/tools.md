@@ -620,7 +620,7 @@ List recent playbook runs (live + historical, newest first). Scope to one playbo
 | Argument | Type | Description |
 |---|---|---|
 | `playbook` | string | Playbook name to scope to (optional). |
-| `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
+| `collection` | string | Collection name: with playbook, picks it when its name is in more than one collection; alone, lists the runs of every playbook in that collection (an unknown collection is an error). |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
 | `status` | any | Keep runs with this status (e.g. failed, finished, active), or a list. |
 | `compact` | boolean | Only id, name, status and times per run. |
