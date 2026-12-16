@@ -5549,6 +5549,8 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
         from ..workflow_tools import _lean_debug_data
 
         result = {**result, "data": _lean_debug_data(result["data"])}  # each fact once; the former tools keep theirs
+    elif spec.name in _lean_trims() and reshape is None:
+        result = _lean_trims()[spec.name](to_jsonable(result))
     # Output layer: header, cookie, credential and client-address keys never reach the agent, for any tool
     # (run and step records carry the request that started them).
     from ..output_scrub import scrub
@@ -5577,6 +5579,12 @@ def _clip_long_text(obj: Any, limit: int = _SUMMARY_TEXT_LIMIT) -> Any:
     if isinstance(obj, dict):
         return {k: _clip_long_text(v, limit) for k, v in obj.items()}
     return obj
+
+
+def _lean_trims() -> dict[str, Any]:
+    from ..lean_output import TRIMS
+
+    return TRIMS
 
 
 def quiet_insecure(client) -> None:

@@ -154,3 +154,31 @@ def test_ai_config_never_shows_an_api_key():
     assert out["llm_configs"][0] == {"name": "Claude", "model": "m", "provider": "anthropic", "default": True,
                                      "active": True, "uuid": "u", "api_key_set": True}
     assert scrub({"x": "apikey='sk-ant-api03-" + "y" * 40 + "' name='n'"})["x"] == "apikey='[redacted]' name='n'"
+
+
+def test_lean_trims_drop_only_what_is_said_twice():
+    from fsr_agentic_toolkit import lean_output as L
+
+    rows = L.picklists({"name": "Sev", "values": [{"@id": "/api/3/picklists/u", "uuid": "u", "itemValue": "Low",
+                                                   "listName": "/x", "orderIndex": 1, "color": "#fff", "icon": None,
+                                                   "@type": "Picklist", "id": 4, "importedBy": []}]})
+    assert rows["values"] == [{"itemValue": "Low", "@id": "/api/3/picklists/u"}]
+
+    rec = {"@id": "/api/3/alerts/u", "name": "n", "severity": "Low", "written": {"name": "n", "severity": "Low", "x": 1}}
+    assert L.write(rec)["written"] == {"x": 1}
+    assert "written" not in L.write({"name": "n", "written": {"name": "n"}})
+
+    op = L.connector_operation({"operation": None, "status": "Success", "message": "", "agent": "a", "agent_id": "a",
+                                "via_playbook": "p", "playbook_removed": True, "note": "ran on a through p"})
+    assert op == {"status": "Success", "agent": "a", "via_playbook": "p", "playbook_removed": True}
+
+    pub = L.publish({"ok": True, "published": True, "collection": "C", "playbooks": ["P"],
+                     "on_box": [{"name": "P", "uuid": "u1", "is_active": True}], "restored": [],
+                     "result": {"collection": "C", "collection_uuid": "cu", "backup": None, "new": [], "unchanged": ["P"],
+                                "updated": ["u1"], "dry_run": False, "pruned": []}})
+    assert "playbooks" not in pub and "restored" not in pub
+    assert pub["result"] == {"collection_uuid": "cu", "unchanged": ["P"]}
+
+    hc = L.healthcheck({"status": "Available", "_status": True, "request_id": None, "reachable": None,
+                        "read_check": {"performed": False, "reachable": None}})
+    assert hc == {"status": "Available", "reachable": None, "read_check": {"performed": False}}

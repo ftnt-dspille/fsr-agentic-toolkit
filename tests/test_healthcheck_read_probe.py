@@ -60,8 +60,8 @@ def test_a_working_read_keeps_available_and_says_it_was_reachable():
     out = _run(conn)
     assert out["status"] == "Available"
     assert out["reachable"] is True
-    assert out["read_check"] == {"performed": True, "operation": "get_joke", "reachable": True,
-                                 "status": "Success"}
+    # reachable is stated once, at the top: the read check does not repeat it
+    assert out["read_check"] == {"performed": True, "operation": "get_joke", "status": "Success"}
     assert conn.executed == [("get_joke", None)]
 
 
@@ -72,7 +72,7 @@ def test_an_unresolvable_server_is_unreachable_not_available():
     assert out["config_status"] == "Available"
     assert out["reachable"] is False
     assert "dad-joke.example.invalid" in out["message"]
-    assert out["read_check"]["performed"] is True and out["read_check"]["reachable"] is False
+    assert out["read_check"]["performed"] is True
 
 
 def test_a_read_that_reports_failure_is_unreachable_too():
