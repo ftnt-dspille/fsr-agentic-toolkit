@@ -228,3 +228,20 @@ def test_steps_are_listed_in_the_order_they_ran():
     steps = [N(name="B", start_time="2026-01-01T00:00:02"), N(name="Never", start_time=None),
              N(name="A", start_time="2026-01-01T00:00:01"), N(name="NoAttr")]
     assert [s.name for s in sorted(steps, key=_ran_order)] == ["A", "B", "Never", "NoAttr"]
+
+
+def test_list_connectors_configs_include_remote_node_configurations():
+    from types import SimpleNamespace as N
+
+    hub = {"config_id": "h1", "name": "Hub cfg", "default": False, "config": {"server_url": "https://x"}}
+    node = {"config_id": "a1", "name": "Node cfg", "default": True, "config": {"server_url": "https://y"}}
+    client = N(
+        connectors=N(
+            configurations_by_location=lambda c: [N(config_id="h1", agent=""), N(config_id="a1", agent="abc")],
+            list_configurations=lambda **kw: [hub, node],
+        ),
+        agents=N(list=lambda: [N(agentId="abc", name="tour-agent")]),
+    )
+    rows = tools._config_rows(client, "x")
+    assert [(r["name"], r["where"]) for r in rows] == [("Hub cfg", "hub"), ("Node cfg", "remote node tour-agent")]
+    assert [r["name"] for r in tools._config_rows(client, "x", include_agents=False)] == ["Hub cfg"]

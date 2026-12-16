@@ -548,7 +548,8 @@ List installed + configured connectors with their versions and configurations. m
 |---|---|---|
 | `match` | any | Keep connectors whose name or label contains this text, or any of a list. |
 | `limit` | integer | Maximum number of records to return. |
-| `configs` | boolean | With a narrow match, also list each connector's saved configurations: name, which is the default, and non-secret settings (URL, username, verify_ssl). Secrets are never shown. |
+| `configs` | boolean | With a narrow match, also list each connector's saved configurations: name, which is the default, and non-secret settings (URL, username, verify_ssl). Each row says where it lives: the hub or a remote node. Secrets are never shown. |
+| `include_agents` | boolean | With configs=true: also list the configurations bound to remote nodes (default true). false keeps the hub's own only. |
 
 
 ### `healthcheck_connector`

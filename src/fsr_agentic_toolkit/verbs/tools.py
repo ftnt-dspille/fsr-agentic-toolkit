@@ -1088,27 +1088,47 @@ _CONFIG_SHOWN = ("server_url", "url", "host", "hostname", "address", "port", "us
                  "authentication_type", "auth_type", "auth_method", "domain", "tenant")
 
 
-def _config_rows(client, connector: str) -> list[dict]:
-    """One row per saved configuration: name, default flag, and the non-secret settings by value.
+def _agent_names(client) -> dict[str, str]:
+    """agentId -> the node's name, so a configuration row says which remote node holds it."""
+    try:
+        return {a.agentId: a.name or a.agentId for a in client.agents.list() if getattr(a, "agentId", None)}
+    except Exception:  # noqa: BLE001 -- a name is a nicety; the agent id still identifies the node
+        return {}
 
-    Live: a blind agent could not tell which ServiceNow configuration was the mock, or what URL a configuration
-    pointed at, and guessed names. Only a short allow-list of settings is shown with its value; every other
-    field (passwords, tokens, keys) is named but never valued.
+
+def _config_rows(client, connector: str, *, include_agents: bool = True) -> list[dict]:
+    """One row per saved configuration, on the hub AND on each remote node: name, default flag, where it lives,
+    and the non-secret settings by value.
+
+    The hub's own listing misses a configuration bound to a remote agent (live: a SOCaaS connector configured only
+    on an agent read as "no configuration" and a user was told so). ``include_agents=False`` keeps the hub only.
+    Only a short allow-list of settings is shown with its value; every other field (passwords, tokens, keys) is
+    named but never valued.
     """
-    rows = []
-    for cfg in client.connectors.list_configurations(connector=connector):
+    location = {loc.config_id: (loc.agent or "") for loc in client.connectors.configurations_by_location(connector)}
+    names = _agent_names(client) if any(location.values()) else {}
+    by_id: dict[str, dict] = {}
+    for cfg in client.connectors.list_configurations(page_size=500):
         d = cfg.model_dump() if hasattr(cfg, "model_dump") else dict(cfg)
+        if d.get("config_id") in location:
+            by_id[d["config_id"]] = d
+    rows = []
+    for config_id, agent in location.items():
+        if agent and not include_agents:
+            continue
+        d = by_id.get(config_id, {})
         values = d.get("config") if isinstance(d.get("config"), dict) else {}
         rows.append({
             "name": d.get("name"),
             "default": bool(d.get("default")),
+            "where": f"remote node {names.get(agent, agent)}" if agent else "hub",
             "settings": {k: values[k] for k in _CONFIG_SHOWN if k in values and values[k] not in (None, "")},
             "other_fields": sorted(k for k in values if k not in _CONFIG_SHOWN),
         })
-    return rows
+    return sorted(rows, key=lambda r: (r["where"] != "hub", str(r["name"])))
 
 
-def _h_list_connectors(client, *, match=None, limit=None, configs=False) -> Any:
+def _h_list_connectors(client, *, match=None, limit=None, configs=False, include_agents=True) -> Any:
     """List configured connectors as one compact line each.
 
     The full ``InstalledConnector`` is ~10 KB apiece (93% base64 icons), so a
@@ -1152,7 +1172,9 @@ def _h_list_connectors(client, *, match=None, limit=None, configs=False) -> Any:
         if not terms or len(rows) > 5:
             result["configurations_note"] = "configs=true needs match= narrowing to at most 5 connectors"
         else:
-            result["configurations"] = {r.split(" ")[0]: _config_rows(client, r.split(" ")[0]) for r in rows}
+            result["configurations"] = {
+                r.split(" ")[0]: _config_rows(client, r.split(" ")[0], include_agents=include_agents) for r in rows
+            }
     return result
 
 
@@ -3763,7 +3785,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
                 "limit": _LIMIT,
                 "configs": {"type": "boolean", "description": "With a narrow match, also list each connector's saved "
                             "configurations: name, which is the default, and non-secret settings (URL, username, "
-                            "verify_ssl). Secrets are never shown."},
+                            "verify_ssl). Each row says where it lives: the hub or a remote node. Secrets are never shown."},
+                "include_agents": {"type": "boolean", "description": "With configs=true: also list the configurations "
+                                   "bound to remote nodes (default true). false keeps the hub's own only."},
             }
         ),
         _h_list_connectors,

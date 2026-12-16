@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `list_connectors(configs=true)` lists every configuration of a connector: the hub's and those bound to remote nodes, each row saying where it lives (`where`). A connector configured only on an agent read as having no configuration. `include_agents=false` keeps the hub only.
+
 ## 0.4.43
 
 - Depends on `pyfsr>=0.38.16` (released) instead of a git commit. 0.4.42 has the same code but was never uploaded to PyPI, which refuses a git dependency; use 0.4.43.
