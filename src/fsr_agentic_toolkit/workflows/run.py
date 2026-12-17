@@ -19,6 +19,7 @@ from typing import Any
 from fsr_playbooks.mcp_server import _shared
 
 from ..trigger_check import RESERVED_INPUT_NAMES, declared_input_names, input_env_mirror
+from . import log_config
 from .debug import debug_run
 from .result import WorkflowResult, WorkflowRun
 from .time_window import zero_row_time_window_steps
@@ -328,6 +329,8 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
 
     status: str = "answered"
     pause: dict[str, Any] = {}
+    # The trigger forces DEBUG unless the caller's env overrides it; that is named in the result.
+    forced_debug = bool({"force_debug": True, **(env or {})}.get("force_debug"))
     try:
         uuid = _uuid_of(yaml_text, target, client)
         # FortiSOAR records set_variable values and step results only for a debug run;
@@ -376,6 +379,9 @@ def run_playbook_yaml(yaml_text: str, *, playbook: str = "", inputs: dict | None
                  "trigger needs record_uuid + module", 1)
         status = "partial"
         res = None
+
+    if forced_debug:
+        log_config.forced_debug_note(run, client)
 
     if pause.get("pending"):
         rows = pause["pending"]
