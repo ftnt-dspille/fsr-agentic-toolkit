@@ -88,3 +88,21 @@ def test_narrow_keeps_the_reason_fields_are_empty():
 
     out = narrow({"env": {}, "result": {}, "status": "finished", "log_config": {"code": "x"}}, ["env", "result"])
     assert out == {"env": {}, "result": {}, "log_config": {"code": "x"}}
+
+
+def test_widget_config_fields_names_a_catalogue_only_widget():
+    from types import SimpleNamespace as NS
+
+    class Widgets:
+        def config_fields(self, name):
+            raise ValueError(f"no widget named {name!r}")
+
+        def list(self):
+            return [NS(name="alertSeverityBars"), NS(name="speedometer")]
+
+    class Hub:
+        def search_available_widgets(self, q, limit=50):
+            return [{"name": "alertToCaseStats"}]
+
+    out = t.dispatch(NS(widgets=Widgets(), content_hub=Hub()), "widget_config_fields", {"widget": "alertToCaseStats"})
+    assert out["installed"] is False and "catalogue but not installed" in out["error"]
