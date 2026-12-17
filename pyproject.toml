@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fsr-agentic-toolkit"
-version = "0.4.43"
+version = "0.4.44"
 description = "The agent layer for FortiSOAR: workflows and tools behind one safety gate, served as an MCP server, CLI, and Python API, on pyfsr and fsr-playbooks."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-  "pyfsr>=0.38.16",
-  "fsr-playbooks>=0.14.8",
+  "pyfsr>=0.38.17",
+  "fsr-playbooks>=0.14.12",
   "mcp>=2.3,<3",
   "pydantic>=2",
   "pyyaml>=6",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.44
+
+- Depends on `pyfsr>=0.38.17` and `fsr-playbooks>=0.14.12`.
+- The debug re-render evaluates an uncalled `.timestamp` as the 8.0.1 playbook runtime does (an int), not as the Jinja editor's bound method.
 - `debug_playbook_run` re-renders a playbook's Jinja without the decompiler: each step argument is rendered from the playbook's definition, against the run's recorded context and `globalVars`, on the box. It works for failed runs and for finished runs whose step outputs were kept, and flags empty, null and method-object renders. Runs that kept no outputs say which box log setting is off (`set_playbook_log_config`); `get_playbook_run` says the same when every step output is empty. The run env's `request` and `auth_info` never reach the renderer.
 - `list_connectors(configs=true)` lists every configuration of a connector: the hub's and those bound to remote nodes, each row saying where it lives (`where`). A connector configured only on an agent read as having no configuration. `include_agents=false` keeps the hub only.
 
