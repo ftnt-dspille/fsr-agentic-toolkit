@@ -15,7 +15,8 @@ from typing import Any
 from fsr_playbooks.mcp_server import _shared
 from fsr_playbooks.run_failure import failure_of
 
-from .log_config import diagnose_into, run_has_no_step_text
+from .log_config import diagnose_into, outputs_report, run_has_no_step_text
+from .rerender import render_run
 from .result import WorkflowResult, WorkflowRun
 from .run_view import (
     classify_error,
@@ -30,7 +31,7 @@ from .time_window import zero_row_time_window_steps
 # Diagnostic codes from diagnose_yaml_against_pb_execution that mean a template
 # did not produce a value.
 _BAD_RENDER = frozenset({"render_error", "render_threw", "empty_render", "step_missing",
-                         "attribute_missing"})
+                         "attribute_missing", "method_object"})
 
 # Diagnosis codes that mean "a failed run exists but the library could not
 # decompile/enrich it" (its decompiler lives in the dev `tooling/` tree, absent
@@ -43,6 +44,9 @@ _BAD_RENDER = frozenset({"render_error", "render_threw", "empty_render", "step_m
 _DECOMPILE_UNUSABLE_CODES = frozenset({"decompile_import_failed", "decompile_failed",
                                        "no_failed_run_provider"})
 
+
+#: Empty renders listed as findings per run (the rest are counted, not listed).
+_EMPTY_RENDER_FINDINGS = 5
 
 _DOUBLE_IRI = re.compile(r"/api/3/[A-Za-z0-9_]+/+/?api/3/")
 _STEP_REF = re.compile(r"vars\.steps\.([A-Za-z0-9_]+)")
@@ -376,6 +380,16 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
 
     pk = str(raw.get("pb_execution") or "")
     view = _run_view(pk)
+    # No decompiled YAML (the library's render diagnostics are absent): re-render the playbook's arguments from
+    # its definition JSON against the run's own recorded context, on the box. Runs that kept no outputs render
+    # nothing and are explained by the box's log settings below.
+    client = _shared._live_client()
+    rerender: dict[str, Any] | None = None
+    if pk.isdigit() and not raw.get("step_diagnostics") and client is not None:
+        rerender = render_run(client, pk)
+        if rerender.get("ok") and rerender.get("outputs_kept"):
+            raw["step_diagnostics"] = rerender.get("step_diagnostics") or []
+            raw["hints"] = [*(raw.get("hints") or []), *(rerender.get("hints") or [])]
     status = view.get("status") or raw.get("run_status")
     kind = status_kind(status)
     failing_step = raw.get("failing_step")
@@ -394,6 +408,8 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
         error = None  # a finished run's top-level result text is not a failure (the box keeps old error text there)
     run.data.update({"pb_execution": pk, "playbook": raw.get("playbook_name"),
                      "run_status": status, "steps": view.get("digest") or []})
+    if rerender is not None and rerender.get("ok") and rerender.get("summary"):
+        run.data["render"] = rerender["summary"]
     if resolved.get("chosen"):
         run.data["resolved"] = {k: v for k, v in resolved.items() if k != "chosen_run"}
 
@@ -474,15 +490,21 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
     by_key = _connector_ops_by_key(yaml_text)
     bad = [d for d in (raw.get("step_diagnostics") or [])
            if isinstance(d, dict) and d.get("code") in _BAD_RENDER]
-    for i, d in enumerate(bad):
+    # A render that errors, misses a step or yields a method object is a defect; an empty render is often a
+    # legitimate empty value (a skipped branch, an unset input), so empties are listed as capped low suspects.
+    serious = [d for d in bad if d.get("code") != "empty_render"]
+    empties = [d for d in bad if d.get("code") == "empty_render"]
+    for i, d in enumerate(serious):
         ev = run.evidence("step", f"{d.get('step')}:{d.get('arg_path')}",
                           f"{d.get('code')}: {d.get('message') or d.get('rendered') or ''}"
                           f" | template {str(d.get('template'))[:200]}")
         cites = [ev] + ([step_ev] if step_ev else [])
-        role = "likely root cause" if i == 0 else "also wrong"
+        # The first bad render upstream of the failure is the likely cause (module docstring); a finished run's
+        # bad renders are suspects.
+        role = "suspect" if kind == "finished" else ("likely root cause" if i == 0 else "also wrong")
         run.finding(f"Step {d.get('step')!r} argument {d.get('arg_path')} does not render "
                     f"against the run's vars ({d.get('code')}): {role}", cites,
-                    "high" if i == 0 else "medium")
+                    "high" if i == 0 and kind != "finished" else "medium")
         # If the template reads a connector step's output, ride the actual
         # resolvable paths along with the diagnosis -- the shape the compiler
         # can't infer but the grounded oracle measured from a real run.
@@ -491,6 +513,19 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
             run.finding(
                 f"{fix['step']!r} is {fix['connector']}.{fix['operation']}; its output "
                 f"resolves at: {', '.join(fix['paths'])}", [ev], "high")
+    for d in empties[:_EMPTY_RENDER_FINDINGS]:
+        ev = run.evidence("step", f"{d.get('step')}:{d.get('arg_path')}",
+                          f"empty_render | template {str(d.get('template'))[:200]}")
+        run.finding(f"Step {d.get('step')!r} argument {d.get('arg_path')} renders empty against the run's vars: "
+                    "suspect (often a legitimate empty value; check the input it reads)",
+                    [ev] + ([step_ev] if step_ev else []), "low")
+        fix = _reference_fix(d.get("template"), by_key)
+        if fix:
+            run.finding(f"{fix['step']!r} is {fix['connector']}.{fix['operation']}; its output "
+                        f"resolves at: {', '.join(fix['paths'])}", [ev], "high")
+    if len(empties) > _EMPTY_RENDER_FINDINGS:
+        run.finding(f"{len(empties) - _EMPTY_RENDER_FINDINGS} more arguments render empty; their values are in the "
+                    "run data", [run_ev], "low")
     # Templates that rendered "fine" but produced the bad value the runtime error
     # names (live: an IRI pasted into a path that already had the module prefix,
     # giving /api/3/alerts//api/3/alerts/<uuid> and a 404).
@@ -536,6 +571,21 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
         name = resolved.get("playbook") or raw.get("playbook_name") or (
             None if (pk.isdigit() or _UUID.fullmatch(playbook_or_id or "")) else playbook_or_id)
         hidden = diagnose_into(run, _shared._live_client(), playbook=name, yaml_text=yaml_text, run_ev=run_ev)
+    # The run kept no step outputs (or only the failing step's): no render was possible. Name the box setting
+    # that is off, when the settings show it is; a run with logging on and an empty step is not a logging fault.
+    gap = rerender is not None and rerender.get("ok") and not rerender.get("outputs_kept")
+    if gap and not hidden:
+        rep = outputs_report(client, kind=kind, playbook=raw.get("playbook_name") or resolved.get("playbook"),
+                             yaml_text=yaml_text)
+        ev = run.evidence("op", "workflow_log_config", rep["cause"])
+        run.unknown(f"no step output was recorded for this run, so the Jinja re-render could not run: {rep['cause']}")
+        if rep.get("fix"):
+            run.finding(rep["cause"], [ev, run_ev], "high")
+            run.next(rep["fix"], "keep step outputs for runs that start after this change", 2)
+            run.next("run_playbook(...), then debug_playbook_run on the new run's pk",
+                     "a run started before the setting changed keeps no outputs", 1)
+    elif rerender is not None and not rerender.get("ok"):
+        run.unknown(f"the Jinja re-render could not run ({rerender.get('code')}): {rerender.get('message')}")
     for h in raw.get("hints") or []:
         run.finding(str(h), [run_ev], "medium")
 

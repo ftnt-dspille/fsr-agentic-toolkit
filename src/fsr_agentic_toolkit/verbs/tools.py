@@ -1725,14 +1725,19 @@ def _run_detail(client, run_pk, *, steps=None) -> Any:
             result["steps_absent"] = absent
     # A failed run with no step error or output may be a box that does not store step logs: name the setting
     # (read only for this case, and never allowed to fail the run read itself).
-    from ..workflows.log_config import hidden_logs_report, run_has_no_step_text
+    from ..workflows.log_config import hidden_logs_report, outputs_report, run_has_no_step_text
 
     steps = [s for s in clean.get("steps") or [] if isinstance(s, dict)]
-    if run_summary(clean)["kind"] == "failed" and run_has_no_step_text(steps):
-        try:
-            result["log_config"] = hidden_logs_report(client, str(clean.get("playbook") or "") or None)
-        except Exception as exc:  # noqa: BLE001 -- the run read stands without the settings check
-            result["log_config"] = {"code": "unreadable", "cause": f"{type(exc).__name__}: {exc}"[:200]}
+    kind = run_summary(clean)["kind"]
+    playbook = str(clean.get("playbook") or "") or None
+    try:
+        if kind == "failed" and run_has_no_step_text(steps):
+            result["log_config"] = hidden_logs_report(client, playbook)
+        elif kind in ("finished", "failed") and steps and not any(s.get("result") not in (None, {}, []) for s in steps):
+            # Every step's output is empty: name the box log setting that is off, if the settings show one.
+            result["log_config"] = outputs_report(client, kind=kind, playbook=playbook)
+    except Exception as exc:  # noqa: BLE001 -- the run read stands without the settings check
+        result["log_config"] = {"code": "unreadable", "cause": f"{type(exc).__name__}: {exc}"[:200]}
     return result
 
 
