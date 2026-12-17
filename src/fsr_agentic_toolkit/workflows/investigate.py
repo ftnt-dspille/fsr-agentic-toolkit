@@ -142,10 +142,12 @@ def _mcp_candidates(kind: str, inventory: list[dict[str, Any]]) -> list[dict[str
     return [c for _, c in sorted(scored, key=lambda x: x[0])]
 
 
-def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = None,
+def investigate_alert(iri: str,
+                      mcp_inventory: list[dict[str, Any]] | Callable[[], list[dict[str, Any]]] | None = None,
                       connector_lookups: Callable[[str], list[dict[str, Any]]] | None = None) -> WorkflowResult:
     """``mcp_inventory``: the registered MCP servers and their tools (``[{server, tools:[{name,
-    description, read_only}]}]``). ``connector_lookups(kind)``: the configured, read-only, healthy connector
+    description, read_only}]}]``), or a callable returning it: it is then read only when the alert has an
+    indicator to look up (one request per registered server, about 1.5s each on an 8.0.1 box). ``connector_lookups(kind)``: the configured, read-only, healthy connector
     operations that can look up an indicator of that kind (``[{connector, operation, title, params}]``).
     Both are read by the caller from the box."""
     run = WorkflowRun("investigate_alert")
@@ -180,6 +182,8 @@ def investigate_alert(iri: str, mcp_inventory: list[dict[str, Any]] | None = Non
         run.finding("indicators on the record: " + "; ".join(
             f"{k}: {', '.join(v)}" for k, v in field_inds.items()), [rev], "high")
 
+    if callable(mcp_inventory):
+        mcp_inventory = mcp_inventory()
     candidates: dict[str, list[dict[str, Any]]] = {}
     pending = 0
     for kind, values in inds.items():

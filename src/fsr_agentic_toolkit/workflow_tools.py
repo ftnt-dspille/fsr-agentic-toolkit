@@ -362,58 +362,85 @@ def _mcp_inventory(client: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _connector_lookups(client: Any, kind: str, *, probe_limit: int = 8) -> list[dict[str, Any]]:
-    """Read-only operations on configured connectors that can look up an indicator of ``kind``, kept only
-    when the connector is healthy (checked live, at most ``probe_limit`` connectors)."""
-    from .verbs.lookups import is_read_only_operation, operation_meta
-    from .workflows.investigate import _has_param, _rank
+class _ConnectorLookups:
+    """Read-only operations on configured connectors that can look up an indicator of a given kind, kept
+    only when the connector is healthy (checked live, at most ``probe_limit`` connectors per kind).
 
-    try:
-        configured = client.connectors.list_configured(refresh=True)
-    except Exception:  # noqa: BLE001 -- no listing means no connector lookups
-        return []
-    rows: list[dict[str, Any]] = []
-    for c in configured or []:
-        d = c.model_dump() if hasattr(c, "model_dump") else dict(c)
-        name = d.get("name")
-        if not name or d.get("active") is False:
-            continue
+    One instance serves one investigation: the configured connectors and their operations are read once and
+    each connector is healthchecked at most once, whatever the number of indicator kinds. Rebuilding both per
+    kind cost 265 calls and hit the 120s tool limit on an 8.0.1 box with 56 connectors.
+    """
+
+    def __init__(self, client: Any, *, probe_limit: int = 8) -> None:
+        self.client = client
+        self.probe_limit = probe_limit
+        self._ops: list[dict[str, Any]] | None = None
+        self._healthy: dict[str, bool] = {}
+
+    def _read_only_ops(self) -> list[dict[str, Any]]:
+        from .verbs.lookups import is_read_only_operation, operation_meta
+
+        if self._ops is not None:
+            return self._ops
+        self._ops = []
         try:
-            ops = client.connectors.operations(name) or []
-        except Exception:  # noqa: BLE001 -- a connector that cannot list its operations offers no lookup
-            ops = []
-        for op in ops:
-            meta = operation_meta(op)
-            if not meta["operation"]:
+            configured = self.client.connectors.list_configured(refresh=True)
+        except Exception:  # noqa: BLE001 -- no listing means no connector lookups
+            return self._ops
+        for c in configured or []:
+            d = c.model_dump() if hasattr(c, "model_dump") else dict(c)
+            name = d.get("name")
+            if not name or d.get("active") is False:
                 continue
-            read_only, _ = is_read_only_operation(meta["operation"], annotation=meta["annotation"],
-                                                  category=meta["category"])
-            if not read_only:
-                continue
-            raw = op.get("parameters") if isinstance(op, dict) else getattr(op, "parameters", None)
-            params = [p.get("name") if isinstance(p, dict) else getattr(p, "name", None) for p in raw or []]
-            params = [p for p in params if p]
-            if _has_param(kind, params):
-                rows.append({"connector": name, "operation": meta["operation"], "title": meta["title"],
-                             "params": params, "rank": _rank(kind, str(meta["operation"]), str(meta["title"] or ""))})
-    healthy: dict[str, bool] = {}
-    for name in list(dict.fromkeys(r["connector"] for r in rows))[:probe_limit]:
-        try:
-            status = str(getattr(client.connectors.healthcheck(name), "status", "") or "")
-        except Exception:  # noqa: BLE001 -- an unreachable connector is not a lookup
-            status = "error"
-        healthy[name] = status == "Available"
-    rows = sorted((r for r in rows if healthy.get(r["connector"])), key=lambda r: r.pop("rank"))
-    return rows
+            try:
+                ops = self.client.connectors.operations(name) or []
+            except Exception:  # noqa: BLE001 -- a connector that cannot list its operations offers no lookup
+                ops = []
+            for op in ops:
+                meta = operation_meta(op)
+                if not meta["operation"]:
+                    continue
+                read_only, _ = is_read_only_operation(meta["operation"], annotation=meta["annotation"],
+                                                      category=meta["category"])
+                if not read_only:
+                    continue
+                raw = op.get("parameters") if isinstance(op, dict) else getattr(op, "parameters", None)
+                params = [p.get("name") if isinstance(p, dict) else getattr(p, "name", None) for p in raw or []]
+                self._ops.append({"connector": name, "operation": meta["operation"], "title": meta["title"],
+                                  "params": [p for p in params if p]})
+        return self._ops
+
+    def _is_healthy(self, name: str) -> bool:
+        if name not in self._healthy:
+            try:
+                status = str(getattr(self.client.connectors.healthcheck(name), "status", "") or "")
+            except Exception:  # noqa: BLE001 -- an unreachable connector is not a lookup
+                status = "error"
+            self._healthy[name] = status == "Available"
+        return self._healthy[name]
+
+    def __call__(self, kind: str) -> list[dict[str, Any]]:
+        from .workflows.investigate import _has_param, _rank
+
+        rows = [dict(r, rank=_rank(kind, str(r["operation"]), str(r["title"] or "")))
+                for r in self._read_only_ops() if _has_param(kind, r["params"])]
+        probe = list(dict.fromkeys(r["connector"] for r in rows))[: self.probe_limit]
+        healthy = {name: self._is_healthy(name) for name in probe}
+        return sorted((r for r in rows if healthy.get(r["connector"])), key=lambda r: r.pop("rank"))
+
+
+def _connector_lookups(client: Any, kind: str, *, probe_limit: int = 8) -> list[dict[str, Any]]:
+    """One-shot form of :class:`_ConnectorLookups` (kept for callers outside an investigation)."""
+    return _ConnectorLookups(client, probe_limit=probe_limit)(kind)
 
 
 def _investigate_alert(client: Any, *, iri: str):
     from .workflows.investigate import investigate_alert
 
     _bind(client)
-    inventory = _mcp_inventory(client)
-    return investigate_alert(iri, mcp_inventory=inventory,
-                             connector_lookups=lambda kind: _connector_lookups(client, kind)).to_tool()
+    # read lazily: an alert with no indicators never needs the MCP servers' tool lists
+    return investigate_alert(iri, mcp_inventory=lambda: _mcp_inventory(client),
+                             connector_lookups=_ConnectorLookups(client)).to_tool()
 
 
 def _build_playbook(*, goal: str, yaml_text: str = "", modules: list | None = None):
