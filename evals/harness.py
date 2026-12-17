@@ -6,6 +6,10 @@ what it did (its tool calls), what is on the box afterwards, and what it reporte
     python evals/harness.py score RESULT_DIR/<goal>     # rescore a finished run from its saved events
     python evals/harness.py run --variants all --repeat 3 ...   # every phrasing, three times each
     python evals/harness.py compare OLD_RESULTS NEW_RESULTS      # pass and stuck rates per case, old vs new
+    python evals/harness.py run --detach --out DIR ...           # start a round in the background, return at once
+    python evals/harness.py status DIR | wait DIR                # progress and ETA; wait blocks until the round ends
+    python evals/harness.py run --resume --out DIR ...           # rerun only the cases DIR lacks or that never started
+    python evals/harness.py rescore DIR                          # rescore every case offline (no box, no agent)
 
 A goal is a YAML file under evals/goals/. See evals/README.md for the format and the check types.
 Anything below 100% is a skill or tool gap to fix, not an agent failure.
@@ -612,6 +616,105 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path, variant: str = "defau
     return result
 
 
+def _case_dir(g: Goal, variant: str, attempt: int) -> str:
+    case = g.id if variant == "default" else f"{g.id}@{variant}"
+    return case if attempt == 1 else f"{case}#{attempt}"
+
+
+def _started(gdir: Path) -> bool:
+    """A case that has a result in which the agent made at least one call (else it never really ran)."""
+    try:
+        r = json.loads((gdir / "result.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return bool((r.get("signals") or {}).get("calls"))
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def round_status(out: Path) -> dict[str, Any]:
+    """Read a round's own record (run.json + its case folders); never guess from the process list."""
+    try:
+        st = json.loads((out / "run.json").read_text())
+    except (OSError, ValueError):
+        return {"state": "missing", "out": str(out)}
+    planned = st.get("planned") or []
+    done = [n for n in planned if (out / n / "result.json").exists()]
+    never = [n for n in done if not _started(out / n)]
+    state = st.get("state", "running")
+    if state == "running" and not (st.get("host") == os.uname().nodename and _alive(int(st.get("pid") or 0))):
+        state = "died"  # the process is gone without writing done or crashed (killed, host rebooted)
+    fresh = [n for n in done if n not in set(st.get("kept") or [])]
+    secs = [json.loads((out / n / "result.json").read_text()).get("seconds") or 0 for n in fresh]
+    left = len(planned) - len(done)
+    eta = round(sum(secs) / len(secs) * left / max(1, st.get("jobs") or 1)) if secs and state == "running" else None
+    return {"state": state, "out": str(out), "planned": len(planned), "done": len(done), "left": left,
+            "never_started": never, "elapsed": round((st.get("finished") or time.time()) - st.get("started", time.time())),
+            "eta_seconds": eta, "error": st.get("error", ""),
+            "summary": (out / "summary.md").read_text().split("\n", 1)[0] if (out / "summary.md").exists() else ""}
+
+
+def status_text(st: dict[str, Any]) -> str:
+    if st["state"] == "missing":
+        return f"no round in {st['out']} (no run.json)"
+    lines = [f"{st['state']}: {st['done']}/{st['planned']} cases, {st['elapsed'] // 60} min"
+             + (f", about {st['eta_seconds'] // 60} min left" if st.get("eta_seconds") is not None else "")]
+    if st["never_started"]:
+        lines.append(f"agent never made a call in {len(st['never_started'])}: {', '.join(st['never_started'])} "
+                     "(run --resume reruns them)")
+    if st["left"] and st["state"] != "running":
+        lines.append(f"{st['left']} planned cases have no result (run --resume runs them)")
+    if st["error"]:
+        lines.append(f"error: {st['error']}")
+    if st["summary"]:
+        lines.append(st["summary"])
+    return "\n".join(lines)
+
+
+_CALL_CHECKS = {"called", "not_called", "before", "no_writes"}
+
+
+def rescore_round(out: Path, goals: list[Goal]) -> int:
+    """Recompute call checks and stuck signals from each case's saved events with today's parser; box, report and
+    text checks keep their recorded answer (the box has moved on). Rewrites result.json and the summaries."""
+    by_id = {g.id: g for g in goals}
+    n = 0
+    for p in sorted(out.glob("*/result.json")):
+        r = json.loads(p.read_text())
+        goal, ev = by_id.get(r["goal"]), p.parent / "events.jsonl"
+        if goal is None or not ev.exists() or not r.get("signals"):
+            continue
+        lines = ev.read_text().splitlines()
+        tr = (parse_opencode if r.get("runner", "opencode") == "opencode" else parse_claude)(lines)
+        fresh = {i: c for i, c in enumerate(score(goal, tr, r.get("report") or {}, lambda *_a, **_k: {}, r["run"],
+                                                   r.get("saved")))}
+        sig = stuck_signals(tr, {**DEFAULT_LIMITS, **(goal.limits or {})},
+                            timed_out=bool((r.get("signals") or {}).get("timed_out")), report=r.get("report") or {})
+        for i, c in enumerate(r["checks"]):
+            t = c["check"]["type"]
+            if t == "not_stuck":
+                c["passed"], c["detail"] = not sig["stuck"], "; ".join(sig["stuck"])
+            elif t in _CALL_CHECKS and i in fresh:
+                c["passed"], c["detail"] = fresh[i].passed, fresh[i].detail
+        r["signals"], r["tools"] = sig, [c.tool for c in tr.calls]
+        r["score"] = round(sum(c["passed"] for c in r["checks"]) / len(r["checks"]), 3)
+        r["rescored"] = time.time()
+        p.write_text(json.dumps(r, indent=1, default=str))
+        n += 1
+    results = _load_results(out)
+    (out / "summary.md").write_text(summary_md(results))
+    (out / "summary.json").write_text(json.dumps(aggregate(results), indent=1))
+    return n
+
+
 def summary_md(results: list[dict[str, Any]]) -> str:
     rows = ["| case | skill | kind | score | stuck | failed checks | calls | errors | s |",
             "|---|---|---|---|---|---|---|---|---|"]
@@ -709,6 +812,19 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--jobs", type=int, default=1,
                    help="goals run side by side (each goal's own cases stay in order); mind the box and model load")
     r.add_argument("--repeat", type=int, default=1, help="runs per case (agents vary; 3+ to see a pass rate)")
+    r.add_argument("--detach", action="store_true",
+                   help="run in the background (log in OUT/run.log) and return at once; follow it with status or wait")
+    r.add_argument("--resume", action="store_true",
+                   help="keep OUT's finished cases, run only the missing ones and those whose agent never made a call")
+    st = sub.add_parser("status", help="a round's progress: running or ended, cases done of planned, ETA")
+    st.add_argument("out")
+    w = sub.add_parser("wait", help="block until a round ends, then print its status (exit 1 if it died early)")
+    w.add_argument("out")
+    w.add_argument("--timeout", type=int, default=6 * 3600)
+    w.add_argument("--poll", type=int, default=30)
+    rs = sub.add_parser("rescore", help="rescore every case of a round offline: call checks and stuck signals "
+                                        "are recomputed from the saved events, box and report checks kept")
+    rs.add_argument("out")
     c = sub.add_parser("compare", help="pass and stuck rates per case, two results folders side by side")
     c.add_argument("old")
     c.add_argument("new")
@@ -730,6 +846,24 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(goals)} goals, {len(bad)} with problems")
         return 1 if bad else 0
 
+    if a.cmd == "status":
+        st = round_status(Path(a.out))
+        print(status_text(st))
+        return 0 if st["state"] in ("running", "done") else 1
+
+    if a.cmd == "wait":
+        end = time.time() + a.timeout
+        while (st := round_status(Path(a.out)))["state"] == "running" and time.time() < end:
+            time.sleep(a.poll)
+        print(status_text(st))
+        return 0 if st["state"] == "done" else 1
+
+    if a.cmd == "rescore":
+        n = rescore_round(Path(a.out), goals)
+        print(f"rescored {n} cases in {a.out}")
+        print(summary_md(_load_results(Path(a.out))).split("\n\n")[0])
+        return 0
+
     if a.cmd == "compare":
         print(compare_md(_load_results(Path(a.old)), _load_results(Path(a.new))))
         return 0
@@ -748,12 +882,33 @@ def main(argv: list[str] | None = None) -> int:
 
     only = {x for x in a.only.split(",") if x}
     chosen = [g for g in goals if (not only or g.id in only) and (not a.skill or g.skill == a.skill)]
-    out = Path(a.out or HERE / "results" / time.strftime("%Y%m%d-%H%M%S"))
+    out = Path(a.out or HERE / "results" / time.strftime("%Y%m%d-%H%M%S")).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    if a.detach:
+        # Re-run this command in its own session, so ssh or the caller's shell can return at once.
+        argv = [x for x in (argv if argv is not None else sys.argv[1:]) if x != "--detach"]
+        if not a.out:
+            argv += ["--out", str(out)]
+        with open(out / "run.log", "ab") as log:
+            proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv], stdout=log,
+                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        print(f"started pid {proc.pid}; results {out}; log {out / 'run.log'}\n"
+              f"follow: python evals/harness.py status {out}   (or wait {out})")
+        return 0
+    planned = [(g, variant, text, attempt, _case_dir(g, variant, attempt))
+               for g in chosen for variant, text in cases(g, a.variants) for attempt in range(1, max(1, a.repeat) + 1)]
     results = []
-    (out / "run.json").write_text(json.dumps({"argv": sys.argv[1:], "model": a.model, "runner": a.runner,
-                                              "variants": a.variants, "repeat": a.repeat,
-                                              "goals": [g.id for g in chosen]}, indent=1))
+    kept: set[str] = set()
+    if a.resume:
+        for _g, _v, _t, _at, name in planned:
+            if _started(out / name):
+                kept.add(name)
+                results.append(json.loads((out / name / "result.json").read_text()))
+    state = {"argv": sys.argv[1:], "model": a.model, "runner": a.runner, "variants": a.variants,
+             "repeat": a.repeat, "jobs": a.jobs, "goals": [g.id for g in chosen],
+             "planned": [p[4] for p in planned], "kept": sorted(kept), "pid": os.getpid(),
+             "host": os.uname().nodename, "started": time.time(), "state": "running"}
+    (out / "run.json").write_text(json.dumps(state, indent=1))
     lock = threading.Lock()
 
     def one_goal(g: Goal) -> None:
@@ -761,6 +916,8 @@ def main(argv: list[str] | None = None) -> int:
         for variant, text in cases(g, a.variants):
             for attempt in range(1, max(1, a.repeat) + 1):
                 label = g.id if variant == "default" else f"{g.id}@{variant}"
+                if _case_dir(g, variant, attempt) in kept:
+                    continue
                 res = None
                 for setup_try in (1, 2):
                     # A setup failure (vault or skills install while the lab blips) must not end the whole round.
@@ -782,15 +939,23 @@ def main(argv: list[str] | None = None) -> int:
                     (out / "summary.md").write_text(summary_md(results))
                     (out / "summary.json").write_text(json.dumps(aggregate(results), indent=1))
 
-    if a.jobs <= 1:
-        for g in chosen:
-            one_goal(g)
-    else:
-        from concurrent.futures import ThreadPoolExecutor
+    try:
+        if a.jobs <= 1:
+            for g in chosen:
+                one_goal(g)
+        else:
+            from concurrent.futures import ThreadPoolExecutor
 
-        with ThreadPoolExecutor(max_workers=a.jobs) as ex:
-            for f in [ex.submit(one_goal, g) for g in chosen]:
-                f.result()
+            with ThreadPoolExecutor(max_workers=a.jobs) as ex:
+                for f in [ex.submit(one_goal, g) for g in chosen]:
+                    f.result()
+        state["state"] = "done"
+    except BaseException as exc:
+        state["state"], state["error"] = "crashed", repr(exc)[:500]
+        raise
+    finally:
+        state["finished"] = time.time()
+        (out / "run.json").write_text(json.dumps(state, indent=1))
     print(f"\n{summary_md(results)}\nresults: {out}")
     return 0
 
