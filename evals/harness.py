@@ -623,6 +623,28 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path, variant: str = "defau
     return result
 
 
+def _mem_available_gb() -> float | None:
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1048576
+    except OSError:
+        pass
+    return None
+
+
+def wait_for_memory(min_gb: float, label: str, limit: int = 1800) -> None:
+    """Hold a case until the host has min_gb free. Parallel cases (opencode, the toolkit, a browser each) once
+    used up a shared lab host and the kernel killed the round."""
+    end = time.time() + limit
+    told = False
+    while (gb := _mem_available_gb()) is not None and gb < min_gb and time.time() < end:
+        if not told:
+            print(f".. {label}: waiting, {gb:.1f} GB free < {min_gb} GB", flush=True)
+            told = True
+        time.sleep(20)
+
+
 def _case_dir(g: Goal, variant: str, attempt: int) -> str:
     case = g.id if variant == "default" else f"{g.id}@{variant}"
     return case if attempt == 1 else f"{case}#{attempt}"
@@ -819,6 +841,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--jobs", type=int, default=1,
                    help="goals run side by side (each goal's own cases stay in order); mind the box and model load")
     r.add_argument("--repeat", type=int, default=1, help="runs per case (agents vary; 3+ to see a pass rate)")
+    r.add_argument("--min-free-gb", type=float, default=6.0,
+                   help="a case starts only when the host has this much memory free (0 turns the guard off)")
     r.add_argument("--detach", action="store_true",
                    help="run in the background (log in OUT/run.log) and return at once; follow it with status or wait")
     r.add_argument("--resume", action="store_true",
@@ -926,6 +950,7 @@ def main(argv: list[str] | None = None) -> int:
                 if _case_dir(g, variant, attempt) in kept:
                     continue
                 res = None
+                wait_for_memory(a.min_free_gb, label)
                 for setup_try in (1, 2):
                     # A setup failure (vault or skills install while the lab blips) must not end the whole round.
                     try:
