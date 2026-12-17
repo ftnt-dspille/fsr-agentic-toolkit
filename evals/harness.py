@@ -166,7 +166,9 @@ def stuck_signals(tr: Transcript, limits: dict[str, int], *, timed_out: bool, re
         errors += bad
         streak = streak + 1 if bad else 0
         longest = max(longest, streak)
-        key = (c.tool, c.args_text)
+        # The output joins the key: inside execute an argument can be a variable (yaml_text: yaml), so a fix-and-retry
+        # loop shows the same text each time; a real repeat gets the same answer back.
+        key = (c.tool, c.args_text, c.output[:500])
         same[key] = same.get(key, 0) + 1
     top = max(same.items(), key=lambda kv: kv[1]) if same else (("", ""), 0)
     sig = {"calls": len(tr.calls), "errors": errors, "error_streak": longest, "max_repeat": top[1],

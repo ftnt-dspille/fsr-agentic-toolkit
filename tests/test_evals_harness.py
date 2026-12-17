@@ -162,3 +162,11 @@ def test_execute_bracket_access_counts_as_a_call():
            "await tools['fortisoar']['list_connectors']({});"
     names = [c.tool for c in h.parse_opencode([oc_tool("execute", {"code": code})]).calls]
     assert names == ["find_records", "list_connectors"]
+
+
+def test_retry_with_a_changed_variable_is_not_a_repeat():
+    code = "await tools.fortisoar.compile_playbook_yaml({yaml_text: yaml});"
+    lines = [oc_tool("execute", {"code": code}, output=f"finding {i}") for i in range(5)]
+    assert h.stuck_signals(h.parse_opencode(lines), h.DEFAULT_LIMITS, timed_out=False, report={})["max_repeat"] == 1
+    same = [oc_tool("execute", {"code": code}, output="same") for _ in range(5)]
+    assert h.stuck_signals(h.parse_opencode(same), h.DEFAULT_LIMITS, timed_out=False, report={})["max_repeat"] == 5
