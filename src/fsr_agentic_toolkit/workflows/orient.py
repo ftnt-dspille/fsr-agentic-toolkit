@@ -309,7 +309,8 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
             out = _connectors(client, goal, pre.get_or_none("connectors"))
             rows = out["connectors"]
             names = [r["name"] for r in rows]
-            ev = run.evidence("op", "configured connectors", f"{len(names)} configured; first: " + ", ".join(map(str, names[:6])))
+            ev = run.evidence("op", "configured connectors", f"{len(set(names))} configured; first: "
+                              + ", ".join(map(str, list(dict.fromkeys(names))[:6])))
             run.finding(f"{len(set(names))} connectors have a saved configuration on this box "
                         "(health not probed)", [ev], "high")
             if goal and out["matches"]:

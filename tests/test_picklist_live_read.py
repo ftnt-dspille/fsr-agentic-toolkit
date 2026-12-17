@@ -164,3 +164,10 @@ def test_a_failed_connector_call_forgets_its_health(monkeypatch):
         T._execute_connector(client, "vt", "lookup_ip")
     T.cached_healthcheck(client, "vt")
     assert calls == ["vt", "vt"]  # checked live again after the failure
+
+
+def test_module_and_field_return_that_fields_picklist_values():
+    client, _pl, mods = _client({"Severity": ["High", "Low"]})
+    mods.describe = lambda module, **k: {"fields": [{"name": "severity", "title": "Severity", "picklist_name": "Severity"}]}
+    out = dispatch(client, "picklists", {"module": "alerts", "field": "severity"})
+    assert sorted(v["itemValue"] for v in out["values"]) == ["High", "Low"]

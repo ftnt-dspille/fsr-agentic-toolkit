@@ -576,6 +576,10 @@ def _h_find_records_raw(
     if filters is not None and where:
         raise ValueError("give either where (the terse predicate) or filters (the JSON form), not both")
     where = _word_operators(where)
+    # count_only with group_by means "the counts per value", which is what group_by returns: counting first
+    # dropped the groups and answered only the total (8 of 110 blind eval runs hit it).
+    if count_only and (group_by or duplicates_only):
+        count_only = False
     if count_only:
         if filters is not None:
             # Counting used to drop `filters` and report the whole module's total.
@@ -1338,10 +1342,10 @@ def _connector_health(client, names: list[str]) -> dict[str, str]:
         try:
             res = to_jsonable(cached_healthcheck(client, name))
         except Exception as exc:  # noqa: BLE001 -- the failure is the answer for this connector
-            return f"error: {str(exc)[:120]}"
+            return f"error: {str(exc)[:400]}"
         if isinstance(res, dict):
             msg = res.get("message")
-            return str(res.get("status") or "unknown") + (f" ({str(msg)[:120]})" if msg and res.get("status") != "Available" else "")
+            return str(res.get("status") or "unknown") + (f" ({str(msg)[:400]})" if msg and res.get("status") != "Available" else "")
         return str(res)
 
     with ThreadPoolExecutor(max_workers=max(1, min(8, len(names))), thread_name_prefix="health") as ex:
@@ -3526,9 +3530,27 @@ def _h_picklists(client, *, name=None, value=None, module=None, field=None) -> A
     picklist from a field): the IRI the friendly value resolves to."""
     if value is not None:
         return _h_resolve_picklist(client, value=value, picklist=name, module=module, field=field)
+    if not name and module and field:
+        # module + field with no value: the values of that field's picklist. It used to fall through to the list of
+        # every picklist name (4 of 110 blind eval runs asked this way and got the catalogue).
+        name = _field_picklist_name(client, module, field)
+        if not name:
+            raise ValueError(f"{module}.{field} is not a picklist field; describe_module(module={module!r}, "
+                             f"match={field!r}) shows its type")
     if name:
         return _h_get_picklist_values(client, name=name)
     return _h_list_picklists(client)
+
+
+def _field_picklist_name(client, module: str, field: str) -> str | None:
+    """The picklist a module field draws from, matched on the field's API name or its title (case-insensitive)."""
+    _drop_live_read_caches(client)
+    described = to_jsonable(client.modules.describe(module, with_values=False))
+    want = str(field).strip().lower()
+    for f in (described or {}).get("fields") or []:
+        if isinstance(f, dict) and want in (str(f.get("name") or "").lower(), str(f.get("title") or "").lower()):
+            return f.get("picklist_name")
+    return None
 
 
 def _record_uuid(ref: str) -> str:
@@ -5442,11 +5464,15 @@ def _empty(v: Any) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
+_KEEP_WHEN_TRIMMED = frozenset({"next", "unknowns", "status", "id", "error"})
+
+
 def _trim_wide_object(result: dict[str, Any], cap: int, tool: str) -> dict[str, Any] | None:
     """A wide record (get_record on a 200-field alert) cut by whole fields, not mid-text: empty fields go first, then
     the largest values, and the answer names every field it left out so the agent can ask for them by name."""
     keep = {k: v for k, v in result.items() if not _empty(v)}
     dropped_empty = [k for k in result if k not in keep]
+    # A workflow's next calls, gaps and status are the part the agent acts on: shed anything else first.
     omitted: list[str] = []
 
     def marked(d: dict[str, Any]) -> dict[str, Any]:
@@ -5455,13 +5481,19 @@ def _trim_wide_object(result: dict[str, Any], cap: int, tool: str) -> dict[str, 
         note: dict[str, Any] = {"tool": tool}
         if omitted:
             note["omitted_fields"] = omitted
-            note["hint"] = (f"{len(omitted)} non-empty field(s) left out to fit the size cap; call {tool} again with "
-                            f"fields=[...] naming the ones you need")
+            spec = REGISTRY.get(tool)
+            props = ((getattr(spec, "input_schema", None) or {}).get("properties") or {}) if spec else {}
+            # Only an argument this tool takes: "re-call with fields=[...]" sent agents to an UnknownArgument on
+            # investigate_alert, which takes none (4 of 110 blind eval runs).
+            how = (f"call {tool} again with fields=[...] naming the ones you need" if "fields" in props
+                   else f"call {tool} again with offset=<n> to read the rest" if "offset" in props
+                   else "they are not reachable from this tool")
+            note["hint"] = f"{len(omitted)} non-empty field(s) left out to fit the size cap; {how}"
         if dropped_empty:
             note["empty_fields_hidden"] = len(dropped_empty)
         return {**d, "_truncated": note}
 
-    by_size = sorted(keep, key=lambda k: _serialized_len(keep[k]) or 0, reverse=True)
+    by_size = sorted(keep, key=lambda k: (k in _KEEP_WHEN_TRIMMED, -(_serialized_len(keep[k]) or 0)))
     for k in by_size:
         trial = marked(keep)
         if (_serialized_len(trial) or cap + 1) <= cap:

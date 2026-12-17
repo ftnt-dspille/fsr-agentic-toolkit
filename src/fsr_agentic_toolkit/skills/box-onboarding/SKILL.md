@@ -75,7 +75,8 @@ any change you cannot attribute instead of guessing.
 
 ## Two boxes
 
-`list_instances` names the configured boxes; every tool takes `instance`. Compare
+Only when the server is set up for more than one box: `list_instances` names them and every tool takes
+`instance`. A server bound to one box has neither; then compare the box with what the user tells you. Compare
 version, connectors and versions, playbook collections, and custom modules, read-only.
 Call out the differences that would break promoted content: a connector or version
 missing on the target, a module field a playbook writes that the target lacks.
