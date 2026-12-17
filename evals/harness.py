@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -703,6 +704,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--keep", action="store_true", help="skip cleanup (to look at what the agent made)")
     r.add_argument("--variants", default="default",
                    help="phrasings to run: default (the goal's prompt), all, or a comma list of variant names")
+    r.add_argument("--jobs", type=int, default=1,
+                   help="goals run side by side (each goal's own cases stay in order); mind the box and model load")
     r.add_argument("--repeat", type=int, default=1, help="runs per case (agents vary; 3+ to see a pass rate)")
     c = sub.add_parser("compare", help="pass and stuck rates per case, two results folders side by side")
     c.add_argument("old")
@@ -749,18 +752,32 @@ def main(argv: list[str] | None = None) -> int:
     (out / "run.json").write_text(json.dumps({"argv": sys.argv[1:], "model": a.model, "runner": a.runner,
                                               "variants": a.variants, "repeat": a.repeat,
                                               "goals": [g.id for g in chosen]}, indent=1))
-    for g in chosen:
+    lock = threading.Lock()
+
+    def one_goal(g: Goal) -> None:
+        # A goal's cases run in order (they share its box fixtures by name); different goals may run side by side.
         for variant, text in cases(g, a.variants):
             for attempt in range(1, max(1, a.repeat) + 1):
                 label = g.id if variant == "default" else f"{g.id}@{variant}"
-                print(f"== {label}" + (f" #{attempt}" if a.repeat > 1 else ""), flush=True)
                 res = run_goal(a, g, tk, out, variant, text, attempt)
-                results.append(res)
                 stuck = "; ".join(res["signals"].get("stuck") or []) if res.get("signals") else ""
-                print(f"   {res['score']:.0%}  {res['seconds']}s  {len(res['tools'])} calls"
-                      + (f"  STUCK: {stuck}" if stuck else ""), flush=True)
-                (out / "summary.md").write_text(summary_md(results))
-                (out / "summary.json").write_text(json.dumps(aggregate(results), indent=1))
+                with lock:
+                    results.append(res)
+                    print(f"== {label}" + (f" #{attempt}" if a.repeat > 1 else "")
+                          + f"\n   {res['score']:.0%}  {res['seconds']}s  {len(res['tools'])} calls"
+                          + (f"  STUCK: {stuck}" if stuck else ""), flush=True)
+                    (out / "summary.md").write_text(summary_md(results))
+                    (out / "summary.json").write_text(json.dumps(aggregate(results), indent=1))
+
+    if a.jobs <= 1:
+        for g in chosen:
+            one_goal(g)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=a.jobs) as ex:
+            for f in [ex.submit(one_goal, g) for g in chosen]:
+                f.result()
     print(f"\n{summary_md(results)}\nresults: {out}")
     return 0
 
