@@ -81,6 +81,44 @@ def _connectors(client: Any, goal: str, listed: list | None = None) -> dict[str,
     return {"connectors": rows, "matches": matches}
 
 
+def _goal_words(goal: str) -> set[str]:
+    words = {w.strip(".,;:!?'\"()") for w in (goal or "").lower().replace("-", " ").split()}
+    return {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words if len(w) > 2 and w not in _STOP}
+
+
+def _goal_matches(run: Any, goal: str, pre: Any) -> bool:
+    """With a goal and no modules: the modules and playbook collections whose names hold the goal's words.
+
+    A survey that only said "no modules were named" left a vague request ("clean up the phishing stuff") with
+    nothing to go on; the module and collection names usually point at where the work is."""
+    words = _goal_words(goal)
+    if not words:
+        return False
+
+    def hit(*names: Any) -> bool:
+        text = " ".join(str(n or "").lower().replace("_", " ") for n in names)
+        return any(w in text for w in words)
+
+    listed = [(getattr(m, "type", None) or (m.get("type") if isinstance(m, dict) else None),
+               getattr(m, "label", None) or (m.get("label") if isinstance(m, dict) else None))
+              for m in (pre.get_or_none("module_list") or [])]
+    mods = [{"type": t, "name": lab or t} for t, lab in listed if t and hit(t, lab)]
+    cols = [c.name for c in (pre.get_or_none("collections") or []) if hit(getattr(c, "name", ""))]
+    if not mods and not cols:
+        return False
+    run.data["goal_matches"] = {"modules": mods[:10], "collections": cols[:10]}
+    ev = run.evidence("op", "module and collection names matching the goal",
+                      f"{len(mods)} modules, {len(cols)} collections")
+    if mods:
+        run.finding("modules whose name matches the goal: " + ", ".join(m["type"] for m in mods[:10]), [ev], "medium")
+        run.next(f"survey_box(goal=..., modules={[m['type'] for m in mods[:3]]})",
+                 "describe the matching modules: fields, picklists, access", 1)
+    if cols:
+        run.finding("playbook collections whose name matches the goal: " + ", ".join(cols[:10]), [ev], "medium")
+        run.next(f"list_playbooks(collection='{cols[0]}')", "the playbooks in the matching collection", 1)
+    return True
+
+
 class _Prefetch:
     """Every independent read a survey needs, started at once on a thread pool.
 
@@ -90,7 +128,7 @@ class _Prefetch:
     so the rendering code keeps its per-read best-effort handling.
     """
 
-    def __init__(self, client: Any, modules: list[str], *, connectors: bool = True) -> None:
+    def __init__(self, client: Any, modules: list[str], *, connectors: bool = True, goal: str = "") -> None:
         from concurrent.futures import ThreadPoolExecutor
 
         tasks: dict[str, Any] = {
@@ -101,6 +139,9 @@ class _Prefetch:
         }
         if modules:
             tasks["roles"] = lambda: caller_roles(client)
+        elif goal:  # no modules named: the goal's words are matched against module and collection names
+            tasks["module_list"] = lambda: client.list_modules()
+            tasks["collections"] = lambda: client.workflow_collections.list()
         if connectors:
             tasks["connectors"] = lambda: list(client.connectors.list_configured(refresh=True))
         for m in modules:
@@ -226,11 +267,13 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
     if client is None:
         run.unknown("no FortiSOAR instance is configured")
         return run.result("blocked")
-    pre = _Prefetch(client, list(modules or []), connectors=connectors)
+    pre = _Prefetch(client, list(modules or []), connectors=connectors, goal=goal)
     _warm_in_background(client, list(modules or []))
     _box_context(client, run, pre)
     run.data["modules"] = {}
-    if not modules:
+    if not modules and goal and _goal_matches(run, goal, pre):
+        pass
+    elif not modules:
         # An empty dict reads as "the box has no modules"; say why it is empty.
         run.unknown("no modules were named, so none were described; "
                     "list_modules lists every module, survey_box(modules=[...]) describes some")

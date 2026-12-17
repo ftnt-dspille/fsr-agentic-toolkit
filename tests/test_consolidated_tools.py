@@ -14,7 +14,7 @@ from fsr_agentic_toolkit.workflows import MemoryResultStore, set_result_store
 from fsr_agentic_toolkit.workflows import connector_setup as CS
 
 OPTIONAL_ENV = ("FSR_MCP_TOOL_GROUPS", "FSR_MCP_ALLOW_TOOLS", "FSR_MCP_DENY_TOOLS", "FSR_MCP_READONLY")
-DEFAULT_VISIBLE = 86  # 89 registered tools, less the 3 appliance tools hidden by default
+DEFAULT_VISIBLE = 87  # 90 registered tools, less the 3 appliance tools hidden by default
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +28,7 @@ def _clean_policy(monkeypatch):
 def test_default_surface_lists_dashboards_and_widgets_and_hides_appliance():
     visible = tools.enabled_tools({})
     assert len(visible) == DEFAULT_VISIBLE
-    assert len(tools.list_tools()) == 89
+    assert len(tools.list_tools()) == 90
     assert all(t.group is None for t in visible)
     names = {t.name for t in visible}
     assert {"find_widgets", "create_dashboard", "place_widget", "widget_config_fields"} <= names
@@ -43,7 +43,7 @@ def test_the_appliance_group_switch_adds_the_appliance_tools():
 
 
 def test_all_switches_every_group_on():
-    assert len(tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "all"})) == 89
+    assert len(tools.enabled_tools({"FSR_MCP_TOOL_GROUPS": "all"})) == 90
 
 
 def test_an_allow_on_a_hidden_tool_surfaces_it_alone():

@@ -645,6 +645,8 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
     knows the Hydra schema. Empty ``where`` lists the module.
     """
     where = _word_operators(where)
+    if isinstance(sort, str):
+        sort = _sign_sort(sort)
     body = client.records(module).where_body(where, sort=sort if isinstance(sort, str) else None)
     if isinstance(sort, list):  # the filter form's sort clauses, [{field, direction}]
         body["sort"] = sort
@@ -660,7 +662,32 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
     out = to_jsonable(project(client.records(module).query(body), fields=fields, summary=summary))
     if not offset and isinstance(out, dict) and not out.get("total"):
         out = _zero_with_note(out, body, module)
-    return _skip(out, offset) if offset else out
+    if offset:
+        out = _skip(out, offset)
+        if isinstance(out, dict):
+            key = _single_list_key(out)
+            total = out.get("total")
+            if key is not None and isinstance(total, int):
+                # The box paged from 0 (offset+limit rows), so its page/has_next describe that page, not this one.
+                out.pop("page", None)
+                out["has_next"] = offset + len(out[key]) < total
+    return out
+
+
+def _sign_sort(sort: str) -> str | list[dict[str, str]]:
+    """``-createDate`` / ``+name`` as sort clauses: the box takes a leading sign as part of the field name and
+    answers 500. Plain ``field`` / ``field desc`` go to pyfsr's own lowering unchanged."""
+    parts = [p.strip() for p in sort.split(",") if p.strip()]
+    if not any(p[0] in "+-" for p in parts):
+        return sort
+    out = []
+    for p in parts:
+        if p[0] in "+-":
+            out.append({"field": p[1:].strip(), "direction": "DESC" if p[0] == "-" else "ASC"})
+        else:
+            f, _, d = p.partition(" ")
+            out.append({"field": f, "direction": "DESC" if d.strip().lower() == "desc" else "ASC"})
+    return out
 
 
 def _dotted_fields(filters) -> list[str]:
@@ -2625,6 +2652,38 @@ def _grounded_required_fixes(yaml_text: str, client: Any = None) -> list[dict[st
     except Exception:  # noqa: BLE001 -- never raise out of the gate
         return None
     return [f for f in (v.get("required_fixes") or []) if isinstance(f, dict)]
+
+
+def _h_list_playbooks(client, *, collection: str | None = None, match: str | None = None, limit: int = 100) -> Any:
+    """Playbook collections, or the playbooks in one collection / whose name contains ``match``.
+
+    No arguments lists the collections (one fast read); listing every playbook on a box is ~10s for ~900 rows,
+    so playbooks come back only for a named collection or a name match.
+    """
+    cols = client.workflow_collections.list()
+    by_iri = {f"/api/3/workflow_collections/{c.uuid}": c.name for c in cols}
+    if not collection and not match:
+        rows = sorted(({"name": c.name, "uuid": c.uuid, "description": (c.description or "")[:160]} for c in cols),
+                      key=lambda r: r["name"].lower())
+        return {"collections": rows, "total": len(rows),
+                "next": "list_playbooks(collection=<name>) for its playbooks, or match=<words> to find one by name"}
+    uuid = None
+    if collection:
+        hits = [c for c in cols if collection in (c.name, c.uuid)] or [
+            c for c in cols if collection.lower() in (c.name or "").lower()]
+        if not hits:
+            return {"playbooks": [], "total": 0, "error": f"no collection named {collection!r}",
+                    "collections": sorted(c.name for c in cols)}
+        if len(hits) > 1:
+            return {"playbooks": [], "total": 0, "error": f"{len(hits)} collections match {collection!r}; pass one",
+                    "collections": [{"name": c.name, "uuid": c.uuid} for c in hits]}
+        uuid = hits[0].uuid
+    params = {"name$like": f"%{match}%"} if match else None
+    pbs = client.playbooks.list(collection=uuid, params=params, limit=max(1, int(limit)))
+    rows = [{"name": p.name, "collection": by_iri.get(str(p.collection), p.collection), "is_active": p.isActive,
+             "uuid": p.uuid} for p in pbs]
+    return {"playbooks": rows, "total": len(rows),
+            "next": "get_playbook_yaml(playbook=<name>, collection=<collection>) reads one"}
 
 
 def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None, part: int | None = None) -> Any:
@@ -4645,6 +4704,21 @@ _TOOLS: tuple[ToolSpec, ...] = (
         mutating=True,
         # installs executable code; a replace (or on_existing_version=allow) overwrites an installed version
         destructive_when=_install_overwrites_installed,
+    ),
+    ToolSpec(
+        "list_playbooks",
+        "List the box's playbook collections, or the playbooks in one collection or whose name contains some words "
+        "(name, collection, is_active). Use it to find a playbook's exact name before get_playbook_yaml, "
+        "debug_playbook_run or run_playbook. No arguments lists the collections only.",
+        _obj(
+            {
+                "collection": {"type": "string", "description": "A collection's name (or part of it) or uuid."},
+                "match": {"type": "string", "description": "Words the playbook's name contains."},
+                "limit": {"type": "integer", "description": "Most playbooks to return (default 100)."},
+            },
+            [],
+        ),
+        _h_list_playbooks,
     ),
     ToolSpec(
         "get_playbook_yaml",

@@ -35,7 +35,8 @@
    `debug_playbook_run(schedule=..., wait_for_fire=true)` and read its last run.
 
 **Changing an existing playbook** (including one built or edited in the designer):
-start from `get_playbook_yaml(playbook=<name>)`, edit that, compile, publish. It
+start from `get_playbook_yaml(playbook=<name>)` (`list_playbooks(match=<words>)` finds
+the exact name), edit that, compile, publish. It
 keeps the playbook's uuids, so the publish updates it in place. Do not rewrite it
 from scratch under the same name. If it fails or stops running, the
 `debug-and-repair` skill takes over.
