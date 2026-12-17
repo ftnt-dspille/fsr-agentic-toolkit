@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The picklist readability check before a write reads one picklist name (`pyfsr picklists.first_name()`) instead of the whole catalog. Depends on `pyfsr>=0.38.18`.
+
 - `run_playbook_yaml` still triggers its run with `force_debug=true` (so step values can be read), and now says so: a finding names that the run was forced to DEBUG, so its step logs say nothing about the box's own log setting, and it carries the box's playbook log settings (`run.data["logging"]`). A caller's `env={"force_debug": false}` gets no note.
 
 ## 0.4.44
