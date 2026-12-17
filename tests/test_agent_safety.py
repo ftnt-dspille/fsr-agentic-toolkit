@@ -7,7 +7,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from pyfsr.exceptions import FortiSOARException
+from pyfsr.exceptions import (
+    ConfigurationExistsError,
+    ConfigValidationError,
+    ConnectorConfigNotFoundError,
+    FortiSOARException,
+)
+from pyfsr.schema import OwnershipNotSupported
 
 from fsr_agentic_toolkit.verbs import tools
 
@@ -296,6 +302,34 @@ def test_agent_error_body_is_truncated(client):
     client.records = boom
     out = tools.dispatch(client, "create_record", {"module": "alerts", "data": {}})
     assert len(out["error"]["body"]) <= 620
+
+
+def test_agent_error_surfaces_structured_connector_config_fields():
+    exc = ConnectorConfigNotFoundError("imap", "prod-1", ["default", "prod"])
+    err = tools._agent_error(exc, tool="setup_connector")["error"]
+    assert err["connector"] == "imap"
+    assert err["config_name"] == "prod-1"
+    assert err["available"] == ["default", "prod"]
+    assert "available names" in err["next_action"]
+
+
+def test_agent_error_surfaces_the_existing_configuration_hint():
+    exc = ConfigurationExistsError("imap", "prod")
+    err = tools._agent_error(exc, tool="setup_connector")["error"]
+    assert err["config_name"] == "prod"
+    assert "upsert_configuration" in err["next_action"]
+
+
+def test_agent_error_carries_config_validation_problems():
+    exc = ConfigValidationError("bad config", errors=[{"field": "host", "message": "required"}])
+    err = tools._agent_error(exc, tool="setup_connector")["error"]
+    assert err["problems"] == [{"field": "host", "message": "required"}]
+    assert "do not resend unchanged" in err["next_action"]
+
+
+def test_agent_error_tells_the_agent_to_drop_owners():
+    err = tools._agent_error(OwnershipNotSupported("owners dropped"), tool="create_record")["error"]
+    assert "not team-ownable" in err["next_action"]
 
 
 # --------------------------------------------------------------------------- new tools
