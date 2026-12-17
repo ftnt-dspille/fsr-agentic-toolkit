@@ -72,6 +72,8 @@ top to bottom.
 - Never invent setting values; copy a working tile or ask.
 - Never call a dashboard done on the create response alone.
 - Never `replace=true` a dashboard you did not create in this task without the user's yes, even
-  when its current tiles look empty or unconfigured: you cannot see what they mean to someone.
+  when its current tiles look empty or unconfigured: you cannot see what they mean to someone. A request
+  that names the dashboard and the change ("make EVAL ops three columns: A, B, C") is that yes: still
+  dry-run it first and pass `expect_wireframe`.
 - Never stop at the create response: read the dashboard back (`get_dashboard`) and compare its
   wireframe with the dry run.
