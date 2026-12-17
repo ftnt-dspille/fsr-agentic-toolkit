@@ -16,15 +16,13 @@ ATT&CK follow-up table and the write-up template.
 
 | Tool | Step | Why this tool and not another |
 |---|---|---|
-| `investigate_alert(iri=)` | 1, an alert | One call reads the record, pulls its indicators, and lists the connector lookups and registered MCP tools that fit each. Its `unknowns` are the gap list; `data.pending_lookups` counts lookups still to run. |
+| `investigate_alert(iri=)` | 1, an alert | One call reads the record, pulls its indicators, and lists the connector lookups that fit each. Its `unknowns` are the gap list; `data.pending_lookups` counts lookups still to run. |
 | `describe_module`, `list_related_records` | 1, a case | Find the case's alerts relationship field, then list the alerts; each is investigated in step 3. |
 | `record_timeline(source=history / comments)` | 1 | The trail to build on: audit and run history, and the analyst comments. |
-| `search_records`, `find_records` | 1, 4 | Asset and user context; correlation by indicator, host or user over a window; `group_by`, `count_only` and `duplicates_only` for counts and duplicates. |
+| `find_records` (`text` for free text) | 1, 4 | Asset and user context; correlation by indicator, host or user over a window; `group_by`, `count_only` and `duplicates_only` for counts and duplicates. |
 | `list_connectors`, `list_connector_operations`, `healthcheck_connector` | 2 | What can look things up on this box; an unconfigured connector is a gap, not a reason to guess. |
-| `list_registered_mcp_tools`, `list_ai_config` | 2 | What each registered MCP server can do, and which servers exist. |
-| `lookup_connector_operation` | 3, enrich | Read-only connector lookups; runs without approval. |
-| `call_registered_mcp_tool` | 3 | Reads only when the server marks the tool read-only. |
-| `run_connector_operation`, `call_registered_mcp_tool` (write) | 3 | Anything that changes state, and only after the analyst agrees to that exact change. |
+| `lookup_connector_operation` | 3, enrich | Read-only connector lookups (a SIEM or threat-intel query goes through its connector too); runs without approval. |
+| `run_connector_operation` | 3 | Anything that changes state, and only after the analyst agrees to that exact change. |
 | `link_records` | 4 | Only when asked or clearly called for. |
 | `add_comment` | 8 | The write-up is posted as the last step, unless the analyst said not to change the record. |
 | `update_record` | 8 | Only for a change the analyst asked for; never closes or resolves unasked. |

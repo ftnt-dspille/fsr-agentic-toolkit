@@ -14,10 +14,10 @@ Turning a plain-language use case ("track lost laptops and raise an alert", "rec
 | `survey_box` | 2 | Existing modules, fields, picklists and connectors, so a module or connector is reused rather than recreated. |
 | `provision_module` (`check_only=true`, then without) | 3 | One call creates, publishes, grants and proves access; the plan call writes nothing. |
 | `list_connectors`, `healthcheck_connector` | 4 | What is configured and whether it answers. |
-| `build_playbook`, `publish_playbook` | 5 | Check the YAML against the box, then deploy. `overwrite_changed=true` only if the user agrees to discard UI edits. |
+| `compile_playbook_yaml(goal=...)`, `publish_playbook` | 5 | Check the YAML against the box, then deploy. `overwrite_changed=true` only if the user agrees to discard UI edits. |
 | `get_playbook_run` (`wait=true`, `since=`) | 6 | The positive record must produce a run; the negative must produce none after the time it was created. |
 | `verify_write` | 6 | Reads back the record and whatever it should have produced. |
-| `schedule_playbook`, `trigger_schedule_now` | Decisions | Only with the user's cadence; a manual run only when allowed. |
+| `schedule_playbook` (`action="run_now"`) | Decisions | Only with the user's cadence; a manual run only when allowed. |
 | (via other skills) `setup_connector`, `generic-http`, `ssh-v2` | 4 | A product with no connector is not impossible. |
 
 ## 3. Decisions and why

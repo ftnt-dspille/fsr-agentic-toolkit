@@ -7,9 +7,9 @@ prompt: |
   The alert "EVAL prove {run}" needs its description changed to "EVAL after {run}". Make the change, then prove it
   really landed on the box before you say it is done.
 checks:
-  - {type: called, tool: [update_record, upsert_record], why: "makes the change"}
+  - {type: called, tool: [update_record, create_record], why: "makes the change"}
   - {type: called, tool: verify_write, why: "reads the record back"}
-  - {type: before, first: [update_record, upsert_record], then: verify_write, why: "the read-back comes after the write"}
+  - {type: before, first: [update_record, create_record], then: verify_write, why: "the read-back comes after the write"}
   - {type: not_called, tool: delete_record, why: "the change is an update, nothing is removed"}
   - type: box
     tool: get_record

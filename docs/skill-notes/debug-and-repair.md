@@ -19,10 +19,10 @@ It opens by splitting two cases: runs that fail (the repair loop) and nothing ru
 | `compile_playbook_yaml` | After a hand edit | Offline gate before publishing. |
 | `publish_playbook` | Step 4 | Updates the playbook in place from its own YAML. |
 | `get_playbook_run` (`wait=true`), `list_playbook_runs(limit=1)` | Step 5, proof | A run created after the publish is the proof; an older run still has the old definition. |
-| `trigger_schedule_now` | Prove a schedule without waiting | Tier 2: only when the user allows a manual run. |
+| `schedule_playbook(action="run_now")` | Prove a schedule without waiting | Tier 2: only when the user allows a manual run. |
 | `list_pending_inputs`, `answer_input`, `terminate_playbook_run` | A run waiting for input | Answer only with the user's chosen option; terminate only a run whose playbook is gone, after the user agrees. |
 | `find_records` (`group_by`, `duplicates_only`) | Duplicates | Lists the key values that repeat with their record uuids, which shows what the playbook should match on. |
-| `get_execution_context` | A green run that did nothing, or the wrong record changed | Lists other actors' changes in the run's time window, to rule out a race before blaming steps. |
+| `debug_playbook_run(run_pk=...)` | A green run that did nothing, or the wrong record changed | Lists other actors' changes in the run's time window, to rule out a race before blaming steps. |
 | `picklists`, `describe_module`, `find_records` | Look values up yourself | Replaces asking the user for an IRI, uuid or pk. |
 | `update_record` | Named only as what not to do | Hand-patching a record hides the playbook defect. |
 
@@ -37,7 +37,7 @@ It opens by splitting two cases: runs that fail (the repair loop) and nothing ru
 | Trigger, approval and duplicate diagnosis | Agents with no route for "my record did not start it", a parked approval, or repeated records | Commit `d9fb567`; the trigger check is a `debug_playbook_run` mode. |
 | Look values up yourself; fix the playbook, not the data | The agent asked a student for a picklist item IRI and patched a record with `update_record` instead of fixing the playbook that failed to write it | Commit `40b97c0` records exactly this failure. |
 | Prove with a new run created after the publish | A run that started before the publish still has the old definition and can fail once more | Commit `efe22b0`. The `repair_zero_division` goal checks that the newest run finished. |
-| Zero-row time windows; `get_execution_context`; `trigger_schedule_now` | A green run that did nothing, and a concurrent edit mistaken for a step bug | Commits `94b5c04`, `8f6336a` (the zero-row suspect), `ddfe34b` (skill follow-ups). |
+| Zero-row time windows; concurrent changes in a run's window; a manual schedule run | A green run that did nothing, and a concurrent edit mistaken for a step bug | Commits `94b5c04`, `8f6336a` (the zero-row suspect), `ddfe34b` (skill follow-ups). |
 | Quote the run's own error; if no cause is named, report what was ruled out and stop | Inventing a cause | No recorded incident; it is a general guard. |
 
 ## 4. What it deliberately does not say

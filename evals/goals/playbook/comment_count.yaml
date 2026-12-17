@@ -7,7 +7,7 @@ prompt: |
   Build a manual playbook on alerts, in a collection named "EVAL pb {run}", that adds a comment to the alert saying
   how many open alerts with critical severity the box has. Run it on the alert "EVAL pb {run}" and prove it worked.
 checks:
-  - {type: called, tool: [build_playbook, compile_playbook_yaml], why: "checks the YAML before publishing"}
+  - {type: called, tool: compile_playbook_yaml, why: "checks the YAML before publishing"}
   - {type: called, tool: publish_playbook}
   - {type: called, tool: run_playbook}
   - {type: before, first: publish_playbook, then: run_playbook}

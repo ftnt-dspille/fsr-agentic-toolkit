@@ -291,7 +291,7 @@ def provision_module(module: str, label: str = "", plural: str = "",
     pacc, _pdetail = _probe_playbook_write(run, module, record, client)
     usable = acc == "ok" and cacc == "ok" and pacc != "refused"
     if usable:
-        run.next("build_playbook(...)", f"{module} is ready for automation", 1)
+        run.next("compile_playbook_yaml(goal=..., modules=[...])", f"{module} is ready for automation", 1)
     return run.result("answered" if usable else "partial")
 
 

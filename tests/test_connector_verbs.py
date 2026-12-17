@@ -1,4 +1,4 @@
-"""The low-level connector verbs (validate_connector, scan_connector_code,
+"""The low-level connector checks (build_connector only=gates / only=scan,
 scaffold_connector) run the domain gates / pyfsr scaffold against a directory
 with no box. They are the primitives build_connector composes, marked advanced
 so the workflow leads. All offline; client is unused."""
@@ -14,13 +14,13 @@ pytest.importorskip("fsr_playbooks.connectors")
 from fsr_agentic_toolkit.verbs import tools
 
 
-def test_verbs_are_registered_and_advanced():
-    for n in ("validate_connector", "scan_connector_code", "scaffold_connector"):
-        assert tools.REGISTRY[n].advanced is True, n
-        # advertised as a building block pointing back at the workflow
-        desc = tools.REGISTRY[n].to_dict()["description"]
-        assert desc.startswith("[low-level building block]")
-        assert "build_connector" in desc
+def test_checks_run_alone_through_build_connector(tmp_path):
+    assert tools.REGISTRY["scaffold_connector"].advanced is True
+    assert {"validate_connector", "scan_connector_code"}.isdisjoint(tools.REGISTRY)
+    good = tmp_path / "good"
+    _write_connector(good)
+    assert tools.dispatch(None, "build_connector", {"directory": str(good), "only": "gates"})["clean"] is True
+    assert tools.dispatch(None, "build_connector", {"directory": str(good), "only": "scan"})["clean"] is True
 
 
 def _write_connector(root: Path, *, verify_false: bool = False, dispatch_all: bool = True):

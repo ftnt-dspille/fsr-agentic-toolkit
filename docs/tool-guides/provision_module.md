@@ -80,7 +80,7 @@ Checking a module that exists, and one that does not:
  "data": {"module": "laptops", "access": "unpublished"}}
 ```
 
-A full call returns one finding per step (created, published, granted, can read, can create, a playbook can write), each citing its evidence, and ends with `next: build_playbook(...)` when the module is ready for automation.
+A full call returns one finding per step (created, published, granted, can read, can create, a playbook can write), each citing its evidence, and ends with `next: compile_playbook_yaml(goal=..., modules=[...])` when the module is ready for automation.
 
 ### What it does not do
 

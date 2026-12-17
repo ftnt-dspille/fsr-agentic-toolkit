@@ -80,10 +80,6 @@ At least one of `playbook_or_id`, `run`, `schedule` or `record` is required.
 
 When a record or schedule check ran, its answer sits under `data.trigger` or `data.schedule`, with each of its own keys kept as the check returned them.
 
-### Former names
-
-`debug_run`, `diagnose_playbook_run`, `diagnose_run`, `diagnose_trigger`, `diagnose_schedule` and `schedule_audit` still work. Called by an old name, the tool answers in that tool's old shape (for example `diagnose_run` returns the `definition_vs_run` block alone).
-
 ### What it does not do
 
 It does not change the playbook, the box or the run. It cannot read a step's error when the box did not store one (it says why instead). It does not re-run the playbook; use `run_playbook` for that.

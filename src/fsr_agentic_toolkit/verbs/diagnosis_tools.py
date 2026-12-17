@@ -511,7 +511,7 @@ def _h_run_playbook(client, *, playbook, record=None, module=None, inputs=None, 
     elif kind in ("create", "update", "scheduled", "other"):
         hint = {"create": "it runs when a record is created: create one in its module",
                 "update": "it runs when a record is updated: update one in its module",
-                "scheduled": "it runs on a schedule: use trigger_schedule_now for its schedule"}.get(
+                "scheduled": "it runs on a schedule: schedule_playbook(action=\"run_now\") fires its schedule"}.get(
             kind, "its trigger is not one run_playbook can start")
         raise ValueError(f"{playbook!r} cannot be started directly ({kind} trigger): {hint}")
     else:
@@ -692,7 +692,7 @@ DIAGNOSIS_SPECS: tuple[ToolSpec, ...] = (
         "before the run: an undeclared name or a missing required one stops with the declared names, and a "
         "declared default is filled in. A playbook "
         "triggered by a record change or a schedule is not started here (create or update a record, or use "
-        "trigger_schedule_now). wait=true blocks until the run finishes.",
+        "schedule_playbook action='run_now'). wait=true blocks until the run finishes.",
         _obj({"playbook": {**_STR, "description": "Playbook name (preferred) or uuid."},
               "collection": {**_STR, "description": "Collection name, to pick the playbook when its name is in "
                              "more than one collection."},

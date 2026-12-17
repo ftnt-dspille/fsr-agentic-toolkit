@@ -1,4 +1,4 @@
-"""build_playbook: orient on the box, check the playbook YAML, hand back the push.
+"""compile_playbook_yaml(goal=...): orient on the box, check the playbook YAML, hand back the push.
 
 Chains survey_box (the modules' real fields and picklists, the caller's access,
 configured connectors) -> verify_playbook on the playbook YAML (the pre-submit
@@ -15,7 +15,7 @@ from .result import WorkflowResult, WorkflowRun
 def build_playbook(goal: str, yaml_text: str = "", modules: list[str] | None = None
                    ) -> WorkflowResult:
     facts = orient(goal=goal, modules=modules or [], connectors=bool(goal))
-    run = WorkflowRun("build_playbook", follow_up=facts)
+    run = WorkflowRun("compile_playbook_yaml", follow_up=facts)
     run.data["survey_box_id"] = facts.id
     for u in facts.unknowns:
         run.unknown(f"survey_box: {u}")
@@ -29,7 +29,7 @@ def build_playbook(goal: str, yaml_text: str = "", modules: list[str] | None = N
         # The facts to write it from: the modules' real fields and picklists, and the matching connectors.
         run.data.update({k: facts.data[k] for k in ("modules", "connectors") if k in facts.data})
         run.unknown("no playbook YAML yet: write it from data.modules and data.connectors, "
-                    "then call build_playbook again with it")
+                    "then call compile_playbook_yaml(goal=...) again with it")
         run.next("playbook_yaml_reference()", "the YAML shape and step types to write the playbook from", 1)
         return run.result("partial" if facts.findings else "blocked")
 
@@ -64,7 +64,7 @@ def build_playbook(goal: str, yaml_text: str = "", modules: list[str] | None = N
             msg = fx.get("message") if isinstance(fx, dict) else str(fx)
             run.finding(f"must fix before pushing: {msg}", [vev], "high")
         run.next("playbook_yaml_reference(topic=<step type>)", "the accepted keys for the step to fix", 1)
-        run.next("build_playbook(goal, yaml_text=<fixed>)", "re-check the fixed playbook", 0)
+        run.next("compile_playbook_yaml(goal=..., yaml_text=<fixed>)", "re-check the fixed playbook", 0)
     run.data["verify"] = {"ready_to_push": ready, "required_fixes": fixes[:10]}
     if blocked_modules or not ready:
         return run.result("partial")

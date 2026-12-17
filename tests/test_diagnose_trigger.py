@@ -8,6 +8,14 @@ from fsr_agentic_toolkit.verbs.tools import dispatch
 _CREATED = 1_796_000_000.0  # epoch seconds, as record createDate is stored
 
 
+def _debug(client, args, key):
+    """debug_playbook_run's handler, one check of its data (the raw diagnosis, before dispatch's lean trim)."""
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY, to_jsonable
+
+    out = to_jsonable(REGISTRY["debug_playbook_run"].handler(client, **args))
+    return out.get("data", {}).get(key, out) if "error" not in out else out
+
+
 def _pb(kind="cybersponse.post_create", module="alerts", filters=None, nested=None, active=True,
         logic="AND", changed=None):
     fbt = {"logic": logic, "filters": filters or []}
@@ -158,7 +166,7 @@ def test_dispatch_wires_diagnose_trigger_to_the_box(monkeypatch):
         def records(self, module):
             return _Recs()
 
-    out = dispatch(_Client(), "diagnose_trigger", {"playbook": "Probe", "record": "/api/3/alerts/r1"})
+    out = _debug(_Client(), {"playbook_or_id": "Probe", "record": "/api/3/alerts/r1"}, "trigger")
     assert out["record"] == {"module": "alerts", "uuid": "r1"}
     assert out["verdict"].startswith("did not fire")
 
@@ -167,5 +175,5 @@ def test_dispatch_refuses_a_bare_uuid_without_module():
     class _Client:
         playbooks = None
 
-    out = dispatch(_Client(), "diagnose_trigger", {"playbook": "P", "record": "9d0f1b7e-0000-4000-8000-000000000001"})
+    out = dispatch(_Client(), "debug_playbook_run", {"playbook_or_id": "P", "record": "9d0f1b7e-0000-4000-8000-000000000001"})
     assert "needs module" in out["error"]["message"]

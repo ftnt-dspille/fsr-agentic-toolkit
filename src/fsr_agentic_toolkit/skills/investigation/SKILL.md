@@ -34,7 +34,7 @@ template are in `reference.md` next to this file. Read it before the verdict.
   and the analyst comments with `source=comments`. These are the trail to build on.
 - Answer the triage questions before enriching: is it real (true positive,
   benign true positive, false positive or undetermined)? What is affected (the
-  host or user, its criticality and privilege, found with `search_records` if
+  host or user, its criticality and privilege, found with `find_records(text=...)` if
   those modules exist)? How far does it reach (one host or many)? What is the
   urgency? Write the priority as severity, scope and asset criticality together.
 
@@ -44,9 +44,6 @@ template are in `reference.md` next to this file. Read it before the verdict.
   indicator: use those before browsing. Otherwise `list_connectors(health=true)` shows what is
   configured and reachable in one call, and `list_connector_operations(connector=...)` what one
   connector offers. A connector that is not configured is a gap, not a reason to guess.
-- `list_registered_mcp_tools(server=...)` shows what each registered MCP server
-  can do (FortiSIEM, FortiAnalyzer, a threat-intel server). `list_ai_config`
-  names the servers.
 - `healthcheck_connector` (live) before relying on a connector that has failed before.
 
 ## 3. Enrich each indicator with the best-fitting lookup
@@ -57,10 +54,10 @@ template are in `reference.md` next to this file. Read it before the verdict.
   reason. A lookup that returns nothing is a result, and it goes in the write-up.
   `data.pending_lookups` in the result is the count still to run.
 - Reads run without approval: `lookup_connector_operation(connector, operation,
-  params)` for connector reads, and `call_registered_mcp_tool` when the server
-  marks the tool read-only.
+  params)` for every read: a SIEM, FortiAnalyzer or threat-intel query goes through
+  its connector the same way.
 - Anything that changes state (block, isolate, create, update) goes through
-  `run_connector_operation` or `call_registered_mcp_tool`. Only after the analyst
+  `run_connector_operation`. Only after the analyst
   agrees to that exact change.
 - Weigh what each lookup returns (reference.md, pyramid of pain). A reputation
   score on an IP is one weak signal. A hash or a behaviour matched in the
@@ -69,7 +66,7 @@ template are in `reference.md` next to this file. Read it before the verdict.
   configured lookup for user accounts") and carry on.
 - No indicators on the record (a lost-device or asset alert, a case with no
   alerts): pull the identifiers from the description and the timeline (asset tag,
-  owner, host name) and search those in `search_records` on the asset or endpoint
+  owner, host name) and search those with `find_records(text=...)` on the asset or endpoint
   modules. Say what that search found and did not find.
 
 ## 4. Correlate and scope
@@ -80,7 +77,7 @@ template are in `reference.md` next to this file. Read it before the verdict.
   across other alerts and incidents.
 - Duplicates by source ID: `find_records(module='alerts', duplicates_only=true,
   group_by='sourceId')`.
-- Prior incidents with the same pattern: `search_records` on incidents by the
+- Prior incidents with the same pattern: `find_records(module='incidents', text=...)` by the
   key indicator.
 - Say what was searched and what was found. "Searched 30 days of alerts for
   this host: nothing else" is a finding. A silent gap is not.

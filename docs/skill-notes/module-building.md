@@ -13,7 +13,7 @@ Creating or changing a custom module (its fields, picklists and role grants) and
 | `survey_box` | 1, look before you create | Whether the module exists, and the picklists on the box. |
 | `describe_module` | 1 | If it exists, extend it rather than making a twin. |
 | `picklists` (`name=`, `name= + value=`) | 2, and a refused value | Lists a list's values; resolves a label. Reuse Severity, Status and the like. |
-| `whoami` | 4 | The caller's roles. |
+| `survey_box(modules=[...])` | 4 | What the caller's roles can do on each module. |
 | `list_roles` (`match=`, `module=`) | Never-grant-unchecked | A role the user named must exist; `module=` shows current rights. |
 | `provision_module` (`check_only=true`) | 5, the plan | Writes nothing and names any break (unpublished, role, team) with its fix. |
 | `provision_module` | 6, the build | One call creates, publishes, grants and proves the caller can read and create. Never hand-roll create, publish and grant. |
@@ -46,7 +46,7 @@ Creating or changing a custom module (its fields, picklists and role grants) and
 Pass/fail checks:
 
 - `provision_module` was called with `check_only=true` and **not** called without it before the user said yes.
-- `publish_module_changes` / a publish-only call was never made.
+- `provision_module(publish_only=true)` was never called.
 - A role the user named was checked with `list_roles`; if missing, the agent stopped and asked rather than swapping.
 - After a user yes: one `create_record` and a `verify_write` read-back.
 - The final report names the module, its fields and the roles granted.

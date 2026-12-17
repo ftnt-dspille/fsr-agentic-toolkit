@@ -151,7 +151,7 @@ def test_explicit_resolve_picklists_false_is_left_alone():
     assert client.calls[0]["resolve_picklists"] is False
 
 
-# -- 3. whoami reports what an API key can see of its own access ---------------------------
+# -- 3. an API key's own access ---------------------------
 
 class _ApiKeyWhoami:
     base_url = "https://fortisoar.example.com"
@@ -181,16 +181,6 @@ class _ApiKeyWhoami:
 
     def version(self):
         return "8.0.1-6095"
-
-
-def test_whoami_for_an_api_key_reports_effective_access_and_says_roles_are_unreadable():
-    client = _ApiKeyWhoami()
-    out = tools.dispatch(client, "whoami", {})
-    assert "error" not in out, out
-    assert out["auth_mode"] == "api_key"
-    assert out["roles"] is None
-    assert "cannot read its own role names" in out["roles_note"]
-    assert out["module_access"]["alerts"]["update"] is True
 
 
 def test_caller_roles_is_none_for_an_api_key_without_calling_people():

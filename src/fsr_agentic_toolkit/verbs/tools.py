@@ -21,7 +21,7 @@ Example::
     client = FortiSOAR("soar.example.com", token=api_key)
     tools = to_anthropic_tools()                       # feed to Claude
     # ... model decides to call a tool ...
-    result = dispatch(client, "search_records",
+    result = dispatch(client, "find_records",
                       {"module": "alerts", "summary": True, "limit": 10})
 
 Every result is JSON-safe and every failure is returned as a structured
@@ -31,6 +31,7 @@ message and self-correct.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import json
 import logging
@@ -58,7 +59,6 @@ from pyfsr.schema import OwnershipNotSupported
 # --------------------------------------------------------------------------- spec
 from ..filters import typed_body
 from ..spec import ToolSpec, _obj
-from ..spec import legacy_map as _legacy
 from .archetypes import map_use_case
 
 # Reusable schema fragments -------------------------------------------------
@@ -1694,14 +1694,6 @@ def _h_get_agent_session(client, *, session_id, limit=200, connector=_AGENT_CONN
 _RUN_KEYS = ("pk", "name", "status", "created", "modified", "error_message", "parent_wf", "source")
 
 
-def _latest_run(result: Any) -> Any:
-    """last_playbook_run's answer: the newest run's own dict, or {run: None} when there is none."""
-    if not isinstance(result, dict) or "error" in result:
-        return result
-    rows = result.get("runs") or []
-    return rows[0] if rows else {"run": None}
-
-
 def _playbook_in_collection(client, playbook, playbook_uuid, collection, *, strict=False):
     """``(playbook, playbook_uuid)`` with a name plus collection turned into the one playbook's uuid.
 
@@ -3228,13 +3220,13 @@ def _h_schedule_audit(client, *, name, run_limit=10, wait_for_fire=False, timeou
     # total_run_count is beat's CRON-fire counter. A run started by trigger_schedule_now is not a cron fire, so
     # the counter stays 0 after finished manual runs. The real run count is the run rows found for the playbook.
     runs = [r for r in (report.get("runs") or []) if isinstance(r, dict)]
-    report["total_run_count_meaning"] = "beat's cron-fire counter; trigger_schedule_now runs are not counted"
+    report["total_run_count_meaning"] = "beat's cron-fire counter; schedule_playbook(action='run_now') runs are not counted"
     report["run_rows_found"] = len(runs)
     report["finished_run_rows_found"] = sum(1 for r in runs if str(r.get("status")).lower() == "finished")
     if not report.get("total_run_count") and runs:
         report["note"] = (report.get("note", "") + " " if report.get("note") else "") + (
             f"{len(runs)} run(s) of this playbook exist since the schedule was last changed, but beat's cron counter "
-            "is 0: they came from a manual run (trigger_schedule_now) or a run before any cron fire"
+            "is 0: they came from a manual run (schedule_playbook action='run_now') or a run before any cron fire"
         )
     return report
 
@@ -3571,7 +3563,7 @@ def _h_find_recipe(client, *, query="", kind="", limit=3, part=1) -> Any:
             r.pop("yaml_template", None)
     if recipes:
         res["hint"] = (
-            "Each entry is a summary. Call find_recipe(query=\"<name>\", limit=1) to get "
+            "Each entry is a summary. Call playbook_yaml_reference(recipe=\"<name>\") to get "
             "that recipe's full yaml_template to copy."
         )
     return res
@@ -3581,9 +3573,7 @@ def _h_find_recipe(client, *, query="", kind="", limit=3, part=1) -> Any:
 
 
 # -- merged verbs -------------------------------------------------------------
-# One tool per job. A former tool's name is kept as an alias on the merged one, and its arguments are
-# mapped by ToolSpec.legacy_args: _legacy renames keys, sets the argument that selects the merged mode, and
-# fills defaults the former tool had (only when the caller left them out).
+# One tool per job: each mode is an argument of the one tool.
 def _h_picklists(client, *, name=None, value=None, module=None, field=None) -> Any:
     """No name: the picklist names. name: that picklist's values. name + value (or module + field to find the
     picklist from a field): the IRI the friendly value resolves to."""
@@ -3795,12 +3785,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             ["module"],
         ),
         _h_find_records,
-        aliases=("query_records", "count_records", "count_by", "find_duplicates"),
-        legacy_args={
-            "count_records": _legacy(count_only=True),
-            "count_by": _legacy({"field": "group_by"}),
-            "find_duplicates": _legacy({"key": "group_by"}, defaults={"limit": 50}, duplicates_only=True),
-        },
     ),
     ToolSpec(
         "bulk_update_records",
@@ -4218,7 +4202,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "list_agent_sessions",
         "List recent FortiAI Agentic Assistant chat sessions (session_id, title, entries, "
-        "timestamps), newest first. Use get_agent_session to read a full transcript.",
+        "timestamps), newest first.",
         _obj(
             {
                 "limit": _LIMIT,
@@ -4273,9 +4257,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             }
         ),
         _h_list_playbook_runs,
-        aliases=("last_playbook_run",),
-        legacy_args={"last_playbook_run": _legacy(limit=1)},
-        legacy_results={"last_playbook_run": _latest_run},
     ),
     ToolSpec(
         "get_playbook_run",
@@ -4319,8 +4300,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             }
         ),
         _h_get_playbook_run,
-        aliases=("wait_for_playbook_run",),
-        legacy_args={"wait_for_playbook_run": _legacy(wait=True)},
     ),
     ToolSpec(
         "run_fortiai_investigation",
@@ -4465,7 +4444,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             ["run_pk"],
         ),
         _h_execution_context,
-        aliases=("execution_context",),
     ),
     ToolSpec(
         "upsert_record",
@@ -4500,14 +4478,12 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_upsert_record,
         mutating=True,
-        aliases=("get_or_create_record",),
-        legacy_args={"get_or_create_record": _legacy(on_conflict="keep")},
     ),
     ToolSpec(
         "schedule_playbook",
         "Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc). "
         "Returns the created schedule with its server-generated id. The playbook fires "
-        "asynchronously on the cron; use trigger_schedule_now to fire it immediately and "
+        "asynchronously on the cron; action='run_now' fires it immediately and "
         "get_playbook_run(wait=true) to track the resulting run. cron is 5-field: "
         "'minute hour day_of_month month_of_year day_of_week' (e.g. '7 2 * * *' = 02:07 daily).",
         _obj(
@@ -4591,7 +4567,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             ["use_case"],
         ),
         _h_map_use_case,
-        aliases=("map_use_case",),
     ),
     ToolSpec(
         "whoami",
@@ -4815,7 +4790,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "and what it demonstrates -- a worked example to copy, not a blank page. Pass query= "
         "the goal in plain words, optionally kind= to narrow. Several matches return as lean "
         "summaries; call again with that name and limit=1 for its full yaml_template. Use this "
-        "FIRST, then get_step_type / playbook_yaml_reference for the step detail.",
+        "FIRST, then playbook_yaml_reference(step_type=...) for the step detail.",
         _obj(
             {
                 "query": {
@@ -4928,8 +4903,6 @@ _MERGED_SPECS: tuple[ToolSpec, ...] = (
             }
         ),
         _h_picklists,
-        aliases=("list_picklists", "get_picklist_values", "resolve_picklist"),
-        legacy_args={"resolve_picklist": _legacy({"picklist": "name"})},
     ),
     ToolSpec(
         "record_timeline",
@@ -4966,17 +4939,100 @@ _MERGED_SPECS: tuple[ToolSpec, ...] = (
             ["ref"],
         ),
         _h_record_timeline,
-        aliases=("get_record_history", "record_lifecycle", "list_record_activity", "audit_activities", "list_comments"),
-        legacy_args={
-            "get_record_history": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="history"),
-            "record_lifecycle": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="history"),
-            "list_record_activity": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="activity"),
-            "audit_activities": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="activity"),
-            "list_comments": _legacy(source="comments"),
-        },
     ),
 )
 _TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_SPECS + SOARSHELF_SPECS + _MERGED_SPECS
+
+#: Removed: survey_box answers "which box and who am I"; run_connector_operation / lookup_connector_operation reach
+#: what a registered MCP server's tools would.
+_DROPPED = {"whoami", "list_registered_mcp_tools", "call_registered_mcp_tool"}
+_TOOLS = tuple(t for t in _TOOLS if t.name not in _DROPPED)
+
+from .fold import Fold, apply_folds
+
+_TOOLS = apply_folds(_TOOLS, [
+    Fold("search_records", "find_records", "text",
+         {"type": "string", "description": "Free-text search across the module's text fields instead of where."},
+         rename={"term": "text"},
+         note='text="<words>" searches the module\'s text fields (free text) instead of where.'),
+    Fold("upsert_record", "create_record", "upsert",
+         {"type": "boolean", "description": "Update the record that matches (by key, else the module's natural "
+                                            "key) instead of creating a second one."},
+         note='upsert=true updates the matching record (by key, else the natural key) instead of adding a duplicate; on_conflict="keep" returns it unchanged.'),
+    Fold("unlink_records", "link_records", "remove",
+         {"type": "boolean", "description": "Remove the related records from the field instead of adding them."},
+         note='remove=true takes the related records off the field instead.'),
+    Fold("trigger_schedule_now", "schedule_playbook", "action",
+         {"type": "string", "enum": ["create", "run_now", "delete"],
+          "description": "create (default) a schedule; run_now fires an existing one; delete removes it."},
+         value="run_now",
+         note='action="run_now" fires an existing schedule now (pair with get_playbook_run(wait=true)); action="delete" removes it.'),
+    Fold("delete_schedule", "schedule_playbook", "action", {}, value="delete"),
+    Fold("get_agent_session", "list_agent_sessions", "session_id",
+         {"type": "string", "description": "Read that session's full transcript instead of listing sessions."},
+         note="session_id reads one session's full transcript."),
+    Fold("get_step_type", "playbook_yaml_reference", "step_type",
+         {"type": "string", "description": "The YAML shape of ONE step type (its keys, with examples)."},
+         rename={"name": "step_type"},
+         note='step_type="<type>" gives ONE step type\'s keys with examples; recipe="<words>" finds a canonical playbook pattern to start from (look for one BEFORE authoring).'),
+    Fold("find_recipe", "playbook_yaml_reference", "recipe",
+         {"type": "string", "description": "Find a canonical playbook pattern to start from, in plain words."},
+         rename={"query": "recipe"}),
+    Fold("build_playbook", "compile_playbook_yaml", "goal",
+         {"type": "string", "description": "The playbook's goal: also orients on the modules it touches and "
+                                           "checks the YAML against them (pass modules too)."},
+         note="goal (+ modules) also orients on the box: the modules' real fields and picklists the YAML must use."),
+    Fold("validate_connector", "build_connector", "only",
+         {"type": "string", "enum": ["gates", "scan"],
+          "description": "Run one check alone: gates (info.json shape, ...) or scan (operations.py security)."},
+         value="gates",
+         note='only="gates" or only="scan" runs one check alone.'),
+    Fold("scan_connector_code", "build_connector", "only", {}, value="scan"),
+    Fold("soarshelf_login", "share_to_soarshelf", "login",
+         {"type": "string", "enum": ["start", "finish", "status", "logout"],
+          "description": "Sign in to soarshelf once (start, then finish with user_code) instead of sharing."},
+         rename={"action": "login"},
+         note='login="start" then login="finish" (with user_code) signs in to soarshelf once, when a share says it is not signed in.'),
+    Fold("get_execution_context", "debug_playbook_run", "run_pk",
+         {"type": "string", "description": "A run pk: show what other playbooks or people changed the same "
+                                           "records while that run ran (why it saw an unexpected state)."},
+         note='run_pk alone shows what other playbooks or people changed the same records while that run ran.'),
+    Fold("republish_connector", "install_connector", "republish",
+         {"type": "boolean", "description": "Install nothing: recycle the workers onto the installed code of "
+                                            "connector name (after a same-version reinstall)."},
+         rename={"connector": "name"},
+         note='republish=true with name installs nothing: it recycles the workers onto the installed code (after a same-version reinstall whose new code does not run).'),
+])
+
+#: The first sentence of each tool that sits next to a look-alike: which one to use, and when the other.
+_USE_INSTEAD = {
+    "update_record": "One record by reference; for many records matching a condition use bulk_update_records.",
+    "bulk_update_records": "Many records in one call; for one record use update_record.",
+    "install_connector": "Puts a connector's code on the box; to save its settings and healthcheck it use setup_connector.",
+    "run_playbook": "Runs a playbook already published on the box, by name; to run YAML you just wrote use run_playbook_yaml.",
+    "run_playbook_yaml": "Publishes YAML and runs it in one call; for a playbook already on the box use run_playbook.",
+    "get_playbook_run": "One run's status and step results; for the playbook's definition use get_playbook_yaml.",
+    "get_playbook_yaml": "A playbook's definition as YAML; for what a run did use get_playbook_run.",
+    "list_playbooks": "Playbook definitions and collections; for runs use list_playbook_runs.",
+    "list_playbook_runs": "Runs (history); for the playbooks themselves use list_playbooks.",
+    "investigate_alert": "This toolkit's own evidence gathering for an alert (indicators and the lookups to run); for "
+                         "FortiSOAR's built-in AI investigation use run_fortiai_investigation.",
+    "run_fortiai_investigation": "Starts FortiSOAR's built-in AI investigation; for this toolkit's evidence gathering use "
+                                 "investigate_alert. Read the verdict with get_investigation_result.",
+    "list_connectors": "Which connectors are installed and configured (health=true: reachable); for one connector's "
+                       "actions use list_connector_operations.",
+    "list_connector_operations": "One connector's actions and their parameters; to run a read action use "
+                                 "lookup_connector_operation, a write run_connector_operation.",
+    "lookup_connector_operation": "Runs a READ-ONLY connector action without approval; a write goes through "
+                                  "run_connector_operation.",
+    "run_connector_operation": "Runs any connector action, writes included (tell the user first); for a read use "
+                               "lookup_connector_operation.",
+    "find_records": "Query, count, group or free-text search records in a module; one record by reference is get_record.",
+    "get_record": "One record by reference; to query or search a module use find_records.",
+}
+_TOOLS = tuple(dataclasses.replace(t, description=f"{_USE_INSTEAD[t.name]} {t.description}") if t.name in _USE_INSTEAD
+               else t for t in _TOOLS)
+assert set(_USE_INSTEAD) <= {t.name for t in _TOOLS}
 
 #: Registry keyed by tool name, plus hidden back-compat aliases (former names
 #: after a rename). Advertising iterates _TOOLS, never REGISTRY, so an alias
@@ -4984,8 +5040,6 @@ _TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_S
 REGISTRY: dict[str, ToolSpec] = {}
 for _t in _TOOLS:
     REGISTRY[_t.name] = _t
-    for _alias in _t.aliases:
-        REGISTRY.setdefault(_alias, _t)
 del _t
 
 
@@ -5038,7 +5092,7 @@ def tool_enabled(spec: ToolSpec, env: dict[str, str] | None = None) -> bool:
 
     if readonly_mode(env) and spec.mutating:
         return False
-    all_names = (spec.name, *spec.aliases)
+    all_names = (spec.name,)
     allow = _globs("FSR_MCP_ALLOW_TOOLS", env)
     explicit = bool(allow) and any(fnmatchcase(n, pat) for pat in allow for n in all_names)
     if allow and not explicit:
@@ -5251,7 +5305,7 @@ def _agent_error(exc: Exception, *, tool: str) -> dict[str, Any]:
         err["auth_operation"] = getattr(exc, "operation", None)
         err["hint"] = (
             "This operation needs a user or admin JWT; the current client is an API "
-            "key. Use an API-key-compatible read instead (whoami still answers with "
+            "key. Use an API-key-compatible read instead (survey_box still answers with "
             "the key's identity; orient, list_modules, find_records all work), or "
             "re-run with a username/password client for this specific operation."
         )
@@ -5312,7 +5366,7 @@ _NEXT_BY_STATUS = {
     ),
     404: (
         (
-            "Not found. Look the exact name or uuid up (search_records, list_connectors, "
+            "Not found. Look the exact name or uuid up (find_records, list_connectors, "
             "list_playbook_runs) instead of guessing it again."
         ),
         None,
@@ -5508,7 +5562,6 @@ def _project_fields(result: Any, fields: list[str]) -> Any:
 _PAGE_TIPS = {
     "describe_module": " -- or pass match='<word>' (or required_only=true) to get only the fields you need",
     "find_records": " -- or add where=... / fields=[...] so fewer, narrower rows come back",
-    "search_records": " -- or add fields=[...] so narrower rows come back",
     "list_connector_operations": " -- or pass match='<word>' or operation=[...] for just the ones you need",
 }
 
@@ -5726,7 +5779,7 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
 _SCHEMA_CHANGING_TOOLS = frozenset({"provision_module", "delete_module"})
 _PICKLIST_MODULES = frozenset({"picklists", "picklist_names"})
 #: Connector installs and configuration writes. The compile reads their definitions and configurations from the catalog.
-_CONNECTOR_STATE_TOOLS = frozenset({"install_connector", "republish_connector", "setup_connector"})
+_CONNECTOR_STATE_TOOLS = frozenset({"install_connector", "setup_connector"})
 
 
 def _mark_catalog_stale(client) -> None:
@@ -5856,10 +5909,6 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
             }
         }
     args = dict(arguments or {})
-    reshape = None
-    if name != spec.name and name in spec.legacy_args:
-        args = spec.legacy_args[name](args)  # a former name's arguments, mapped onto the merged tool
-        reshape = spec.legacy_results.get(name)
     # confirm was a gate argument. Older clients and skills still send it: drop it silently, so the call runs.
     args.pop("confirm", None)
     refusal = _policy_refusal(spec)
@@ -5935,13 +5984,11 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
     # repr string, which both inflates the payload and defeats the list-aware
     # truncation (a string has no list to trim). to_jsonable is pyfsr's own
     # model→dict coercion; plain dict/list/str results pass through unchanged.
-    if reshape is not None:
-        result = reshape(to_jsonable(result))  # the former tool's result shape, for a caller that parses it
-    elif spec.name == "debug_playbook_run" and isinstance(result, dict) and isinstance(result.get("data"), dict):
+    if spec.name == "debug_playbook_run" and isinstance(result, dict) and isinstance(result.get("data"), dict):
         from ..workflow_tools import _lean_debug_data
 
         result = {**result, "data": _lean_debug_data(result["data"])}  # each fact once; the former tools keep theirs
-    elif spec.name in _lean_trims() and reshape is None:
+    elif spec.name in _lean_trims():
         result = _lean_trims()[spec.name](to_jsonable(result))
     # Output layer: header, cookie, credential and client-address keys never reach the agent, for any tool
     # (run and step records carry the request that started them).
