@@ -1277,7 +1277,7 @@ def _config_rows(client, connector: str, *, include_agents: bool = True) -> list
     return sorted(rows, key=lambda r: (r["where"] != "hub", str(r["name"])))
 
 
-def _h_list_connectors(client, *, match=None, limit=None, configs=False, include_agents=True) -> Any:
+def _h_list_connectors(client, *, match=None, limit=None, configs=False, include_agents=True, health=False) -> Any:
     """List configured connectors as one compact line each.
 
     The full ``InstalledConnector`` is ~10 KB apiece (93% base64 icons), so a
@@ -1324,7 +1324,28 @@ def _h_list_connectors(client, *, match=None, limit=None, configs=False, include
             result["configurations"] = {
                 r.split(" ")[0]: _config_rows(client, r.split(" ")[0], include_agents=include_agents) for r in rows
             }
+    if health:
+        result["health"] = _connector_health(client, [r.split(" ")[0] for r in rows if "config" in r])
     return result
+
+
+def _connector_health(client, names: list[str]) -> dict[str, str]:
+    """Each connector's health status, from the health cache (survey_box warms it) or checked now, in parallel.
+    One serial healthcheck per connector was 31 live calls on an 8.0.1 box; a cached answer costs nothing."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def status(name: str) -> str:
+        try:
+            res = to_jsonable(cached_healthcheck(client, name))
+        except Exception as exc:  # noqa: BLE001 -- the failure is the answer for this connector
+            return f"error: {str(exc)[:120]}"
+        if isinstance(res, dict):
+            msg = res.get("message")
+            return str(res.get("status") or "unknown") + (f" ({str(msg)[:120]})" if msg and res.get("status") != "Available" else "")
+        return str(res)
+
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(names))), thread_name_prefix="health") as ex:
+        return dict(zip(names, ex.map(status, names), strict=True))
 
 
 def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]:
@@ -3946,6 +3967,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
                             "verify_ssl). Each row says where it lives: the hub or a remote node. Secrets are never shown."},
                 "include_agents": {"type": "boolean", "description": "With configs=true: also list the configurations "
                                    "bound to remote nodes (default true). false keeps the hub's own only."},
+                "health": {"type": "boolean", "description": "Also each configured connector's health (Available or "
+                           "the failure), checked in parallel and kept for an hour (survey_box warms it). Use this "
+                           "instead of one healthcheck_connector per connector; healthcheck_connector checks one live."},
             }
         ),
         _h_list_connectors,

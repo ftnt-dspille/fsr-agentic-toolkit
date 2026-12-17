@@ -25,8 +25,8 @@ cannot tell you.
    connectors. Reuse an existing module or connector over creating one.
 3. **Module.** Need a new one? Follow `module-building`: `provision_module` with
    `check_only=true`, then the same call without it after the user agrees. Publish takes minutes; let it finish.
-4. **Connectors.** For each one the plan needs: `list_connectors`, then
-   `healthcheck_connector`. Missing or failing: follow `connector-secrets` (references only).
+4. **Connectors.** `list_connectors(match=[...the plan's connectors], health=true)`: installed,
+   configured and healthy in one call (survey_box warmed the health). Missing or failing: follow `connector-secrets` (references only).
    **No connector exists for the product** (any non-Fortinet product, or one we have not built):
    use `generic-http` for its API or `ssh-v2` for a shell. See `no-connector.md` in `playbook-authoring`. Do not report the use case as impossible.
 5. **Playbook.** Follow `playbook-authoring`: `build_playbook(goal, yaml_text, modules)` until

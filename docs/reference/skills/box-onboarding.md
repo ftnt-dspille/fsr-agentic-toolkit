@@ -11,7 +11,9 @@
 
 `survey_box` first: version, FortiAI state, how many MCP servers are registered, the
 playbook log level, and the configured connectors that match your goal (the rest only as a
-count). Then `list_connectors` for every configured connector and `healthcheck_connector` on each,
+count). It also warms the box in the background (module schemas, every connector's operations and
+health), so the calls after it answer from memory. Then `list_connectors(health=true)` for every
+configured connector with its health in one call (not one `healthcheck_connector` per connector),
 `list_modules` for custom modules, and report what looks broken with the
 result that shows it. Nothing here needs an approval; if you are asked to approve a
 change during a survey, something is wrong.
@@ -48,7 +50,7 @@ passing or a named, explained exception, and you can state which device each one
 
 A box is onboarded when all of these hold, and you can state them:
 
-- `list_connectors` names every configured connector, and `healthcheck_connector` on each has its read check passing or a named exception (`survey_box` does not probe health);
+- `list_connectors(health=true)` names every configured connector with its health, Available or a named exception (re-check a failing one live with `healthcheck_connector`);
 - one read per connector, through `lookup_connector_operation`, returned data (not just a 200);
 - the version, the modules you will use and the connectors' devices are written down, each with
   the call that proved it.

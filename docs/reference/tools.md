@@ -550,6 +550,7 @@ List installed + configured connectors with their versions and configurations. m
 | `limit` | integer | Maximum number of records to return. |
 | `configs` | boolean | With a narrow match, also list each connector's saved configurations: name, which is the default, and non-secret settings (URL, username, verify_ssl). Each row says where it lives: the hub or a remote node. Secrets are never shown. |
 | `include_agents` | boolean | With configs=true: also list the configurations bound to remote nodes (default true). false keeps the hub's own only. |
+| `health` | boolean | Also each configured connector's health (Available or the failure), checked in parallel and kept for an hour (survey_box warms it). Use this instead of one healthcheck_connector per connector; healthcheck_connector checks one live. |
 
 
 ### `healthcheck_connector`
