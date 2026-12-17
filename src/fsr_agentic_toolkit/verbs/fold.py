@@ -46,6 +46,15 @@ def _router(target: ToolSpec, folds: list[tuple[Fold, ToolSpec]]) -> Callable[..
                 old_props = set(old.input_schema.get("properties") or {})
                 args = {back.get(k, k): v for k, v in kw.items() if back.get(k, k) in old_props}
                 return old.handler(client, **args)
+        own = set(target.input_schema.get("properties") or {})
+        for f, old in folds:
+            # An argument only a folded-in mode takes, sent without that mode's selector: name the selector
+            # instead of failing deep in the handler with "unexpected keyword argument".
+            theirs = {f.rename.get(n, n) for n in (old.input_schema.get("properties") or {})} - own - {f.arg}
+            stray = sorted(k for k in kw if k in theirs)
+            if stray:
+                raise ValueError(f"{', '.join(stray)} goes with {f.arg}= (the {f.old.replace('_', ' ')} mode); "
+                                 f"pass {f.arg} too, or drop {', '.join(stray)}")
         return target.handler(client, **{k: v for k, v in kw.items() if k not in selectors})
 
     handler.__doc__ = target.handler.__doc__

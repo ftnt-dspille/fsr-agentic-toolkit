@@ -67,11 +67,32 @@ def install(dest: Path, *, force: bool = False) -> list[str]:
     return out
 
 
+# Measured in the eval rounds: agents searched the tool list 1-6 times per run before their first real call.
+_TOOL_MAP = (
+    ("The box, a goal's modules, connectors, access", "`survey_box(goal=...)` (start here)"),
+    ("Records: find, count, group, duplicates, free text", "`find_records`, one record `get_record`, history `record_timeline`"),
+    ("Fields and picklists", "`describe_module`, `picklists`"),
+    ("Write records", "`create_record` (`upsert=`), `update_record`, `link_records`; prove it with `verify_write`"),
+    ("Playbooks: find, read", "`list_playbooks(match=...)`, `get_playbook_yaml`, `list_playbook_runs`, `get_playbook_run`"),
+    ("Playbooks: write", "`playbook_yaml_reference`, `compile_playbook_yaml`, `publish_playbook`, `run_playbook` (waits)"),
+    ("A run failed or did nothing", "`debug_playbook_run`, then `repair_playbook`, `publish_playbook`, `run_playbook`"),
+    ("Alerts: investigate", "`investigate_alert`, `lookup_connector_operation`, `run_connector_operation`"),
+    ("Connectors", "`list_connectors`, `healthcheck_connector`, `setup_connector`, `search_content_hub`, `install_connector`"),
+    ("Dashboards and widgets", ("`list_dashboards`, `get_dashboard`, `widget_config_fields`, "
+                                "`create_dashboard` (dry_run first), `update_dashboard`, `verify_widget`")),
+    ("Modules", "`provision_module`"),
+    ("Plan a use case", "`plan_use_case`"),
+)
+
+
 def agents_md_block(skills_dir: Path) -> str:
     lines = [_BEGIN, "## FortiSOAR skills", "",
              "Before a FortiSOAR task, read the matching skill file and follow it:", ""]
     for name, src in bundled().items():
         lines.append(f"- **{name}** (`{skills_dir / name / 'SKILL.md'}`): {_description(src / 'SKILL.md')}")
+    lines += ["", "## fortisoar tools by job", "",
+              "Call these by name; no need to search the tool list first.", ""]
+    lines += [f"- {job}: {tools}" for job, tools in _TOOL_MAP]
     lines.append(_END)
     return "\n".join(lines) + "\n"
 

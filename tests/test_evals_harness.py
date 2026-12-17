@@ -200,3 +200,26 @@ def test_status_of_a_finished_round(tmp_path):
 def test_resume_keeps_only_cases_that_really_ran(tmp_path):
     _round(tmp_path, "done", {"a": 3, "b": 0})
     assert h._started(tmp_path / "a") and not h._started(tmp_path / "b") and not h._started(tmp_path / "c")
+
+
+def test_before_looks_for_then_after_first():
+    g = h.Goal.__new__(h.Goal)
+    code = ("await tools.fortisoar.get_dashboard({dashboard: 'x'});"
+            "await tools.fortisoar.create_dashboard({replace: true, dry_run: true});"
+            "await tools.fortisoar.create_dashboard({replace: true});"
+            "await tools.fortisoar.get_dashboard({dashboard: 'x'});")
+    tr = h.parse_opencode([oc_tool("execute", {"code": code})])
+    chk = {"type": "before", "first": "create_dashboard", "first_args": {"dry_run": True},
+           "then": "create_dashboard", "then_args": {"replace": True}}
+    g.checks = [chk, {**chk, "then": ["get_dashboard"], "then_args": None}]
+    assert [c.passed for c in h.score(g, tr, {}, None, "r")] == [True, True]
+
+
+def test_agents_md_tool_map_names_real_tools():
+    import re
+
+    from fsr_agentic_toolkit.skills_cmd import _TOOL_MAP
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY
+
+    named = {m for _job, tools in _TOOL_MAP for m in re.findall(r"`(\w+)(?:\(|`)", tools)}
+    assert named and not sorted(n for n in named if n not in REGISTRY)

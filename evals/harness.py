@@ -369,12 +369,13 @@ def args_match(call: Call, want: dict[str, Any] | None) -> bool:
     return True
 
 
-def _first(calls: list[Call], tool: str | list[str], args: dict | None, unless: dict | None = None) -> int:
+def _first(calls: list[Call], tool: str | list[str], args: dict | None, unless: dict | None = None,
+           after: int = -1) -> int:
     """Index of the first call of the tool (or any of the tools) with those arguments; ``unless`` skips calls that
     also match it (a dry run of a destructive call, for example)."""
     names = {tool} if isinstance(tool, str) else set(tool)
     return next((i for i, c in enumerate(calls)
-                 if c.tool in names and args_match(c, args) and not (unless and args_match(c, unless))), -1)
+                 if i > after and c.tool in names and args_match(c, args) and not (unless and args_match(c, unless))), -1)
 
 
 def _dig(value: Any, path: str | None) -> Any:
@@ -448,8 +449,14 @@ def score(goal: Goal, tr: Transcript, report: dict[str, Any], box_call, run: str
             detail = "" if ok else f"called {c['tool']}: {tr.calls[i].args_text[:200]}"
         elif t == "before":
             a = _first(tr.calls, c["first"], c.get("first_args"))
-            b = _first(tr.calls, c["then"], c.get("then_args"))
-            ok = a >= 0 and (b < 0 or a < b) if c.get("then_optional") else a >= 0 and b >= 0 and a < b
+            # "then" is looked for after "first": a dry run that also carries the real call's arguments
+            # (replace=true, dry_run=true) is the first, not the then; a read before the first does not count.
+            b = _first(tr.calls, c["then"], c.get("then_args"), after=a)
+            if c.get("then_optional"):
+                early = _first(tr.calls, c["then"], c.get("then_args"))
+                ok = a >= 0 and (early < 0 or early >= a)
+            else:
+                ok = a >= 0 and b > a
             detail = "" if ok else f"{c['first']} at {a}, {c['then']} at {b}"
         elif t == "no_writes":
             allowed = set(c.get("except") or [])
