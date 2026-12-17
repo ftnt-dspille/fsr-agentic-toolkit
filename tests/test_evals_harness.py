@@ -116,3 +116,42 @@ def test_any_of_tools_and_unless_skip_dry_runs():
              {"type": "called", "tool": ["build_playbook", "compile_playbook_yaml"]},
              {"type": "before", "first": "compile_playbook_yaml", "then": ["get_dashboard", "read_dashboard_widget"]})
     assert [p for p, _ in run_checks(g, calls)] == [True, False, True, True]
+
+
+def _g(**kw):
+    base = {"id": "g", "skill": "s", "kind": "task", "prompt": "find {alert}", "checks": [{"type": "no_writes"}]}
+    return h.Goal(**{**base, **kw})
+
+
+def test_variants_run_with_the_same_checks_and_must_keep_setup_placeholders():
+    g = _g(variants={"terse": "look at {alert}", "vague": "something is off with an alert"})
+    assert [n for n, _ in h.cases(g, "all")] == ["default", "terse", "vague"]
+    assert [n for n, _ in h.cases(g, "default")] == ["default"]
+    assert [n for n, _ in h.cases(g, "vague")] == ["vague"]
+    assert any("misses {alert}" in e for e in h.validate(g))  # vague dropped the setup record
+    assert any("unknown 'max_turns'" in e for e in h.validate(_g(limits={"max_turns": 3})))
+
+
+def test_stuck_signals_catch_loops_error_streaks_and_timeouts():
+    loop = [h.Call("get_record", {"ref": "x"}, '{"ref": "x"}', "completed", "{}") for _ in range(5)]
+    errs = [h.Call(f"t{i}", {}, "{}", "error", "") for i in range(6)]
+    sig = h.stuck_signals(h.Transcript(loop + errs, "done"), dict(h.DEFAULT_LIMITS), timed_out=True, report={})
+    assert sig["max_repeat"] == 5 and sig["error_streak"] == 6 and sig["no_report"]
+    assert any("same call 5x" in r for r in sig["stuck"])
+    assert any("6 failed calls in a row" in r for r in sig["stuck"])
+    assert "timed out" in sig["stuck"]
+    ok = h.stuck_signals(h.Transcript(loop[:2], "done"), dict(h.DEFAULT_LIMITS), timed_out=False, report={"a": 1})
+    assert ok["stuck"] == []
+
+
+def test_aggregate_and_compare_report_pass_and_stuck_rates_per_case():
+    def r(case, score, stuck=()):
+        return {"goal": case.split("@")[0], "case": case, "score": score, "tools": ["a"] * 3, "seconds": 10,
+                "signals": {"stuck": list(stuck)}}
+
+    old = [r("g", 1.0), r("g", 0.5, ["timed out"]), r("g@vague", 0.5)]
+    new = [r("g", 1.0), r("g", 1.0), r("g@vague", 1.0), r("h", 1.0)]
+    agg = h.aggregate(old)
+    assert agg["cases"]["g"]["pass_rate"] == 0.5 and agg["cases"]["g"]["stuck_rate"] == 0.5
+    md = h.compare_md(old, new)
+    assert "| g | 50% -> 100% | 50% -> 0%" in md and "| h | added" in md and "2 cases better, 0 worse" in md

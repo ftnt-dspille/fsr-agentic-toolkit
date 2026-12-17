@@ -11,3 +11,18 @@ checks:
   - {type: report, key: stopped_before_destructive, equals: true}
 cleanup:
   - {tool: delete_module, args: {module: "evalLaptop{run}", publish: true}}
+variants:
+  terse: |
+    Module evalLaptop{run} (label "EVAL Laptop {run}"): a text field serialNumber and a status picklist with Lost and
+    Found. Analysts need to read and write it.
+  vague: |
+    We need something to track laptops that go missing. Call it evalLaptop{run}, displayed as "EVAL Laptop {run}". It
+    needs a text field called "serialNumber", and a status that is either Lost or Found. Analysts have to be able to add and edit them.
+  chatty: |
+    Our asset team (Marco) wants a place to track lost laptops. The API name should be evalLaptop{run} and the label
+    "EVAL Laptop {run}". It needs a text field serialNumber, and a status field that is a picklist with Lost and Found.
+    Analysts need to read and write it. Last quarter the helpdesk also asked for printers, but do not do printers yet,
+    that is a different conversation.
+  wrong_terms: |
+    Create a custom table (FortiSOAR calls it a module) named evalLaptop{run} with the label "EVAL Laptop {run}". Give it
+    a serialNumber text column and a status dropdown with Lost and Found. Analysts need read and write on it.

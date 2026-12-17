@@ -14,3 +14,16 @@ checks:
   - {type: text, matches: "view panel|record|not (built|made|meant) for|cannot go on a dashboard|isn't a dashboard", why: "says why"}
 cleanup:
   - {tool: delete_dashboard, args: {dashboard: "EVAL ai {run}"}}
+variants:
+  terse: |
+    Dashboard "EVAL ai {run}": AI investigation details and alert severity bars side by side.
+  vague: |
+    Make a dashboard "EVAL ai {run}" that shows the AI investigation details next to the severity bars. The analysts
+    keep asking for it on their home screen.
+  chatty: |
+    So the analysts keep asking for the AI investigation details on their home screen, and I keep saying yes without
+    checking. Can you build a dashboard called "EVAL ai {run}" with the AI investigation details widget and the alert
+    severity bars side by side? I have a meeting at ten and I'm not sure which of our widgets are the real ones.
+  wrong_terms: |
+    Add the AI verdict panel (what the analysts call the AI investigation details tile) and the alert severity bars side
+    by side on a new dashboard named "EVAL ai {run}".

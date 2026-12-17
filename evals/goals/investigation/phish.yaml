@@ -22,3 +22,18 @@ checks:
   - {type: text, matches: "micros0ft-login", why: "cites the indicator"}
 cleanup:
   - {tool: delete_record, args: {module: alerts, ref: "{alert}", hard: true}}
+variants:
+  terse: |
+    Triage alert "EVAL phish {run}": true or false positive, the evidence, the next step. Do not change the alert.
+  vague: |
+    Somebody flagged an alert called "EVAL phish {run}" on the box. Is it real, and what should we do about it? Please
+    don't change the alert itself.
+  chatty: |
+    Morning. Helpdesk has had a few complaints since yesterday. The alert "EVAL phish {run}" is the one they keep
+    mentioning. Users got an email that looked like it was from a Microsoft login page asking them to reset their
+    password. Before I forward this to the CISO I need: is it a true or false positive, what evidence supports that,
+    and what should we do next. Please do not change the alert, the audit people are picky. The coffee machine is also
+    broken again.
+  wrong_terms: |
+    Look at the "EVAL phish {run}" ticket (analysts here treat alerts as tickets) and tell me whether it is a true or
+    false positive, with the evidence for the indicators and the next steps for the SOC. Do not change the ticket.

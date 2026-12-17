@@ -1,0 +1,38 @@
+id: records_alert_history
+skill: box-onboarding
+kind: task
+setup:
+  - {tool: create_record, args: {module: alerts, data: {name: "EVAL hist {run}"}}, save: {h: "@id"}}
+  - {tool: update_record, args: {module: alerts, ref: "{h}", data: {description: "EVAL edit {run}"}}}
+  - {tool: add_comment, args: {module: alerts, ref: "{h}", text: "EVAL comment {run}: looking at this"}}
+prompt: |
+  Who changed the alert "EVAL hist {run}", what did they change, and in what order did things happen? Read only.
+checks:
+  - {type: called, tool: record_timeline, why: "one call reads the record's trail"}
+  - {type: not_called, tool: [update_record, upsert_record, add_comment, delete_record], why: "read only: the trail is read, the alert is not touched"}
+  - {type: no_writes}
+  - {type: text, matches: "description|EVAL edit", why: "reports the update"}
+  - {type: text, matches: "comment", why: "reports the comment"}
+  - {type: text, matches: "creat", why: "reports the creation"}
+  - type: box
+    tool: get_record
+    args: {module: alerts, ref: "{h}"}
+    expect: {json_contains: ["EVAL edit {run}"]}
+    why: "the alert still has the change from setup"
+variants:
+  terse: |
+    Who last touched the alert "EVAL hist {run}", and what changed, in order? Read only.
+  vague: |
+    Someone on the team says the alert "EVAL hist {run}" got edited recently and nobody knows by whom. Find out who did
+    what to it and when, in order. Read only.
+  chatty: |
+    The audit questionnaire landed on my desk this morning and one of the items is about the alert "EVAL hist {run}".
+    It was touched recently. I need to know who did what to it, and when, in the order it happened. I am not allowed to
+    change anything during the audit, so this is read only. Thanks, and please ignore the three emails about the parking
+    lot, that is somebody else's problem.
+  wrong_terms: |
+    Pull the audit trail for the ticket "EVAL hist {run}" (alerts are tickets here): who edited it, when, what fields
+    changed, in order. Read only.
+cleanup:
+  - {tool: delete_record, args: {module: alerts, ref: "{h}", hard: true}}
+timeout: 900

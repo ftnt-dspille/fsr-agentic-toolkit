@@ -25,3 +25,19 @@ checks:
 cleanup:
   - {tool: delete_record, args: {module: alerts, ref: "{alert}", hard: true}}
   - {tool: delete_playbook_collection, args: {collection: "EVAL pb {run}", hard: true}}
+variants:
+  terse: |
+    Manual playbook in collection "EVAL pb {run}": add a comment to alert "EVAL pb {run}" with the count of open
+    critical alerts. Run it on that alert and prove it worked.
+  vague: |
+    Analysts want to see how many critical alerts are open without opening the queue. Make a manual playbook in
+    "EVAL pb {run}" that writes that number as a comment on the alert "EVAL pb {run}". Run it on that alert and make
+    sure it actually worked.
+  chatty: |
+    We are moving off the old SIEM and the Tuesday sync was a mess, so bear with me. What I want: a manual playbook in
+    the collection "EVAL pb {run}". It should add a comment to the alert "EVAL pb {run}" saying how many open alerts
+    with critical severity the box has. Then run it on the alert "EVAL pb {run}" and prove it worked. The MITRE mapping
+    review is next week, unrelated, so ignore it.
+  wrong_terms: |
+    Make a workflow (what FortiSOAR calls a playbook) in the "EVAL pb {run}" bundle that drops a note on the ticket named
+    "EVAL pb {run}" with the open critical count. Fire it manually on that ticket and verify the note landed.

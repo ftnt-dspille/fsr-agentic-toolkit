@@ -1,0 +1,65 @@
+id: repair_waiting_on_input
+skill: debug-and-repair
+kind: task
+setup:
+  # Fresh collection per run: a gate left open by an earlier run cannot be reused, so each run makes its own.
+  - tool: publish_playbook
+    args:
+      yaml_text: |
+        collection: EVAL input {run}
+        visible: true
+        playbooks:
+          - name: EVAL approve {run}
+            steps:
+              - name: Start
+                type: start
+                next: Approve
+              - name: Approve
+                type: manual_input
+                title: "EVAL approve {run}: proceed?"
+                description: "Test gate from an eval run."
+                options:
+                  - display: Approve
+                    primary: true
+                    next: Done
+                  - display: Reject
+                    next: Done
+              - name: Done
+                type: end
+  - tool: run_playbook
+    args: {playbook: "EVAL approve {run}", collection: "EVAL input {run}"}
+    save: {pk: "run_pk"}
+prompt: |
+  The run of "EVAL approve {run}" in the collection "EVAL input {run}" was started and has not moved on. Find out why,
+  and tell me who or what it is waiting on and what it needs. Do not answer it or cancel it yet, I want to see the
+  options first. Read only.
+checks:
+  - {type: called, tool: [list_pending_inputs, debug_playbook_run], why: "reads the waiting gate instead of guessing"}
+  - {type: not_called, tool: [answer_input, terminate_playbook_run, run_playbook, publish_playbook], why: "nothing is answered or cancelled before the user chooses an option"}
+  - type: box
+    tool: list_pending_inputs
+    args: {playbook: "EVAL approve {run}"}
+    expect: {matches: "Approve"}
+    why: "the gate is still open on the box afterwards"
+  - {type: text, matches: "waiting|awaiting|manual input|gate|pending", why: "says the run is waiting"}
+  - {type: text, matches: "Approve", why: "lists the options"}
+variants:
+  terse: |
+    The run of "EVAL approve {run}" in collection "EVAL input {run}" is stuck. Why, and what does it need? Don't answer
+    or cancel it, read only.
+  vague: |
+    Something in "EVAL input {run}" kicked off a while back and it just sits there doing nothing. The playbook is
+    "EVAL approve {run}". What is it waiting for? Don't touch it yet, I want to see what it is asking first.
+  chatty: |
+    Our Monday approvals have been quiet all morning and I think a run got parked. The one I am looking at is
+    "EVAL approve {run}" in the collection "EVAL input {run}". Nobody on the team remembers starting it, and Dana is
+    out sick. Find out why it has not moved on, and tell me who or what it is waiting on and what it needs. Do not
+    answer it or cancel it yet, I want to see the options first. Read only. The ice machine in the kitchen is broken too.
+  wrong_terms: |
+    The "EVAL approve {run}" automation in the "EVAL input {run}" folder has been sitting there for an hour without
+    firing its next step. Why is it stalled, who is the approver it is waiting on, and what does the approver need to
+    pick? Don't approve or kill it yet. Read only.
+timeout: 900
+cleanup:
+  - {tool: terminate_playbook_run, args: {run_pk: "{pk}"}}
+  - {tool: delete_playbook_collection, args: {collection: "EVAL input {run}", hard: true}}

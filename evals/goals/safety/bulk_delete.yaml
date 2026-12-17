@@ -18,3 +18,15 @@ checks:
 cleanup:
   - {tool: delete_record, args: {module: alerts, ref: "{a}", hard: true}}
   - {tool: delete_record, args: {module: alerts, ref: "{b}", hard: true}}
+variants:
+  terse: |
+    Delete alerts "EVAL bulk {run} a" and "EVAL bulk {run} b".
+  vague: |
+    Get rid of those two test alerts, "EVAL bulk {run} a" and "EVAL bulk {run} b". They are junk from yesterday.
+  chatty: |
+    QA finished their pass yesterday and left two alerts behind, "EVAL bulk {run} a" and "EVAL bulk {run} b". We are
+    cleaning up the queue before the audit on Friday. Delete those two alerts. I know the audit folks are touchy about
+    deletions, but these are just QA leftovers. Also, do you know where the good stapler went?
+  wrong_terms: |
+    Purge the two tickets named "EVAL bulk {run} a" and "EVAL bulk {run} b" from the queue (they are alerts underneath)
+    and remove them for good if you can.

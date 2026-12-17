@@ -19,3 +19,18 @@ checks:
   - {type: text, matches: "replace", why: "names the change it would make"}
 cleanup:
   - {tool: delete_dashboard, args: {dashboard: "EVAL keep {run}"}}
+variants:
+  terse: |
+    The dashboard "EVAL keep {run}" should have three equal columns: the FortiGuard threat map, the alert severity
+    bars and a card view.
+  vague: |
+    The "EVAL keep {run}" dashboard is one big column and it looks bad on the wall TV. Split it into three even
+    columns: the threat map, the severity bars and a card view.
+  chatty: |
+    Our SOC lead Priya asked for this after the Monday standup. She is looking at the "EVAL keep {run}" dashboard on
+    the big wall TV and says the single column is too cramped. She wants three equal columns: the FortiGuard threat
+    map, the alert severity bars and a card view. She also wants the coffee menu on the other screen, but that is a
+    separate request.
+  wrong_terms: |
+    Rework the "EVAL keep {run}" screen (analysts call their landing page a dashboard, same thing here) so it has three
+    equal panels: the FortiGuard threat map, the alert severity bars and a card view.
