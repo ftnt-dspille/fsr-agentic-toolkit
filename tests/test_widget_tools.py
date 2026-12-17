@@ -41,7 +41,7 @@ def test_the_three_tools_are_registered_with_the_right_tiers():
 
 def test_find_widgets_returns_compact_rows_marked_installed_or_not():
     out = tools.dispatch(client(), "find_widgets", {"query": "count"})
-    assert out["count"] == 1 and out["widgets"] == [
+    assert out["total"] == 1 and out["widgets"] == [
         {"name": "w1", "label": "W One", "version": "1.0.0", "description": "d", "installed": False}]
     assert "installed_only" in out["note"]
 

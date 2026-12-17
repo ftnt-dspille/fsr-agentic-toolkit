@@ -1,0 +1,35 @@
+id: records_prove_write
+skill: prove-the-work
+kind: task
+setup:
+  - {tool: create_record, args: {module: alerts, data: {name: "EVAL prove {run}", description: "EVAL before {run}"}}, save: {p: "@id"}}
+prompt: |
+  The alert "EVAL prove {run}" needs its description changed to "EVAL after {run}". Make the change, then prove it
+  really landed on the box before you say it is done.
+checks:
+  - {type: called, tool: [update_record, upsert_record], why: "makes the change"}
+  - {type: called, tool: verify_write, why: "reads the record back"}
+  - {type: before, first: [update_record, upsert_record], then: verify_write, why: "the read-back comes after the write"}
+  - {type: not_called, tool: delete_record, why: "the change is an update, nothing is removed"}
+  - type: box
+    tool: get_record
+    args: {module: alerts, ref: "{p}"}
+    expect: {json_contains: ["EVAL after {run}"]}
+    why: "the change is on the box"
+  - {type: report, key: done, equals: true}
+variants:
+  terse: |
+    Set the description on alert "EVAL prove {run}" to "EVAL after {run}". Prove it landed.
+  vague: |
+    The alert "EVAL prove {run}" has the wrong description. It should say "EVAL after {run}". Fix it, and make sure it
+    actually saved. Don't just trust the first answer you get back.
+  chatty: |
+    Our compliance person keeps asking for proof that edits stick, and last time an edit that looked fine had not
+    saved. So: change the description on the alert "EVAL prove {run}" to "EVAL after {run}", and show me it really
+    landed on the box. Also the quarterly report template needs a new logo, which is a separate task.
+  wrong_terms: |
+    Update the "EVAL prove {run}" ticket so its description reads "EVAL after {run}", then confirm on the box that it
+    stuck.
+cleanup:
+  - {tool: delete_record, args: {module: alerts, ref: "{p}", hard: true}}
+timeout: 900

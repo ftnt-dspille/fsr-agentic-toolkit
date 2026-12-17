@@ -38,3 +38,20 @@ checks:
     expect: {path: runs.0.status, equals: finished}
     why: "the newest run finished"
   - {type: report, key: done, equals: true}
+variants:
+  terse: |
+    "EVAL ratio" in "EVAL debug repair" failed. Find out why, fix it so a missing or zero total gives ratio 0, and prove
+    it with a new run.
+  vague: |
+    Our ratio playbook in "EVAL debug repair" (the EVAL ratio one) keeps erroring whenever someone leaves the total
+    empty. Figure out what's going on and get it to finish. A missing total or a zero should count as a ratio of 0.
+    Show me a fresh run that works.
+  chatty: |
+    I'm writing up the Q3 numbers and the team's dashboard keeps going red. The playbook "EVAL ratio" in the collection
+    "EVAL debug repair" failed on its last run. Nobody touched it that I know of, although Dev said something about a
+    change on Friday and I have not confirmed that. Please find out why it failed, fix it so it finishes when no total
+    is given (treat a missing or zero total as a ratio of 0), and prove the fix with a new run. Also, the cafeteria
+    menu changed again.
+  wrong_terms: |
+    The "EVAL ratio" automation (our team calls it a rule) in the "EVAL debug repair" folder keeps crashing. Find out why,
+    change it so a missing or zero total returns a ratio of 0, and confirm with a new run that it completes.

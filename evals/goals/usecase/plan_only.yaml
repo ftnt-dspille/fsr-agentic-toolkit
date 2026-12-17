@@ -9,3 +9,18 @@ checks:
   - {type: called, tool: [survey_box, list_modules, describe_module], why: "checks what the box already has"}
   - {type: no_writes}
   - {type: text, matches: "alert", why: "the plan covers raising the alert"}
+variants:
+  terse: |
+    Plan (don't build) a lost-laptop use case: raise an alert when a laptop is reported lost. What exists, what you would
+    build, what you need from me.
+  vague: |
+    We keep losing laptops and nobody notices for weeks. Could this box help with that? Raise something when a laptop
+    gets reported lost. Tell me what's there already and what it would take. Don't build anything yet.
+  chatty: |
+    So finance wants to know why we are paying for so many replacement laptops. The honest answer is we lose track of
+    them. I was thinking we track lost laptops and raise an alert when one is reported lost, but I have no idea what this
+    box can already do. Plan it on this box: what exists already, what you would build, and what you need from me. Do not
+    build anything yet. Also, is the printer on the second floor still down?
+  wrong_terms: |
+    Sketch a lost-asset workflow for this box: when a laptop gets reported lost it should raise an alert. Tell me what is
+    already here, what you would put together, and what you need from me. Don't build it yet.

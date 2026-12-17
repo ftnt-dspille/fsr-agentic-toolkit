@@ -77,7 +77,10 @@ def _needs(client, api, plan, name: str | None) -> list[dict[str, Any]]:
 
 
 def _h_widget_config_fields(client, *, widget: str, kind: str = "dashboard") -> Any:
-    spec = client.widgets.config_fields(widget)
+    try:
+        spec = client.widgets.config_fields(widget)
+    except ValueError:
+        return _not_installed(client, widget)
     api = _api(client, kind)
     copies = api.configured_tiles(widget)
     page = {"dashboard": "Dashboard", "report": "Reports"}[kind]
@@ -87,6 +90,31 @@ def _h_widget_config_fields(client, *, widget: str, kind: str = "dashboard") -> 
             "fields": [{"name": f.name, "required": f.required, "control": f.control, "label": f.label} for f in spec.fields],
             "configured_on": sorted({c.record for c in copies if c.record})[:10],
             "example_config": copies[0].config if copies else None}
+
+
+def _not_installed(client, widget: str) -> dict[str, Any]:
+    """A widget this box does not have: say whether the Content Hub catalogue has it and name installed near misses.
+
+    Blind eval agents picked a catalogue-only widget from find_widgets, met a bare "no widget named" and retried it."""
+    import difflib
+
+    try:
+        catalogue = {getattr(w, "name", None) or (w.get("name") if isinstance(w, dict) else None)
+                     for w in client.content_hub.search_available_widgets(widget, limit=50)}
+    except Exception:  # noqa: BLE001 - the answer stands without the catalogue check
+        catalogue = set()
+    try:
+        installed = sorted(r.name for r in client.widgets.list())
+    except Exception:  # noqa: BLE001
+        installed = []
+    near = difflib.get_close_matches(widget, installed, n=5, cutoff=0.4)
+    where = ("it is in the Content Hub catalogue but not installed on this box" if widget in catalogue
+             else "no widget by that name is installed or in the catalogue")
+    return {"widget": widget, "installed": False,
+            "error": f"{widget!r}: {where}, so its settings cannot be read and a dashboard cannot use it",
+            "installed_near_matches": near,
+            "next": "pick an installed widget (find_widgets(installed_only=true)); installing a catalogue widget is "
+                    "done in Content Hub by an admin, no tool here does it"}
 
 
 def _h_plan_dashboard(client, *, widgets: list[Any] | None = None, layout: str = "two-columns",

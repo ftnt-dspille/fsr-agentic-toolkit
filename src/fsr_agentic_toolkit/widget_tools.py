@@ -46,9 +46,14 @@ def _h_find_widgets(client, *, query: str = "", limit: int = 20, installed_only:
         rows = [{"name": r.name, "title": r.title, "version": r.version, "installed": True,
                  **({"pages": p} if (p := (r.metadata or {}).get("pages")) else {})}
                 for r in sorted(installed.values(), key=lambda r: r.name.lower())
-                if not q or q in r.name.lower() or q in str(r.title or "").lower()][:limit]
-        return {"query": query, "installed_only": True, "widgets": rows, "count": len(rows)}
-    found = client.content_hub.search_available_widgets(query, limit=limit)
+                if not q or q in r.name.lower() or q in str(r.title or "").lower()]
+        return {"query": query, "installed_only": True, "widgets": rows[:limit],
+                "total": len(rows)}
+    # The whole catalogue match (~50 widgets, one fast read), so `total` is the same on every page: a count of the
+    # rows fetched read 20, 30, 46 on successive pages in blind eval runs.
+    found = list(client.content_hub.search_available_widgets(query, limit=1000))
+    total = len(found)
+    found = found[:limit]
     rows = []
     for w in found:
         d = w if isinstance(w, dict) else to_jsonable(w)
@@ -61,7 +66,7 @@ def _h_find_widgets(client, *, query: str = "", limit: int = 20, installed_only:
                 if p := (r.metadata or {}).get("pages"):
                     row["pages"] = p
         rows.append(row)
-    out: dict[str, Any] = {"query": query, "widgets": rows, "count": len(rows)}
+    out: dict[str, Any] = {"query": query, "widgets": rows, "total": total}
     if installed is not None and any(not r.get("installed") for r in rows):
         out["note"] = ("installed=false rows are in the Content Hub catalogue only: a dashboard cannot use them "
                        "until they are installed. installed_only=true lists what this box has.")

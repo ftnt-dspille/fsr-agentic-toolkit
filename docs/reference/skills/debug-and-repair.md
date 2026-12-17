@@ -46,7 +46,8 @@
    the failing step, the run's own error and the steps that ran. A **connector** failure (401/403, unreachable host, missing configuration)
    is answered with `healthcheck_connector` and `setup_connector` (with its `config_id`),
    not by editing the playbook: do not run `repair_playbook` for it.
-2. Get the playbook's YAML with `get_playbook_yaml(playbook=<name>)`. It works for
+2. Get the playbook's YAML with `get_playbook_yaml(playbook=<name>)` (not sure of the exact
+   name? `list_playbooks(match=<words>)` finds it). It works for
    a playbook built or edited in the designer, holds only that playbook (with its
    uuids), and publishing it updates it in place without touching the collection's
    other playbooks. Never rebuild the YAML from memory or from what you published

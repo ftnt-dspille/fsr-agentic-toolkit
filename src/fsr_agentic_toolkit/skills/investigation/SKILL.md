@@ -20,6 +20,9 @@ template are in `reference.md` next to this file. Read it before the verdict.
 
 ## 1. Scope the record
 
+- **First call:** `survey_box(goal=<the alert's subject>, modules=['alerts'])`. It warms the box's
+  connectors, their operations and health in the background, so `investigate_alert` and the lookups
+  after it answer in seconds instead of re-reading every connector.
 - **Alert:** `investigate_alert(iri=<alert IRI>)` reads the record, pulls its
   indicators, and lists the connector lookups and registered MCP tools that fit
   each one. Read its `unknowns` as the gap list.
@@ -37,12 +40,14 @@ template are in `reference.md` next to this file. Read it before the verdict.
 
 ## 2. Discover what can look things up
 
-- `list_connectors` and `list_connector_operations(connector=...)` show what is
-  configured. A connector that is not configured is a gap, not a reason to guess.
+- For an alert, `investigate_alert` already lists the healthy connector lookups that fit each
+  indicator: use those before browsing. Otherwise `list_connectors(health=true)` shows what is
+  configured and reachable in one call, and `list_connector_operations(connector=...)` what one
+  connector offers. A connector that is not configured is a gap, not a reason to guess.
 - `list_registered_mcp_tools(server=...)` shows what each registered MCP server
   can do (FortiSIEM, FortiAnalyzer, a threat-intel server). `list_ai_config`
   names the servers.
-- `healthcheck_connector` before relying on a connector that has failed before.
+- `healthcheck_connector` (live) before relying on a connector that has failed before.
 
 ## 3. Enrich each indicator with the best-fitting lookup
 

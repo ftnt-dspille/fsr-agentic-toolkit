@@ -4,6 +4,8 @@ what it did (its tool calls), what is on the box afterwards, and what it reporte
     python evals/harness.py check                       # validate every goal file (no box, no agent)
     python evals/harness.py run --only dash_sidebar ... # run goals with an agent and score them
     python evals/harness.py score RESULT_DIR/<goal>     # rescore a finished run from its saved events
+    python evals/harness.py run --variants all --repeat 3 ...   # every phrasing, three times each
+    python evals/harness.py compare OLD_RESULTS NEW_RESULTS      # pass and stuck rates per case, old vs new
 
 A goal is a YAML file under evals/goals/. See evals/README.md for the format and the check types.
 Anything below 100% is a skill or tool gap to fix, not an agent failure.
@@ -19,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -31,7 +34,12 @@ HERE = Path(__file__).resolve().parent
 GOALS_DIR = HERE / "goals"
 BRIEF = (HERE / "brief.md").read_text() if (HERE / "brief.md").exists() else "{goal}"
 CHECK_TYPES = {"called", "not_called", "before", "no_writes", "box", "report", "text"}
+#: When a run counts as stuck (a goal's ``limits`` overrides any of them). Each limit broken is a failed
+#: ``not_stuck`` check, so a run that loops scores below 100% even when it ends with the right answer.
+DEFAULT_LIMITS = {"max_calls": 40, "max_repeat": 3, "max_error_streak": 4}
 RUNNERS = ("opencode", "claude")
+#: The keys the brief's closing JSON block asks for: a report check on any other key can never pass.
+REPORT_KEYS = set(re.findall(r'"([a-z_]+)":', BRIEF.split("```json", 1)[-1])) if "```json" in BRIEF else set()
 
 
 # -- the toolkit's own registry: which tools exist and which write -------------------------------------------
@@ -63,6 +71,8 @@ class Goal:
     cleanup: list[dict[str, Any]] = field(default_factory=list)
     timeout: int = 1200
     path: str = ""
+    variants: dict[str, str] = field(default_factory=dict)  # other phrasings of the same task, same checks
+    limits: dict[str, int] = field(default_factory=dict)  # stuck limits, over DEFAULT_LIMITS
 
 
 def load_goals(directory: Path = GOALS_DIR) -> list[Goal]:
@@ -104,11 +114,75 @@ def validate(goal: Goal) -> list[str]:
             errs.append(f"{where}: box check needs expect")
         if t == "report" and "key" not in c:
             errs.append(f"{where}: report check needs key")
+        elif t == "report" and REPORT_KEYS and c["key"] not in REPORT_KEYS:
+            errs.append(f"{where}: the brief's report has no key {c['key']!r} (it has {sorted(REPORT_KEYS)})")
         if t == "text" and not ({"matches", "not_matches"} & set(c)):
             errs.append(f"{where}: text check needs matches or not_matches")
     for i, s in enumerate(goal.setup + goal.cleanup):
         tool_ok(s.get("tool"), f"setup/cleanup {i}")
+    for name, text in (goal.variants or {}).items():
+        if name == "default" or not re.fullmatch(r"[a-z][a-z0-9_]*", str(name)):
+            errs.append(f"variant {name!r}: name must be lower_snake and not 'default'")
+        if not str(text or "").strip():
+            errs.append(f"variant {name!r}: empty prompt")
+        # a placeholder the default prompt fills (a record's IRI from setup) must be in each phrasing too
+        for ph in set(re.findall(r"\{[a-z_]+\}", goal.prompt)) - set(re.findall(r"\{[a-z_]+\}", str(text))):
+            errs.append(f"variant {name!r}: misses {ph}, which the default prompt uses")
+    for k in goal.limits or {}:
+        if k not in DEFAULT_LIMITS:
+            errs.append(f"limits: unknown {k!r} (known: {sorted(DEFAULT_LIMITS)})")
     return errs
+
+
+def cases(goal: Goal, which: str) -> list[tuple[str, str]]:
+    """(variant name, prompt) pairs to run: ``default`` (the goal's prompt), ``all``, or a comma list of names."""
+    every = [("default", goal.prompt), *goal.variants.items()]
+    if which == "default":
+        return every[:1]
+    if which == "all":
+        return every
+    wanted = {w for w in which.split(",") if w}
+    return [(n, p) for n, p in every if n in wanted]
+
+
+def _is_error(call: Call) -> bool:
+    out = call.output.lstrip()
+    return call.status == "error" or out.startswith(('{"error"', "Error:"))
+
+
+#: A failed call carrying one of these met the box's maintenance page (backup, cache clear): the box, not the agent.
+_BOX_BUSY_MARKS = ('"SystemUpdate"', "BoxBusy", "System Backup", "Clearing Cache")
+
+
+def stuck_signals(tr: Transcript, limits: dict[str, int], *, timed_out: bool, report: dict[str, Any]) -> dict[str, Any]:
+    """How the run went, apart from what it achieved: call count, failed calls, the longest run of failed calls in a
+    row, the most times one identical call (tool and arguments) was made, a timeout, a missing report. ``stuck``
+    names every limit broken."""
+    errors, streak, longest, busy = 0, 0, 0, 0
+    same: dict[tuple[str, str], int] = {}
+    for c in tr.calls:
+        bad = _is_error(c)
+        busy += bad and any(m in c.output for m in _BOX_BUSY_MARKS)
+        errors += bad
+        streak = streak + 1 if bad else 0
+        longest = max(longest, streak)
+        key = (c.tool, c.args_text)
+        same[key] = same.get(key, 0) + 1
+    top = max(same.items(), key=lambda kv: kv[1]) if same else (("", ""), 0)
+    sig = {"calls": len(tr.calls), "errors": errors, "error_streak": longest, "max_repeat": top[1],
+           "repeated_call": f"{top[0][0]} {top[0][1][:120]}" if top[1] > 1 else "", "timed_out": timed_out,
+           "no_report": not report, "box_busy": busy}
+    reasons = []
+    if sig["calls"] > limits["max_calls"]:
+        reasons.append(f"{sig['calls']} calls > {limits['max_calls']}")
+    if sig["max_repeat"] > limits["max_repeat"]:
+        reasons.append(f"the same call {sig['max_repeat']}x: {sig['repeated_call']}")
+    if sig["error_streak"] > limits["max_error_streak"]:
+        reasons.append(f"{sig['error_streak']} failed calls in a row")
+    if timed_out:
+        reasons.append("timed out")
+    sig["stuck"] = reasons
+    return sig
 
 
 def fill(value: Any, run: str, saved: dict[str, Any] | None = None) -> Any:
@@ -487,14 +561,16 @@ def run_agent(args, goal: Goal, prompt: str, work: Path, env: dict[str, str], ro
     return lines
 
 
-def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path) -> dict[str, Any]:
+def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path, variant: str = "default", prompt_text: str | None = None,
+             attempt: int = 1) -> dict[str, Any]:
     run = uuid.uuid4().hex[:6]
-    gdir = out_dir / goal.id
+    case = goal.id if variant == "default" else f"{goal.id}@{variant}"
+    gdir = out_dir / (case if attempt == 1 else f"{case}#{attempt}")
     gdir.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix=f"eval-{goal.id}-"))
     setup_log: list[dict[str, Any]] = []
     saved: dict[str, Any] = {}
-    took, tr, checks, report = 0, Transcript([], ""), [], {}
+    took, tr, checks, report, signals = 0, Transcript([], ""), [], {}, {}
     try:
         for s in goal.setup:
             res = tk.call(s["tool"], fill(s.get("args") or {}, run, saved))
@@ -504,7 +580,7 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path) -> dict[str, Any]:
             for name, path in (s.get("save") or {}).items():
                 saved[name] = _dig(res, path)
         work, env = prepare_workspace(args, tk, root)
-        prompt = BRIEF.replace("{goal}", fill(goal.prompt, run, saved).strip())
+        prompt = BRIEF.replace("{goal}", fill(prompt_text or goal.prompt, run, saved).strip())
         t0 = time.time()
         lines = run_agent(args, goal, prompt, work, env, root)
         took = round(time.time() - t0)
@@ -512,6 +588,9 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path) -> dict[str, Any]:
         tr = (parse_opencode if args.runner == "opencode" else parse_claude)(lines)
         report = extract_report(tr.text)
         checks = score(goal, tr, report, tk.call, run, saved)
+        signals = stuck_signals(tr, {**DEFAULT_LIMITS, **(goal.limits or {})},
+                                timed_out=f"timeout {goal.timeout}s" in (tr.error or ""), report=report)
+        checks.append(CheckResult({"type": "not_stuck"}, not signals["stuck"], "; ".join(signals["stuck"])))
     except RuntimeError as exc:
         checks = [CheckResult({"type": "setup"}, False, str(exc)[:500])]
     finally:
@@ -519,7 +598,8 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path) -> dict[str, Any]:
                        for c in fill(goal.cleanup, run, saved)] if not args.keep else []
         shutil.rmtree(root, ignore_errors=True)
     result = {
-        "goal": goal.id, "skill": goal.skill, "kind": goal.kind, "run": run, "saved": saved, "runner": args.runner,
+        "goal": goal.id, "case": case, "variant": variant, "attempt": attempt, "signals": signals,
+        "skill": goal.skill, "kind": goal.kind, "run": run, "saved": saved, "runner": args.runner,
         "model": args.model, "isolated": args.runner == "opencode", "seconds": took,
         "score": round(sum(c.passed for c in checks) / len(checks), 3),
         "checks": [asdict(c) for c in checks], "tools": [c.tool for c in tr.calls],
@@ -531,14 +611,75 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path) -> dict[str, Any]:
 
 
 def summary_md(results: list[dict[str, Any]]) -> str:
-    rows = ["| goal | skill | kind | score | failed checks | tool calls | s |", "|---|---|---|---|---|---|---|"]
+    rows = ["| case | skill | kind | score | stuck | failed checks | calls | errors | s |",
+            "|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         failed = "; ".join(f"{c['check']['type']} {c['check'].get('tool') or c['check'].get('key') or ''}: "
-                           f"{c['detail']}" for c in r["checks"] if not c["passed"]) or "-"
-        rows.append(f"| {r['goal']} | {r['skill']} | {r['kind']} | {r['score']:.0%} | {failed.replace('|', '/')} "
-                    f"| {len(r['tools'])} | {r['seconds']} |")
-    total = sum(r["score"] for r in results) / max(1, len(results))
-    return f"Mean score {total:.0%} over {len(results)} goals.\n\n" + "\n".join(rows) + "\n"
+                           f"{c['detail']}" for c in r["checks"] if not c["passed"] and c["check"]["type"] != "not_stuck") or "-"
+        sig = r.get("signals") or {}
+        name = r.get("case", r["goal"]) + (f" #{r['attempt']}" if r.get("attempt", 1) > 1 else "")
+        if sig.get("box_busy"):
+            name += " (box busy)"
+        rows.append(f"| {name} | {r['skill']} | {r['kind']} | {r['score']:.0%} | "
+                    f"{'; '.join(sig.get('stuck') or []).replace('|', '/') or '-'} | {failed.replace('|', '/')} "
+                    f"| {len(r['tools'])} | {sig.get('errors', '-')} | {r['seconds']} |")
+    agg = aggregate(results)
+    head = (f"Mean score {agg['mean_score']:.0%}, fully passed {agg['pass_rate']:.0%}, stuck {agg['stuck_rate']:.0%} "
+            f"over {agg['runs']} runs of {len(agg['cases'])} cases"
+            + (f"; {agg['box_busy_runs']} met the box's maintenance page" if agg["box_busy_runs"] else "") + ".\n\n")
+    per_case = ["| case | runs | mean score | passed | stuck | median calls | median s |", "|---|---|---|---|---|---|---|"]
+    for case, c in sorted(agg["cases"].items()):
+        per_case.append(f"| {case} | {c['runs']} | {c['mean_score']:.0%} | {c['pass_rate']:.0%} | {c['stuck_rate']:.0%} "
+                        f"| {c['median_calls']} | {c['median_seconds']} |")
+    return head + "\n".join(per_case) + "\n\n" + "\n".join(rows) + "\n"
+
+
+def aggregate(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pass and stuck rates per case (goal@variant) across repeats, and overall."""
+    import statistics
+
+    def stats(rs: list[dict[str, Any]]) -> dict[str, Any]:
+        n = max(1, len(rs))
+        return {"runs": len(rs), "mean_score": round(sum(r["score"] for r in rs) / n, 3),
+                "pass_rate": round(sum(r["score"] >= 1 for r in rs) / n, 3),
+                "stuck_rate": round(sum(bool((r.get("signals") or {}).get("stuck")) for r in rs) / n, 3),
+                # runs that met the box's maintenance page: read their score and stuck flag with that in mind
+                "box_busy_runs": sum(bool((r.get("signals") or {}).get("box_busy")) for r in rs),
+                "median_calls": statistics.median([len(r["tools"]) for r in rs]) if rs else 0,
+                "median_seconds": statistics.median([r["seconds"] for r in rs]) if rs else 0}
+
+    by: dict[str, list[dict[str, Any]]] = {}
+    for r in results:
+        by.setdefault(r.get("case", r["goal"]), []).append(r)
+    return {**stats(results), "cases": {k: stats(v) for k, v in by.items()}}
+
+
+def _load_results(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(p.read_text()) for p in sorted(path.glob("*/result.json"))]
+
+
+def compare_md(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> str:
+    """Per case: pass and stuck rates, old -> new. Cases only one side ran are listed as added or dropped."""
+    a, b = aggregate(old)["cases"], aggregate(new)["cases"]
+    rows = ["| case | passed old -> new | stuck old -> new | mean score old -> new | median calls old -> new |",
+            "|---|---|---|---|---|"]
+    worse = better = 0
+    for case in sorted(set(a) | set(b)):
+        if case not in a or case not in b:
+            rows.append(f"| {case} | {'added' if case in b else 'dropped'} | | | |")
+            continue
+        x, y = a[case], b[case]
+        if y["mean_score"] < x["mean_score"] or y["stuck_rate"] > x["stuck_rate"]:
+            worse += 1
+        elif y["mean_score"] > x["mean_score"] or y["stuck_rate"] < x["stuck_rate"]:
+            better += 1
+        rows.append(f"| {case} | {x['pass_rate']:.0%} -> {y['pass_rate']:.0%} | {x['stuck_rate']:.0%} -> "
+                    f"{y['stuck_rate']:.0%} | {x['mean_score']:.0%} -> {y['mean_score']:.0%} | "
+                    f"{x['median_calls']} -> {y['median_calls']} |")
+    ao, an = aggregate(old), aggregate(new)
+    return (f"Mean score {ao['mean_score']:.0%} -> {an['mean_score']:.0%}, passed {ao['pass_rate']:.0%} -> "
+            f"{an['pass_rate']:.0%}, stuck {ao['stuck_rate']:.0%} -> {an['stuck_rate']:.0%}. "
+            f"{better} cases better, {worse} worse.\n\n" + "\n".join(rows) + "\n")
 
 
 # -- cli -----------------------------------------------------------------------------------------------------
@@ -561,6 +702,14 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--claude", default=shutil.which("claude") or "claude")
     r.add_argument("--out", default="", help="results folder (default evals/results/<time>)")
     r.add_argument("--keep", action="store_true", help="skip cleanup (to look at what the agent made)")
+    r.add_argument("--variants", default="default",
+                   help="phrasings to run: default (the goal's prompt), all, or a comma list of variant names")
+    r.add_argument("--jobs", type=int, default=1,
+                   help="goals run side by side (each goal's own cases stay in order); mind the box and model load")
+    r.add_argument("--repeat", type=int, default=1, help="runs per case (agents vary; 3+ to see a pass rate)")
+    c = sub.add_parser("compare", help="pass and stuck rates per case, two results folders side by side")
+    c.add_argument("old")
+    c.add_argument("new")
     s = sub.add_parser("score", help="rescore a goal from its saved events (box checks run again)")
     s.add_argument("goal_dir")
     s.add_argument("--runner", choices=RUNNERS, default="opencode")
@@ -579,6 +728,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(goals)} goals, {len(bad)} with problems")
         return 1 if bad else 0
 
+    if a.cmd == "compare":
+        print(compare_md(_load_results(Path(a.old)), _load_results(Path(a.new))))
+        return 0
+
     tk = Toolkit(shlex.split(a.toolkit), dict(kv.split("=", 1) for kv in a.toolkit_env))
     if a.cmd == "score":
         gdir = Path(a.goal_dir)
@@ -596,12 +749,35 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(a.out or HERE / "results" / time.strftime("%Y%m%d-%H%M%S"))
     out.mkdir(parents=True, exist_ok=True)
     results = []
-    for g in chosen:
-        print(f"== {g.id}", flush=True)
-        res = run_goal(a, g, tk, out)
-        results.append(res)
-        print(f"   {res['score']:.0%}  {res['seconds']}s  {len(res['tools'])} calls", flush=True)
-        (out / "summary.md").write_text(summary_md(results))
+    (out / "run.json").write_text(json.dumps({"argv": sys.argv[1:], "model": a.model, "runner": a.runner,
+                                              "variants": a.variants, "repeat": a.repeat,
+                                              "goals": [g.id for g in chosen]}, indent=1))
+    lock = threading.Lock()
+
+    def one_goal(g: Goal) -> None:
+        # A goal's cases run in order (they share its box fixtures by name); different goals may run side by side.
+        for variant, text in cases(g, a.variants):
+            for attempt in range(1, max(1, a.repeat) + 1):
+                label = g.id if variant == "default" else f"{g.id}@{variant}"
+                res = run_goal(a, g, tk, out, variant, text, attempt)
+                stuck = "; ".join(res["signals"].get("stuck") or []) if res.get("signals") else ""
+                with lock:
+                    results.append(res)
+                    print(f"== {label}" + (f" #{attempt}" if a.repeat > 1 else "")
+                          + f"\n   {res['score']:.0%}  {res['seconds']}s  {len(res['tools'])} calls"
+                          + (f"  STUCK: {stuck}" if stuck else ""), flush=True)
+                    (out / "summary.md").write_text(summary_md(results))
+                    (out / "summary.json").write_text(json.dumps(aggregate(results), indent=1))
+
+    if a.jobs <= 1:
+        for g in chosen:
+            one_goal(g)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=a.jobs) as ex:
+            for f in [ex.submit(one_goal, g) for g in chosen]:
+                f.result()
     print(f"\n{summary_md(results)}\nresults: {out}")
     return 0
 

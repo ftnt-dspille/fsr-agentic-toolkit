@@ -72,6 +72,7 @@ Direct reads and writes the workflows do not cover.
 | [`create_user`](tools.md#create_user) | Idempotently create a FortiSOAR user (looked up by email; an existing user is returned unchanged with created=false). | write |
 | [`list_connector_operations`](tools.md#list_connector_operations) | List a connector's operations LIVE from the appliance: operation name, title, description, and each parameter's name/type/required. | read |
 | [`install_connector`](tools.md#install_connector) | Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) or a local .tgz bundle (path wins when both are... | write (destructive with some arguments) |
+| [`list_playbooks`](tools.md#list_playbooks) | List the box's playbook collections, or the playbooks in one collection or whose name contains some words (name, collection, is_active). | read |
 | [`get_playbook_yaml`](tools.md#get_playbook_yaml) | Read a published playbook back as editable YAML, by name -- including one built or changed in the FortiSOAR designer. | read |
 | [`compile_playbook_yaml`](tools.md#compile_playbook_yaml) | Check a playbook's YAML OFFLINE (no appliance I/O): compile fsr_playbooks-format YAML to FortiSOAR JSON AND run the grounded checks (whether each... | read |
 | [`delete_playbook_collection`](tools.md#delete_playbook_collection) | Delete a playbook collection and every playbook in it, by exact name or uuid. | destructive |

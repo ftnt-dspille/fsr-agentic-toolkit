@@ -280,7 +280,7 @@ def _h_describe_module(client, *, module: str, match=None, required_only=False, 
     _drop_live_read_caches(client)
     modules_api = getattr(client, "modules", None)
     out = to_jsonable(
-        modules_api.describe(module, refresh=True, with_values=True)
+        modules_api.describe(module, refresh=False, with_values=True)
         if modules_api is not None
         else client.describe_module(module)
     )
@@ -576,6 +576,10 @@ def _h_find_records_raw(
     if filters is not None and where:
         raise ValueError("give either where (the terse predicate) or filters (the JSON form), not both")
     where = _word_operators(where)
+    # count_only with group_by means "the counts per value", which is what group_by returns: counting first
+    # dropped the groups and answered only the total (8 of 110 blind eval runs hit it).
+    if count_only and (group_by or duplicates_only):
+        count_only = False
     if count_only:
         if filters is not None:
             # Counting used to drop `filters` and report the whole module's total.
@@ -641,6 +645,8 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
     knows the Hydra schema. Empty ``where`` lists the module.
     """
     where = _word_operators(where)
+    if isinstance(sort, str):
+        sort = _sign_sort(sort)
     body = client.records(module).where_body(where, sort=sort if isinstance(sort, str) else None)
     if isinstance(sort, list):  # the filter form's sort clauses, [{field, direction}]
         body["sort"] = sort
@@ -656,7 +662,32 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
     out = to_jsonable(project(client.records(module).query(body), fields=fields, summary=summary))
     if not offset and isinstance(out, dict) and not out.get("total"):
         out = _zero_with_note(out, body, module)
-    return _skip(out, offset) if offset else out
+    if offset:
+        out = _skip(out, offset)
+        if isinstance(out, dict):
+            key = _single_list_key(out)
+            total = out.get("total")
+            if key is not None and isinstance(total, int):
+                # The box paged from 0 (offset+limit rows), so its page/has_next describe that page, not this one.
+                out.pop("page", None)
+                out["has_next"] = offset + len(out[key]) < total
+    return out
+
+
+def _sign_sort(sort: str) -> str | list[dict[str, str]]:
+    """``-createDate`` / ``+name`` as sort clauses: the box takes a leading sign as part of the field name and
+    answers 500. Plain ``field`` / ``field desc`` go to pyfsr's own lowering unchanged."""
+    parts = [p.strip() for p in sort.split(",") if p.strip()]
+    if not any(p[0] in "+-" for p in parts):
+        return sort
+    out = []
+    for p in parts:
+        if p[0] in "+-":
+            out.append({"field": p[1:].strip(), "direction": "DESC" if p[0] == "-" else "ASC"})
+        else:
+            f, _, d = p.partition(" ")
+            out.append({"field": f, "direction": "DESC" if d.strip().lower() == "desc" else "ASC"})
+    return out
 
 
 def _dotted_fields(filters) -> list[str]:
@@ -1040,17 +1071,162 @@ def _h_list_comments(client, *, module, ref, limit=30) -> Any:
     return {"module": module, "ref": ref, "comments": out, "count": len(out)}
 
 
-def _drop_live_read_caches(client) -> None:
-    """pyfsr keeps picklist and module reads in-process for the client's lifetime. A long-lived client (the MCP
-    server) would keep answering with the values from before an edit made elsewhere (a value deleted in the UI
-    still listed, a new one missing), so a read of the box's picklists or module fields drops those caches first.
+#: How long the in-process picklist and installed-connector caches answer reads before a read tool clears them
+#: (seconds; ``FSR_MCP_READ_TTL``, 0 = clear on every read, the old behaviour). Module schemas are not on a
+#: timer: they change only when the box publishes, so they are kept until its last publish time moves
+#: (:data:`_PUBLISH_CHECK_SECONDS`). A toolkit write that changes modules, picklists or connectors clears all
+#: of them at once, so only a change made outside the toolkit can be served stale, and only for the TTL.
+_READ_TTL_DEFAULT = 600.0
+_PUBLISH_CHECK_SECONDS = 30.0
+_cleared_at: dict[str, float] = {}
+_publish_seen: dict[str, tuple[float, Any]] = {}  # box -> (when checked, last_publish_time)
+
+
+def _read_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("FSR_MCP_READ_TTL", _READ_TTL_DEFAULT)))
+    except ValueError:
+        return _READ_TTL_DEFAULT
+
+
+def _cache_key(client) -> str:
+    return str(getattr(client, "base_url", None) or id(client))
+
+
+def _clear(api) -> None:
+    clear = getattr(api, "clear_cache", None)
+    if callable(clear):
+        clear()
+
+
+def _published_since(client, key: str, now: float) -> bool:
+    """True when the box published since the module cache was filled (one ~0.15s read, at most every 30s).
+    A box whose publish time cannot be read counts as changed only when the read TTL ran out."""
+    seen = _publish_seen.get(key)
+    if seen is not None and now - seen[0] < _PUBLISH_CHECK_SECONDS:
+        return False
+    reader = getattr(getattr(client, "modules_admin", None), "_last_publish_time", None)
+    try:
+        current = reader() if callable(reader) else None
+    except Exception:  # noqa: BLE001 -- an unreadable publish time falls back to the TTL
+        current = None
+    _publish_seen[key] = (now, current if current is not None else (seen[1] if seen else None))
+    if current is None:
+        return False
+    return seen is not None and seen[1] is not None and current != seen[1]
+
+
+def _drop_live_read_caches(client, *, force: bool = False) -> None:
+    """pyfsr keeps picklist, module and connector reads in-process for the client's lifetime. A long-lived client
+    (the MCP server) would keep answering with values from before an edit made elsewhere, so a read clears:
+
+    - module schemas when the box has published since they were read (a schema changes only on publish);
+    - picklists and the installed-connector listing once older than the read TTL (:func:`_read_ttl`).
+
+    Clearing everything on every read made each describe_module or picklists call re-read the box (2.4-3.9s on
+    an 8.0.1 box). ``force`` clears all of them now: connector execution forces it, since a configuration
+    removed or re-made since (a re-run's setup) left calls going to an id the box no longer has (INTEGRATION-12).
     """
-    # connectors: the configured-connector listing names each configuration's id and which one is the default; a
-    # configuration removed or re-made since (a re-run's setup) left calls going to an id the box no longer has (INTEGRATION-12).
-    for api in (getattr(client, "picklists", None), getattr(client, "modules", None), getattr(client, "connectors", None)):
-        clear = getattr(api, "clear_cache", None)
-        if callable(clear):
-            clear()
+    key, now = _cache_key(client), time.monotonic()
+    last = _cleared_at.get(key)
+    expired = force or last is None or now - last >= _read_ttl()
+    if expired or _published_since(client, key, now):
+        _clear(getattr(client, "modules", None))
+    if expired:
+        _clear(getattr(client, "picklists", None))
+        _clear(getattr(client, "connectors", None))
+        _cleared_at[key] = now
+
+
+def _read_cache_age(client) -> float | None:
+    """Seconds since the read caches were last cleared, or None before the first clear."""
+    last = _cleared_at.get(_cache_key(client))
+    return None if last is None else round(time.monotonic() - last, 1)
+
+
+#: Connector health answers kept for this long (seconds; ``FSR_MCP_HEALTH_TTL``). A healthcheck reaches the
+#: connector's server (FortiSASE took 6s on an 8.0.1 box), and a connector that was reachable rarely stops
+#: being so except on a network fault, so the answer is kept an hour. A failed connector call drops its entry
+#: (:func:`forget_health`), and healthcheck_connector itself always checks live and refreshes it.
+_HEALTH_TTL_DEFAULT = 3600.0
+_health: dict[tuple[str, str, str], tuple[float, Any]] = {}
+
+
+def cached_healthcheck(client, name: str, config: str | None = None, *, live: bool = False) -> Any:
+    """``client.connectors.healthcheck(name, config)``, answered from the health cache while it is fresh."""
+    try:
+        ttl = float(os.environ.get("FSR_MCP_HEALTH_TTL", _HEALTH_TTL_DEFAULT))
+    except ValueError:
+        ttl = _HEALTH_TTL_DEFAULT
+    key = (_cache_key(client), name, config or "")
+    hit = _health.get(key)
+    if not live and hit is not None and time.monotonic() - hit[0] < ttl:
+        return hit[1]
+    res = client.connectors.healthcheck(name, config=config) if config else client.connectors.healthcheck(name)
+    _health[key] = (time.monotonic(), res)
+    return res
+
+
+#: A connector version's operation list, kept for the process: it changes only when another version is
+#: installed (a new version is a new key). Keyed by box, name and version.
+_ops: dict[tuple[str, str, str], list[Any]] = {}
+
+
+def cached_operations(client, name: str, version: str | None = None) -> list[Any]:
+    """``client.connectors.operations(name)``, kept per installed version."""
+    key = (_cache_key(client), name, str(version or ""))
+    if version and key in _ops:
+        return _ops[key]
+    ops = list(client.connectors.operations(name) or [])
+    if version:
+        _ops[key] = ops
+    return ops
+
+
+def configured_connectors(client) -> list[Any]:
+    """The active connectors the configured listing returns, one row per connector (a connector with two
+    configurations is listed once). Connectors that need no configuration (cyops_utilities, whois-rdap) are kept."""
+    rows, seen = [], set()
+    for c in client.connectors.list_configured(refresh=True):
+        if c.name and c.name not in seen and getattr(c, "active", True) is not False:
+            seen.add(c.name)
+            rows.append(c)
+    return rows
+
+
+def forget_health(client, name: str) -> None:
+    """Drop every cached health answer for ``name`` (its call just failed: check it live next time)."""
+    base = _cache_key(client)
+    for k in [k for k in _health if k[0] == base and k[1] == name]:
+        _health.pop(k, None)
+
+
+def warm_read_caches(client, modules: list[str] | None = None) -> None:
+    """Fill the read caches the next tools use: module schemas with picklist values, the configured-connector
+    listing and every configured connector's health (checked in parallel). Called on a background thread by
+    survey_box; each read is best effort."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    _drop_live_read_caches(client, force=True)
+    for m in modules or ["alerts"]:
+        try:
+            client.modules.describe(m, with_values=True)
+        except Exception:  # noqa: BLE001,S112 -- a module that cannot be read is read live later
+            continue
+    try:
+        rows = configured_connectors(client)
+    except Exception:  # noqa: BLE001 -- no listing, no operations or health to warm
+        return
+    with ThreadPoolExecutor(max_workers=6, thread_name_prefix="warm-connectors") as ex:
+        for c in rows:
+            ex.submit(lambda c=c: cached_operations(client, c.name, c.version))
+            ex.submit(lambda c=c: cached_healthcheck(client, c.name, live=True))
+
+
+def _expire_read_caches(client) -> None:
+    """The next read tool clears the caches (a toolkit write changed what they hold)."""
+    _cleared_at.pop(_cache_key(client), None)
+    _publish_seen.pop(_cache_key(client), None)
 
 
 def _h_list_picklists(client) -> Any:
@@ -1137,7 +1313,7 @@ def _config_rows(client, connector: str, *, include_agents: bool = True) -> list
     return sorted(rows, key=lambda r: (r["where"] != "hub", str(r["name"])))
 
 
-def _h_list_connectors(client, *, match=None, limit=None, configs=False, include_agents=True) -> Any:
+def _h_list_connectors(client, *, match=None, limit=None, configs=False, include_agents=True, health=False) -> Any:
     """List configured connectors as one compact line each.
 
     The full ``InstalledConnector`` is ~10 KB apiece (93% base64 icons), so a
@@ -1184,7 +1360,28 @@ def _h_list_connectors(client, *, match=None, limit=None, configs=False, include
             result["configurations"] = {
                 r.split(" ")[0]: _config_rows(client, r.split(" ")[0], include_agents=include_agents) for r in rows
             }
+    if health:
+        result["health"] = _connector_health(client, [r.split(" ")[0] for r in rows if "config" in r])
     return result
+
+
+def _connector_health(client, names: list[str]) -> dict[str, str]:
+    """Each connector's health status, from the health cache (survey_box warms it) or checked now, in parallel.
+    One serial healthcheck per connector was 31 live calls on an 8.0.1 box; a cached answer costs nothing."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def status(name: str) -> str:
+        try:
+            res = to_jsonable(cached_healthcheck(client, name))
+        except Exception as exc:  # noqa: BLE001 -- the failure is the answer for this connector
+            return f"error: {str(exc)[:400]}"
+        if isinstance(res, dict):
+            msg = res.get("message")
+            return str(res.get("status") or "unknown") + (f" ({str(msg)[:400]})" if msg and res.get("status") != "Available" else "")
+        return str(res)
+
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(names))), thread_name_prefix="health") as ex:
+        return dict(zip(names, ex.map(status, names), strict=True))
 
 
 def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]:
@@ -1230,7 +1427,7 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
         }
     operation = min(ready)
     try:
-        _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+        _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
         res = client.connectors.execute(connector, operation, params={}, config=config_id)
     except Exception as e:  # noqa: BLE001 -- the failure IS the answer: an unreachable server
         return {"performed": True, "operation": operation, "reachable": False, "error": str(e)[:500]}
@@ -1267,7 +1464,7 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
 
     # A config NAME must exist before the check: an unknown name used to fall through to the default config.
     config_id = resolve_config_name(client, connector, config) if config else None
-    out = to_jsonable(client.connectors.healthcheck(connector, config=config_id))
+    out = to_jsonable(cached_healthcheck(client, connector, config_id, live=True))
     # The server's reply can leave config_id null; say which configuration was checked so the agent can confirm it.
     if not isinstance(out, dict):
         return out
@@ -1337,7 +1534,7 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     # A required input left out reaches the box as "Invalid params" with no name; name it here instead.
     _refuse_missing_required(meta, connector, operation, params)
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
-    _drop_live_read_caches(client)  # a configuration made or removed since the last call must not resolve to a stale id
+    _drop_live_read_caches(client, force=True)  # a configuration made or removed since the last call must not resolve to a stale id
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
     _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
@@ -1366,7 +1563,11 @@ def _execute_connector(client, connector, operation, *, params=None, config=None
     ``agent`` is passed only when given: a client without that keyword keeps the hub call it always made.
     """
     kwargs = {"agent": agent} if agent else {}
-    result = client.connectors.execute(connector, operation, params=params or {}, config=config, **kwargs)
+    try:
+        result = client.connectors.execute(connector, operation, params=params or {}, config=config, **kwargs)
+    except Exception:
+        forget_health(client, connector)  # it failed: the next investigation checks it live
+        raise
     out = to_jsonable(result)
     if isinstance(out, dict) and out.get("via_playbook"):
         removed = bool(out.get("playbook_removed"))
@@ -1471,7 +1672,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
             }
         }
     _refuse_missing_required(meta, connector, operation, params)
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
     _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
@@ -1484,12 +1685,12 @@ _AGENT_CONNECTOR = "connector-fsr-soc-assistant"
 
 
 def _h_list_agent_sessions(client, *, limit=50, connector=_AGENT_CONNECTOR) -> Any:
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     return to_jsonable(client.connectors.execute(connector, "list_sessions", params={"limit": limit}))
 
 
 def _h_get_agent_session(client, *, session_id, limit=200, connector=_AGENT_CONNECTOR) -> Any:
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     return to_jsonable(
         client.connectors.execute(connector, "chat_history", params={"session_id": session_id, "limit": limit})
     )
@@ -2458,6 +2659,38 @@ def _grounded_required_fixes(yaml_text: str, client: Any = None) -> list[dict[st
     return [f for f in (v.get("required_fixes") or []) if isinstance(f, dict)]
 
 
+def _h_list_playbooks(client, *, collection: str | None = None, match: str | None = None, limit: int = 100) -> Any:
+    """Playbook collections, or the playbooks in one collection / whose name contains ``match``.
+
+    No arguments lists the collections (one fast read); listing every playbook on a box is ~10s for ~900 rows,
+    so playbooks come back only for a named collection or a name match.
+    """
+    cols = client.workflow_collections.list()
+    by_iri = {f"/api/3/workflow_collections/{c.uuid}": c.name for c in cols}
+    if not collection and not match:
+        rows = sorted(({"name": c.name, "uuid": c.uuid, "description": (c.description or "")[:160]} for c in cols),
+                      key=lambda r: r["name"].lower())
+        return {"collections": rows, "total": len(rows),
+                "next": "list_playbooks(collection=<name>) for its playbooks, or match=<words> to find one by name"}
+    uuid = None
+    if collection:
+        hits = [c for c in cols if collection in (c.name, c.uuid)] or [
+            c for c in cols if collection.lower() in (c.name or "").lower()]
+        if not hits:
+            return {"playbooks": [], "total": 0, "error": f"no collection named {collection!r}",
+                    "collections": sorted(c.name for c in cols)}
+        if len(hits) > 1:
+            return {"playbooks": [], "total": 0, "error": f"{len(hits)} collections match {collection!r}; pass one",
+                    "collections": [{"name": c.name, "uuid": c.uuid} for c in hits]}
+        uuid = hits[0].uuid
+    params = {"name$like": f"%{match}%"} if match else None
+    pbs = client.playbooks.list(collection=uuid, params=params, limit=max(1, int(limit)))
+    rows = [{"name": p.name, "collection": by_iri.get(str(p.collection), p.collection), "is_active": p.isActive,
+             "uuid": p.uuid} for p in pbs]
+    return {"playbooks": rows, "total": len(rows),
+            "next": "get_playbook_yaml(playbook=<name>, collection=<collection>) reads one"}
+
+
 def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None, part: int | None = None) -> Any:
     """A published playbook as editable YAML, by name: the source repair_playbook and publish_playbook take.
 
@@ -3361,9 +3594,27 @@ def _h_picklists(client, *, name=None, value=None, module=None, field=None) -> A
     picklist from a field): the IRI the friendly value resolves to."""
     if value is not None:
         return _h_resolve_picklist(client, value=value, picklist=name, module=module, field=field)
+    if not name and module and field:
+        # module + field with no value: the values of that field's picklist. It used to fall through to the list of
+        # every picklist name (4 of 110 blind eval runs asked this way and got the catalogue).
+        name = _field_picklist_name(client, module, field)
+        if not name:
+            raise ValueError(f"{module}.{field} is not a picklist field; describe_module(module={module!r}, "
+                             f"match={field!r}) shows its type")
     if name:
         return _h_get_picklist_values(client, name=name)
     return _h_list_picklists(client)
+
+
+def _field_picklist_name(client, module: str, field: str) -> str | None:
+    """The picklist a module field draws from, matched on the field's API name or its title (case-insensitive)."""
+    _drop_live_read_caches(client)
+    described = to_jsonable(client.modules.describe(module, with_values=False))
+    want = str(field).strip().lower()
+    for f in (described or {}).get("fields") or []:
+        if isinstance(f, dict) and want in (str(f.get("name") or "").lower(), str(f.get("title") or "").lower()):
+            return f.get("picklist_name")
+    return None
 
 
 def _record_uuid(ref: str) -> str:
@@ -3802,6 +4053,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
                             "verify_ssl). Each row says where it lives: the hub or a remote node. Secrets are never shown."},
                 "include_agents": {"type": "boolean", "description": "With configs=true: also list the configurations "
                                    "bound to remote nodes (default true). false keeps the hub's own only."},
+                "health": {"type": "boolean", "description": "Also each configured connector's health (Available or "
+                           "the failure), checked in parallel and kept for an hour (survey_box warms it). Use this "
+                           "instead of one healthcheck_connector per connector; healthcheck_connector checks one live."},
             }
         ),
         _h_list_connectors,
@@ -4455,6 +4709,21 @@ _TOOLS: tuple[ToolSpec, ...] = (
         mutating=True,
         # installs executable code; a replace (or on_existing_version=allow) overwrites an installed version
         destructive_when=_install_overwrites_installed,
+    ),
+    ToolSpec(
+        "list_playbooks",
+        "List the box's playbook collections, or the playbooks in one collection or whose name contains some words "
+        "(name, collection, is_active). Use it to find a playbook's exact name before get_playbook_yaml, "
+        "debug_playbook_run or run_playbook. No arguments lists the collections only.",
+        _obj(
+            {
+                "collection": {"type": "string", "description": "A collection's name (or part of it) or uuid."},
+                "match": {"type": "string", "description": "Words the playbook's name contains."},
+                "limit": {"type": "integer", "description": "Most playbooks to return (default 100)."},
+            },
+            [],
+        ),
+        _h_list_playbooks,
     ),
     ToolSpec(
         "get_playbook_yaml",
@@ -5274,11 +5543,15 @@ def _empty(v: Any) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
+_KEEP_WHEN_TRIMMED = frozenset({"next", "unknowns", "status", "id", "error"})
+
+
 def _trim_wide_object(result: dict[str, Any], cap: int, tool: str) -> dict[str, Any] | None:
     """A wide record (get_record on a 200-field alert) cut by whole fields, not mid-text: empty fields go first, then
     the largest values, and the answer names every field it left out so the agent can ask for them by name."""
     keep = {k: v for k, v in result.items() if not _empty(v)}
     dropped_empty = [k for k in result if k not in keep]
+    # A workflow's next calls, gaps and status are the part the agent acts on: shed anything else first.
     omitted: list[str] = []
 
     def marked(d: dict[str, Any]) -> dict[str, Any]:
@@ -5287,13 +5560,19 @@ def _trim_wide_object(result: dict[str, Any], cap: int, tool: str) -> dict[str, 
         note: dict[str, Any] = {"tool": tool}
         if omitted:
             note["omitted_fields"] = omitted
-            note["hint"] = (f"{len(omitted)} non-empty field(s) left out to fit the size cap; call {tool} again with "
-                            f"fields=[...] naming the ones you need")
+            spec = REGISTRY.get(tool)
+            props = ((getattr(spec, "input_schema", None) or {}).get("properties") or {}) if spec else {}
+            # Only an argument this tool takes: "re-call with fields=[...]" sent agents to an UnknownArgument on
+            # investigate_alert, which takes none (4 of 110 blind eval runs).
+            how = (f"call {tool} again with fields=[...] naming the ones you need" if "fields" in props
+                   else f"call {tool} again with offset=<n> to read the rest" if "offset" in props
+                   else "they are not reachable from this tool")
+            note["hint"] = f"{len(omitted)} non-empty field(s) left out to fit the size cap; {how}"
         if dropped_empty:
             note["empty_fields_hidden"] = len(dropped_empty)
         return {**d, "_truncated": note}
 
-    by_size = sorted(keep, key=lambda k: _serialized_len(keep[k]) or 0, reverse=True)
+    by_size = sorted(keep, key=lambda k: (k in _KEEP_WHEN_TRIMMED, -(_serialized_len(keep[k]) or 0)))
     for k in by_size:
         trial = marked(keep)
         if (_serialized_len(trial) or cap + 1) <= cap:
@@ -5516,6 +5795,42 @@ def map_argument_aliases(args: dict[str, Any], props: dict[str, Any]) -> dict[st
     return out
 
 
+#: How long a call waits for a box in maintenance (backup, cache clear, publish) before giving up.
+_BUSY_WAIT_SECONDS = float(os.environ.get("FSR_MCP_BUSY_WAIT", "180"))
+
+
+def _box_busy(exc: BaseException) -> str | None:
+    """The maintenance message when the box answered 503 with its SystemUpdate page ("System Backup",
+    "Clearing Cache"), else None. That page refuses the request before it is processed."""
+    resp = getattr(exc, "response", None)
+    if getattr(resp, "status_code", None) != 503:
+        return None
+    body = str(getattr(resp, "text", "") or "")
+    if "SystemUpdate" not in body:
+        return None
+    m = re.search(r'"message"\s*:\s*"([^"]+)"', body)
+    return m.group(1) if m else "maintenance"
+
+
+def _wait_box_back(client, budget: float | None = None) -> bool:
+    """Poll a cheap read until the box stops answering with its maintenance page; True once it answers.
+
+    Blind eval agents met "System Backup" / "Clearing Cache" mid-run and resent the same call until they were
+    marked stuck: waiting here once is cheaper than every agent learning to back off."""
+    deadline = time.monotonic() + (_BUSY_WAIT_SECONDS if budget is None else budget)
+    delay = 5.0
+    while time.monotonic() < deadline:
+        time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        try:
+            client.version()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            if _box_busy(exc) is None:
+                return True  # a different answer: not the maintenance page any more
+        delay = min(delay * 1.5, 20.0)
+    return False
+
+
 def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full: bool = False) -> Any:
     """Execute a tool call against ``client`` and return a JSON-safe result.
 
@@ -5586,7 +5901,20 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
             if isinstance(base, int):
                 args["limit"] = base + int(offset)
     try:
-        result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
+        try:
+            result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
+        except Exception as exc:
+            busy = _box_busy(exc)
+            if busy is None:
+                raise
+            back = _wait_box_back(client)
+            if spec.mutating or not back:
+                return {"error": {"type": "BoxBusy", "tool": name, "message": busy, "box_back": back,
+                                  "hint": ("the box was refusing every request (" + busy + "); it answers again "
+                                           "now: call this once more" if back else
+                                           "the box is still refusing every request (" + busy + "); stop and "
+                                           "report it, retrying will not help until it finishes")}}
+            result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
         if offset:
             # A typed pyfsr return (describe_module's model) is not a dict yet, and _skip would pass it through
             # unchanged: the agent asked for offset=48 and got items 0-15 again (live, FortiAgent 1.0.2).
@@ -5606,6 +5934,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
         )
     ):
         _mark_catalog_stale(client)
+        _expire_read_caches(client)
     # Typed pyfsr returns (ApiResult models, HydraPage) must become plain dicts
     # BEFORE the size cap: json.dumps(default=str) would render a model as its
     # repr string, which both inflates the payload and defeats the list-aware
