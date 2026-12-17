@@ -280,7 +280,7 @@ def _h_describe_module(client, *, module: str, match=None, required_only=False, 
     _drop_live_read_caches(client)
     modules_api = getattr(client, "modules", None)
     out = to_jsonable(
-        modules_api.describe(module, refresh=True, with_values=True)
+        modules_api.describe(module, refresh=False, with_values=True)
         if modules_api is not None
         else client.describe_module(module)
     )
@@ -1035,17 +1035,162 @@ def _h_list_comments(client, *, module, ref, limit=30) -> Any:
     return {"module": module, "ref": ref, "comments": out, "count": len(out)}
 
 
-def _drop_live_read_caches(client) -> None:
-    """pyfsr keeps picklist and module reads in-process for the client's lifetime. A long-lived client (the MCP
-    server) would keep answering with the values from before an edit made elsewhere (a value deleted in the UI
-    still listed, a new one missing), so a read of the box's picklists or module fields drops those caches first.
+#: How long the in-process picklist and installed-connector caches answer reads before a read tool clears them
+#: (seconds; ``FSR_MCP_READ_TTL``, 0 = clear on every read, the old behaviour). Module schemas are not on a
+#: timer: they change only when the box publishes, so they are kept until its last publish time moves
+#: (:data:`_PUBLISH_CHECK_SECONDS`). A toolkit write that changes modules, picklists or connectors clears all
+#: of them at once, so only a change made outside the toolkit can be served stale, and only for the TTL.
+_READ_TTL_DEFAULT = 600.0
+_PUBLISH_CHECK_SECONDS = 30.0
+_cleared_at: dict[str, float] = {}
+_publish_seen: dict[str, tuple[float, Any]] = {}  # box -> (when checked, last_publish_time)
+
+
+def _read_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("FSR_MCP_READ_TTL", _READ_TTL_DEFAULT)))
+    except ValueError:
+        return _READ_TTL_DEFAULT
+
+
+def _cache_key(client) -> str:
+    return str(getattr(client, "base_url", None) or id(client))
+
+
+def _clear(api) -> None:
+    clear = getattr(api, "clear_cache", None)
+    if callable(clear):
+        clear()
+
+
+def _published_since(client, key: str, now: float) -> bool:
+    """True when the box published since the module cache was filled (one ~0.15s read, at most every 30s).
+    A box whose publish time cannot be read counts as changed only when the read TTL ran out."""
+    seen = _publish_seen.get(key)
+    if seen is not None and now - seen[0] < _PUBLISH_CHECK_SECONDS:
+        return False
+    reader = getattr(getattr(client, "modules_admin", None), "_last_publish_time", None)
+    try:
+        current = reader() if callable(reader) else None
+    except Exception:  # noqa: BLE001 -- an unreadable publish time falls back to the TTL
+        current = None
+    _publish_seen[key] = (now, current if current is not None else (seen[1] if seen else None))
+    if current is None:
+        return False
+    return seen is not None and seen[1] is not None and current != seen[1]
+
+
+def _drop_live_read_caches(client, *, force: bool = False) -> None:
+    """pyfsr keeps picklist, module and connector reads in-process for the client's lifetime. A long-lived client
+    (the MCP server) would keep answering with values from before an edit made elsewhere, so a read clears:
+
+    - module schemas when the box has published since they were read (a schema changes only on publish);
+    - picklists and the installed-connector listing once older than the read TTL (:func:`_read_ttl`).
+
+    Clearing everything on every read made each describe_module or picklists call re-read the box (2.4-3.9s on
+    an 8.0.1 box). ``force`` clears all of them now: connector execution forces it, since a configuration
+    removed or re-made since (a re-run's setup) left calls going to an id the box no longer has (INTEGRATION-12).
     """
-    # connectors: the configured-connector listing names each configuration's id and which one is the default; a
-    # configuration removed or re-made since (a re-run's setup) left calls going to an id the box no longer has (INTEGRATION-12).
-    for api in (getattr(client, "picklists", None), getattr(client, "modules", None), getattr(client, "connectors", None)):
-        clear = getattr(api, "clear_cache", None)
-        if callable(clear):
-            clear()
+    key, now = _cache_key(client), time.monotonic()
+    last = _cleared_at.get(key)
+    expired = force or last is None or now - last >= _read_ttl()
+    if expired or _published_since(client, key, now):
+        _clear(getattr(client, "modules", None))
+    if expired:
+        _clear(getattr(client, "picklists", None))
+        _clear(getattr(client, "connectors", None))
+        _cleared_at[key] = now
+
+
+def _read_cache_age(client) -> float | None:
+    """Seconds since the read caches were last cleared, or None before the first clear."""
+    last = _cleared_at.get(_cache_key(client))
+    return None if last is None else round(time.monotonic() - last, 1)
+
+
+#: Connector health answers kept for this long (seconds; ``FSR_MCP_HEALTH_TTL``). A healthcheck reaches the
+#: connector's server (FortiSASE took 6s on an 8.0.1 box), and a connector that was reachable rarely stops
+#: being so except on a network fault, so the answer is kept an hour. A failed connector call drops its entry
+#: (:func:`forget_health`), and healthcheck_connector itself always checks live and refreshes it.
+_HEALTH_TTL_DEFAULT = 3600.0
+_health: dict[tuple[str, str, str], tuple[float, Any]] = {}
+
+
+def cached_healthcheck(client, name: str, config: str | None = None, *, live: bool = False) -> Any:
+    """``client.connectors.healthcheck(name, config)``, answered from the health cache while it is fresh."""
+    try:
+        ttl = float(os.environ.get("FSR_MCP_HEALTH_TTL", _HEALTH_TTL_DEFAULT))
+    except ValueError:
+        ttl = _HEALTH_TTL_DEFAULT
+    key = (_cache_key(client), name, config or "")
+    hit = _health.get(key)
+    if not live and hit is not None and time.monotonic() - hit[0] < ttl:
+        return hit[1]
+    res = client.connectors.healthcheck(name, config=config) if config else client.connectors.healthcheck(name)
+    _health[key] = (time.monotonic(), res)
+    return res
+
+
+#: A connector version's operation list, kept for the process: it changes only when another version is
+#: installed (a new version is a new key). Keyed by box, name and version.
+_ops: dict[tuple[str, str, str], list[Any]] = {}
+
+
+def cached_operations(client, name: str, version: str | None = None) -> list[Any]:
+    """``client.connectors.operations(name)``, kept per installed version."""
+    key = (_cache_key(client), name, str(version or ""))
+    if version and key in _ops:
+        return _ops[key]
+    ops = list(client.connectors.operations(name) or [])
+    if version:
+        _ops[key] = ops
+    return ops
+
+
+def configured_connectors(client) -> list[Any]:
+    """The active connectors the configured listing returns, one row per connector (a connector with two
+    configurations is listed once). Connectors that need no configuration (cyops_utilities, whois-rdap) are kept."""
+    rows, seen = [], set()
+    for c in client.connectors.list_configured(refresh=True):
+        if c.name and c.name not in seen and getattr(c, "active", True) is not False:
+            seen.add(c.name)
+            rows.append(c)
+    return rows
+
+
+def forget_health(client, name: str) -> None:
+    """Drop every cached health answer for ``name`` (its call just failed: check it live next time)."""
+    base = _cache_key(client)
+    for k in [k for k in _health if k[0] == base and k[1] == name]:
+        _health.pop(k, None)
+
+
+def warm_read_caches(client, modules: list[str] | None = None) -> None:
+    """Fill the read caches the next tools use: module schemas with picklist values, the configured-connector
+    listing and every configured connector's health (checked in parallel). Called on a background thread by
+    survey_box; each read is best effort."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    _drop_live_read_caches(client, force=True)
+    for m in modules or ["alerts"]:
+        try:
+            client.modules.describe(m, with_values=True)
+        except Exception:  # noqa: BLE001,S112 -- a module that cannot be read is read live later
+            continue
+    try:
+        rows = configured_connectors(client)
+    except Exception:  # noqa: BLE001 -- no listing, no operations or health to warm
+        return
+    with ThreadPoolExecutor(max_workers=6, thread_name_prefix="warm-connectors") as ex:
+        for c in rows:
+            ex.submit(lambda c=c: cached_operations(client, c.name, c.version))
+            ex.submit(lambda c=c: cached_healthcheck(client, c.name, live=True))
+
+
+def _expire_read_caches(client) -> None:
+    """The next read tool clears the caches (a toolkit write changed what they hold)."""
+    _cleared_at.pop(_cache_key(client), None)
+    _publish_seen.pop(_cache_key(client), None)
 
 
 def _h_list_picklists(client) -> Any:
@@ -1225,7 +1370,7 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
         }
     operation = min(ready)
     try:
-        _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+        _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
         res = client.connectors.execute(connector, operation, params={}, config=config_id)
     except Exception as e:  # noqa: BLE001 -- the failure IS the answer: an unreachable server
         return {"performed": True, "operation": operation, "reachable": False, "error": str(e)[:500]}
@@ -1262,7 +1407,7 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
 
     # A config NAME must exist before the check: an unknown name used to fall through to the default config.
     config_id = resolve_config_name(client, connector, config) if config else None
-    out = to_jsonable(client.connectors.healthcheck(connector, config=config_id))
+    out = to_jsonable(cached_healthcheck(client, connector, config_id, live=True))
     # The server's reply can leave config_id null; say which configuration was checked so the agent can confirm it.
     if not isinstance(out, dict):
         return out
@@ -1332,7 +1477,7 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     # A required input left out reaches the box as "Invalid params" with no name; name it here instead.
     _refuse_missing_required(meta, connector, operation, params)
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
-    _drop_live_read_caches(client)  # a configuration made or removed since the last call must not resolve to a stale id
+    _drop_live_read_caches(client, force=True)  # a configuration made or removed since the last call must not resolve to a stale id
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
     _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
@@ -1361,7 +1506,11 @@ def _execute_connector(client, connector, operation, *, params=None, config=None
     ``agent`` is passed only when given: a client without that keyword keeps the hub call it always made.
     """
     kwargs = {"agent": agent} if agent else {}
-    result = client.connectors.execute(connector, operation, params=params or {}, config=config, **kwargs)
+    try:
+        result = client.connectors.execute(connector, operation, params=params or {}, config=config, **kwargs)
+    except Exception:
+        forget_health(client, connector)  # it failed: the next investigation checks it live
+        raise
     out = to_jsonable(result)
     if isinstance(out, dict) and out.get("via_playbook"):
         removed = bool(out.get("playbook_removed"))
@@ -1466,7 +1615,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
             }
         }
     _refuse_missing_required(meta, connector, operation, params)
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
     _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
@@ -1479,12 +1628,12 @@ _AGENT_CONNECTOR = "connector-fsr-soc-assistant"
 
 
 def _h_list_agent_sessions(client, *, limit=50, connector=_AGENT_CONNECTOR) -> Any:
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     return to_jsonable(client.connectors.execute(connector, "list_sessions", params={"limit": limit}))
 
 
 def _h_get_agent_session(client, *, session_id, limit=200, connector=_AGENT_CONNECTOR) -> Any:
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     return to_jsonable(
         client.connectors.execute(connector, "chat_history", params={"session_id": session_id, "limit": limit})
     )
@@ -5601,6 +5750,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
         )
     ):
         _mark_catalog_stale(client)
+        _expire_read_caches(client)
     # Typed pyfsr returns (ApiResult models, HydraPage) must become plain dicts
     # BEFORE the size cap: json.dumps(default=str) would render a model as its
     # repr string, which both inflates the payload and defeats the list-aware

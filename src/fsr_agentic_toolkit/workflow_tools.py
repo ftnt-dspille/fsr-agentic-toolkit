@@ -346,15 +346,21 @@ def _mcp_inventory(client: Any) -> list[dict[str, Any]]:
         servers = client.ai.list_mcp_servers()
     except Exception:  # noqa: BLE001 -- no MCP listing means no MCP candidates
         return []
-    out = []
-    for srv in servers or []:
-        name = getattr(srv, "name", None) or (srv.get("name") if isinstance(srv, dict) else None)
-        if not name:
-            continue
+    from concurrent.futures import ThreadPoolExecutor
+
+    names = [n for n in (getattr(s, "name", None) or (s.get("name") if isinstance(s, dict) else None)
+                         for s in servers or []) if n]
+
+    def tools_of(name: str) -> list[Any]:
         try:
-            tools = client.ai.list_registered_tools(name)
+            return list(client.ai.list_registered_tools(name) or [])
         except Exception:  # noqa: BLE001
-            tools = []
+            return []
+
+    with ThreadPoolExecutor(max_workers=max(1, min(6, len(names))), thread_name_prefix="mcp-inventory") as ex:
+        listed = list(zip(names, ex.map(tools_of, names), strict=True))
+    out = []
+    for name, tools in listed:
         out.append({"server": name, "tools": [
             {"name": getattr(t, "name", None), "description": getattr(t, "description", None),
              "read_only": mcp_tool_read_only(t), "params": _schema_params(getattr(t, "inputSchema", None))}
@@ -382,20 +388,27 @@ class _ConnectorLookups:
 
         if self._ops is not None:
             return self._ops
+        from concurrent.futures import ThreadPoolExecutor
+
+        from .verbs.tools import cached_operations, configured_connectors
+
         self._ops = []
         try:
-            configured = self.client.connectors.list_configured(refresh=True)
+            configured = configured_connectors(self.client)
         except Exception:  # noqa: BLE001 -- no listing means no connector lookups
             return self._ops
-        for c in configured or []:
-            d = c.model_dump() if hasattr(c, "model_dump") else dict(c)
-            name = d.get("name")
-            if not name or d.get("active") is False:
-                continue
+
+        def ops_of(c: Any) -> list[Any]:
             try:
-                ops = self.client.connectors.operations(name) or []
+                return cached_operations(self.client, c.name, c.version)
             except Exception:  # noqa: BLE001 -- a connector that cannot list its operations offers no lookup
-                ops = []
+                return []
+
+        # one detail read per connector, at once (45 serial reads were ~25s on an 8.0.1 box); cached per version
+        with ThreadPoolExecutor(max_workers=8, thread_name_prefix="lookup-ops") as ex:
+            listed = list(zip(configured, ex.map(ops_of, configured), strict=True))
+        for c, ops in listed:
+            name = c.name
             for op in ops:
                 meta = operation_meta(op)
                 if not meta["operation"]:
@@ -413,7 +426,9 @@ class _ConnectorLookups:
     def _is_healthy(self, name: str) -> bool:
         if name not in self._healthy:
             try:
-                status = str(getattr(self.client.connectors.healthcheck(name), "status", "") or "")
+                from .verbs.tools import cached_healthcheck
+
+                status = str(getattr(cached_healthcheck(self.client, name), "status", "") or "")
             except Exception:  # noqa: BLE001 -- an unreachable connector is not a lookup
                 status = "error"
             self._healthy[name] = status == "Available"

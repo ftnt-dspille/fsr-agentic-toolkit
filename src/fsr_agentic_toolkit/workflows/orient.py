@@ -175,7 +175,7 @@ def _box_context(client: Any, run: WorkflowRun, pre: _Prefetch | None = None) ->
 _warming: set[str] = set()
 
 
-def _warm_in_background(client: Any) -> None:
+def _warm_in_background(client: Any, modules: list[str] | None = None) -> None:
     """Start a full warm of this box's catalog (modules, fields, picklists, connectors, their operations,
     configurations and health) on a daemon thread, unless one is running for the box. The survey does not
     wait for it: the tools an agent calls next (describe_module, picklists, connector lookups, compile)
@@ -189,9 +189,15 @@ def _warm_in_background(client: Any) -> None:
 
     def work() -> None:
         try:
+            from ..verbs.tools import warm_read_caches
+
+            warm_read_caches(client, modules)
+        except Exception:  # noqa: BLE001,S110 -- the read tools read live instead
+            pass
+        try:
             from fsr_playbooks.warmup import box_catalog  # type: ignore[import-not-found]
 
-            box_catalog(client, full=True)
+            box_catalog(client)  # re-reads only what changed since its last warm
         except Exception:  # noqa: BLE001,S110 -- a failed warm only leaves the read tools on live reads
             pass
         finally:
@@ -221,7 +227,7 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
         run.unknown("no FortiSOAR instance is configured")
         return run.result("blocked")
     pre = _Prefetch(client, list(modules or []), connectors=connectors)
-    _warm_in_background(client)
+    _warm_in_background(client, list(modules or []))
     _box_context(client, run, pre)
     run.data["modules"] = {}
     if not modules:
