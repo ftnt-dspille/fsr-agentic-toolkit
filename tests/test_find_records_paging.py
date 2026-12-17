@@ -81,3 +81,10 @@ def test_write_tool_is_not_resent(monkeypatch):
     monkeypatch.setattr(t, "_wait_box_back", lambda client: True)
     out = t.dispatch(object(), "create_record", {"module": "alerts", "data": {"name": "x"}})
     assert out["error"]["type"] == "BoxBusy" and out["error"]["box_back"] is True
+
+
+def test_narrow_keeps_the_reason_fields_are_empty():
+    from fsr_agentic_toolkit.output_scrub import narrow
+
+    out = narrow({"env": {}, "result": {}, "status": "finished", "log_config": {"code": "x"}}, ["env", "result"])
+    assert out == {"env": {}, "result": {}, "log_config": {"code": "x"}}
