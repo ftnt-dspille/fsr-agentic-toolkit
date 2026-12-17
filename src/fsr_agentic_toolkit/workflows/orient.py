@@ -61,7 +61,7 @@ _STOP = frozenset({"a", "an", "and", "the", "to", "of", "on", "in", "for", "with
                   "send", "get", "create", "make", "new", "from", "that", "this", "is", "it"})
 
 
-def _connectors(client: Any, goal: str) -> dict[str, Any]:
+def _connectors(client: Any, goal: str, listed: list | None = None) -> dict[str, Any]:
     """Connectors with a saved configuration on THIS box, read through the bound client.
 
     The library's own lister builds its client from FSR_BASE_URL, so on a multi-instance
@@ -70,7 +70,7 @@ def _connectors(client: Any, goal: str) -> dict[str, Any]:
     instance the caller asked about. Health is not probed here: ``healthcheck_connector``
     does that for the few the caller picks."""
     rows = []
-    for c in client.connectors.list_configured(refresh=True):
+    for c in listed if listed is not None else client.connectors.list_configured(refresh=True):
         if (c.config_count or 0) > 0:
             rows.append({"name": c.name, "label": c.label, "version": c.version,
                          "config_count": c.config_count, "status": c.status})
@@ -81,21 +81,63 @@ def _connectors(client: Any, goal: str) -> dict[str, Any]:
     return {"connectors": rows, "matches": matches}
 
 
+class _Prefetch:
+    """Every independent read a survey needs, started at once on a thread pool.
+
+    The survey used to read the version, FortiAI, MCP servers, log settings, the caller's roles, the
+    connector listing and, per module, its schema and a read probe one after another (2.5s with no
+    module on an 8.0.1 box, plus ~1s per module). ``get`` returns a read's value or raises its error,
+    so the rendering code keeps its per-read best-effort handling.
+    """
+
+    def __init__(self, client: Any, modules: list[str], *, connectors: bool = True) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        tasks: dict[str, Any] = {
+            "version": lambda: client.version(),
+            "ai_enabled": lambda: client.ai.features_enabled(),
+            "mcp_servers": lambda: client.ai.list_mcp_servers(),
+            "log_config": lambda: client.system_settings.get_playbook_log_config(),
+        }
+        if modules:
+            tasks["roles"] = lambda: caller_roles(client)
+        if connectors:
+            tasks["connectors"] = lambda: list(client.connectors.list_configured(refresh=True))
+        for m in modules:
+            if A._IDENT.fullmatch(m or ""):
+                tasks[f"meta:{m}"] = lambda m=m: _module_meta(client, m)
+                tasks[f"probe:{m}"] = lambda m=m: A.probe_read(m, client)
+        self._ex = ThreadPoolExecutor(max_workers=min(8, len(tasks)), thread_name_prefix="survey")
+        self._f = {k: self._ex.submit(fn) for k, fn in tasks.items()}
+        self._ex.shutdown(wait=False)
+
+    def get(self, key: str) -> Any:
+        return self._f[key].result()
+
+    def get_or_none(self, key: str) -> Any:
+        """The value, or None when the read failed (the caller then reads it itself and reports that error)."""
+        try:
+            return self.get(key)
+        except Exception:  # noqa: BLE001
+            return None
+
+
 _CACHE_SECONDS = 120.0
 _cache: dict[tuple, tuple[float, WorkflowResult]] = {}
 
 
-def _box_context(client: Any, run: WorkflowRun) -> None:
+def _box_context(client: Any, run: WorkflowRun, pre: _Prefetch | None = None) -> None:
     """Version, FortiAI state and registered MCP servers: the facts an agent
     otherwise rebuilds over a dozen calls. Each read is best-effort."""
+    pre = pre or _Prefetch(client, [])
     box: dict[str, Any] = {}
     try:
-        box["version"] = str(client.version())
+        box["version"] = str(pre.get("version"))
     except Exception as exc:  # noqa: BLE001
         run.unknown(f"version could not be read: {exc}")
     try:
-        box["ai_enabled"] = client.ai.features_enabled()
-        servers = client.ai.list_mcp_servers() or []
+        box["ai_enabled"] = pre.get("ai_enabled")
+        servers = pre.get("mcp_servers") or []
         box["mcp_servers"] = [s.get("name") if isinstance(s, dict) else getattr(s, "name", str(s))
                               for s in servers]
     except Exception as exc:  # noqa: BLE001 - FortiAI may not be installed
@@ -104,7 +146,7 @@ def _box_context(client: Any, run: WorkflowRun) -> None:
     try:
         # One read of the playbook log level: whether a failed run keeps its step errors (a failed run with DEBUG
         # off has no error text to debug from).
-        cfg = client.system_settings.get_playbook_log_config()
+        cfg = pre.get("log_config")
         logs_on = bool(cfg.debug or cfg.failed_workflow)
         box["playbook_logs"] = (f"debug={str(bool(cfg.debug)).lower()}, "
                                 f"failed_workflow={str(bool(cfg.failed_workflow)).lower()}, "
@@ -130,6 +172,34 @@ def _box_context(client: Any, run: WorkflowRun) -> None:
     run.data["box"] = box
 
 
+_warming: set[str] = set()
+
+
+def _warm_in_background(client: Any) -> None:
+    """Start a full warm of this box's catalog (modules, fields, picklists, connectors, their operations,
+    configurations and health) on a daemon thread, unless one is running for the box. The survey does not
+    wait for it: the tools an agent calls next (describe_module, picklists, connector lookups, compile)
+    read the warmed catalog. Best effort: a failed warm leaves those tools on live reads."""
+    import threading
+
+    base = str(getattr(client, "base_url", "") or "")
+    if not base or base in _warming:
+        return
+    _warming.add(base)
+
+    def work() -> None:
+        try:
+            from fsr_playbooks.warmup import box_catalog  # type: ignore[import-not-found]
+
+            box_catalog(client, full=True)
+        except Exception:  # noqa: BLE001,S110 -- a failed warm only leaves the read tools on live reads
+            pass
+        finally:
+            _warming.discard(base)
+
+    threading.Thread(target=work, name="survey-warm", daemon=True).start()
+
+
 def orient(goal: str = "", modules: list[str] | None = None,
            connectors: bool = True, fresh: bool = False) -> WorkflowResult:
     import time
@@ -150,7 +220,9 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
     if client is None:
         run.unknown("no FortiSOAR instance is configured")
         return run.result("blocked")
-    _box_context(client, run)
+    pre = _Prefetch(client, list(modules or []), connectors=connectors)
+    _warm_in_background(client)
+    _box_context(client, run, pre)
     run.data["modules"] = {}
     if not modules:
         # An empty dict reads as "the box has no modules"; say why it is empty.
@@ -158,12 +230,12 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
                     "list_modules lists every module, survey_box(modules=[...]) describes some")
         run.next("list_modules()", "every module on the box, by display name and API type", 2)
 
-    roles_for_access = caller_roles(client) if modules else None
+    roles_for_access = pre.get("roles") if modules else None
     for module in modules or []:
         if not A._IDENT.fullmatch(module or ""):
             run.unknown(f"{module!r} is not a module name")
             continue
-        meta, status = _module_meta(client, module)
+        meta, status = pre.get(f"meta:{module}")
         if meta is None:
             run.evidence("schema", module, f"HTTP {status}", ok=False)
             run.unknown(f"{module}: no published or staged schema found (HTTP {status})")
@@ -199,7 +271,7 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
             run.finding(f"{module} picklist values: " + "; ".join(
                 f"{k}={v}" for k, v in info["picklists"].items()), [schema_ev], "high")
 
-        acc, code, _excerpt = A.probe_read(module, client)
+        acc, code, _excerpt = pre.get(f"probe:{module}")
         acc_ev = run.evidence("permission", f"/api/3/{module}", f"HTTP {code}")
         info["access"] = {"read": acc}
         if acc == "ok":
@@ -228,7 +300,7 @@ def _orient(client: Any, goal: str, modules: list[str] | None, connectors: bool)
 
     if connectors:
         try:
-            out = _connectors(client, goal)
+            out = _connectors(client, goal, pre.get_or_none("connectors"))
             rows = out["connectors"]
             names = [r["name"] for r in rows]
             ev = run.evidence("op", "configured connectors", f"{len(names)} configured; first: " + ", ".join(map(str, names[:6])))

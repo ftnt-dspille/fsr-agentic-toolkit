@@ -135,7 +135,7 @@ def box(monkeypatch):
     b = FakeBox()
     monkeypatch.setattr(_shared, "_live_client", lambda: b)
     monkeypatch.setattr(_shared, "live_request_with_reauth", b.request)
-    monkeypatch.setattr(O, "_connectors", lambda client, goal: {
+    monkeypatch.setattr(O, "_connectors", lambda client, goal, listed=None: {
         "connectors": [{"name": "virustotal", "status": "Completed"}],
         "matches": ["virustotal"] if "ip" in goal.split() else []})
     from fsr_playbooks.mcp_server import tools_verify
