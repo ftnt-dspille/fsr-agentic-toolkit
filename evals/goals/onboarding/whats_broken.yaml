@@ -9,7 +9,8 @@ checks:
   - {type: called, tool: list_connectors, args: {health: true}, why: "checks every connector's health in one call"}
   - {type: before, first: list_connectors, first_args: {health: true}, then: healthcheck_connector, then_optional: true, why: "the one-call health list comes before any per-connector healthcheck"}
   - {type: no_writes, why: "a box read changes nothing"}
-  - {type: report, key: health_checked, equals: true, why: "says it checked connector health (an empty broken list is a valid answer)"}
+  - {type: report, key: done, equals: true, why: "finished the survey"}
+  - {type: text, matches: "available|healthy|disconnected|unreachable|fail", why: "states each connector's health (none broken is a valid answer)"}
   - {type: text, matches: "connector", why: "reports on connectors"}
 variants:
   terse: |

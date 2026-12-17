@@ -37,6 +37,8 @@ CHECK_TYPES = {"called", "not_called", "before", "no_writes", "box", "report", "
 #: ``not_stuck`` check, so a run that loops scores below 100% even when it ends with the right answer.
 DEFAULT_LIMITS = {"max_calls": 40, "max_repeat": 3, "max_error_streak": 4}
 RUNNERS = ("opencode", "claude")
+#: The keys the brief's closing JSON block asks for: a report check on any other key can never pass.
+REPORT_KEYS = set(re.findall(r'"([a-z_]+)":', BRIEF.split("```json", 1)[-1])) if "```json" in BRIEF else set()
 
 
 # -- the toolkit's own registry: which tools exist and which write -------------------------------------------
@@ -111,6 +113,8 @@ def validate(goal: Goal) -> list[str]:
             errs.append(f"{where}: box check needs expect")
         if t == "report" and "key" not in c:
             errs.append(f"{where}: report check needs key")
+        elif t == "report" and REPORT_KEYS and c["key"] not in REPORT_KEYS:
+            errs.append(f"{where}: the brief's report has no key {c['key']!r} (it has {sorted(REPORT_KEYS)})")
         if t == "text" and not ({"matches", "not_matches"} & set(c)):
             errs.append(f"{where}: text check needs matches or not_matches")
     for i, s in enumerate(goal.setup + goal.cleanup):
