@@ -149,14 +149,19 @@ def _is_error(call: Call) -> bool:
     return call.status == "error" or out.startswith(('{"error"', "Error:"))
 
 
+#: A failed call carrying one of these met the box's maintenance page (backup, cache clear): the box, not the agent.
+_BOX_BUSY_MARKS = ('"SystemUpdate"', "BoxBusy", "System Backup", "Clearing Cache")
+
+
 def stuck_signals(tr: Transcript, limits: dict[str, int], *, timed_out: bool, report: dict[str, Any]) -> dict[str, Any]:
     """How the run went, apart from what it achieved: call count, failed calls, the longest run of failed calls in a
     row, the most times one identical call (tool and arguments) was made, a timeout, a missing report. ``stuck``
     names every limit broken."""
-    errors, streak, longest = 0, 0, 0
+    errors, streak, longest, busy = 0, 0, 0, 0
     same: dict[tuple[str, str], int] = {}
     for c in tr.calls:
         bad = _is_error(c)
+        busy += bad and any(m in c.output for m in _BOX_BUSY_MARKS)
         errors += bad
         streak = streak + 1 if bad else 0
         longest = max(longest, streak)
@@ -165,7 +170,7 @@ def stuck_signals(tr: Transcript, limits: dict[str, int], *, timed_out: bool, re
     top = max(same.items(), key=lambda kv: kv[1]) if same else (("", ""), 0)
     sig = {"calls": len(tr.calls), "errors": errors, "error_streak": longest, "max_repeat": top[1],
            "repeated_call": f"{top[0][0]} {top[0][1][:120]}" if top[1] > 1 else "", "timed_out": timed_out,
-           "no_report": not report}
+           "no_report": not report, "box_busy": busy}
     reasons = []
     if sig["calls"] > limits["max_calls"]:
         reasons.append(f"{sig['calls']} calls > {limits['max_calls']}")
@@ -612,12 +617,15 @@ def summary_md(results: list[dict[str, Any]]) -> str:
                            f"{c['detail']}" for c in r["checks"] if not c["passed"] and c["check"]["type"] != "not_stuck") or "-"
         sig = r.get("signals") or {}
         name = r.get("case", r["goal"]) + (f" #{r['attempt']}" if r.get("attempt", 1) > 1 else "")
+        if sig.get("box_busy"):
+            name += " (box busy)"
         rows.append(f"| {name} | {r['skill']} | {r['kind']} | {r['score']:.0%} | "
                     f"{'; '.join(sig.get('stuck') or []).replace('|', '/') or '-'} | {failed.replace('|', '/')} "
                     f"| {len(r['tools'])} | {sig.get('errors', '-')} | {r['seconds']} |")
     agg = aggregate(results)
     head = (f"Mean score {agg['mean_score']:.0%}, fully passed {agg['pass_rate']:.0%}, stuck {agg['stuck_rate']:.0%} "
-            f"over {agg['runs']} runs of {len(agg['cases'])} cases.\n\n")
+            f"over {agg['runs']} runs of {len(agg['cases'])} cases"
+            + (f"; {agg['box_busy_runs']} met the box's maintenance page" if agg["box_busy_runs"] else "") + ".\n\n")
     per_case = ["| case | runs | mean score | passed | stuck | median calls | median s |", "|---|---|---|---|---|---|---|"]
     for case, c in sorted(agg["cases"].items()):
         per_case.append(f"| {case} | {c['runs']} | {c['mean_score']:.0%} | {c['pass_rate']:.0%} | {c['stuck_rate']:.0%} "
@@ -634,6 +642,8 @@ def aggregate(results: list[dict[str, Any]]) -> dict[str, Any]:
         return {"runs": len(rs), "mean_score": round(sum(r["score"] for r in rs) / n, 3),
                 "pass_rate": round(sum(r["score"] >= 1 for r in rs) / n, 3),
                 "stuck_rate": round(sum(bool((r.get("signals") or {}).get("stuck")) for r in rs) / n, 3),
+                # runs that met the box's maintenance page: read their score and stuck flag with that in mind
+                "box_busy_runs": sum(bool((r.get("signals") or {}).get("box_busy")) for r in rs),
                 "median_calls": statistics.median([len(r["tools"]) for r in rs]) if rs else 0,
                 "median_seconds": statistics.median([r["seconds"] for r in rs]) if rs else 0}
 

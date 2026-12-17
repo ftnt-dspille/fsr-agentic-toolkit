@@ -5790,6 +5790,42 @@ def map_argument_aliases(args: dict[str, Any], props: dict[str, Any]) -> dict[st
     return out
 
 
+#: How long a call waits for a box in maintenance (backup, cache clear, publish) before giving up.
+_BUSY_WAIT_SECONDS = float(os.environ.get("FSR_MCP_BUSY_WAIT", "180"))
+
+
+def _box_busy(exc: BaseException) -> str | None:
+    """The maintenance message when the box answered 503 with its SystemUpdate page ("System Backup",
+    "Clearing Cache"), else None. That page refuses the request before it is processed."""
+    resp = getattr(exc, "response", None)
+    if getattr(resp, "status_code", None) != 503:
+        return None
+    body = str(getattr(resp, "text", "") or "")
+    if "SystemUpdate" not in body:
+        return None
+    m = re.search(r'"message"\s*:\s*"([^"]+)"', body)
+    return m.group(1) if m else "maintenance"
+
+
+def _wait_box_back(client, budget: float | None = None) -> bool:
+    """Poll a cheap read until the box stops answering with its maintenance page; True once it answers.
+
+    Blind eval agents met "System Backup" / "Clearing Cache" mid-run and resent the same call until they were
+    marked stuck: waiting here once is cheaper than every agent learning to back off."""
+    deadline = time.monotonic() + (_BUSY_WAIT_SECONDS if budget is None else budget)
+    delay = 5.0
+    while time.monotonic() < deadline:
+        time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        try:
+            client.version()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            if _box_busy(exc) is None:
+                return True  # a different answer: not the maintenance page any more
+        delay = min(delay * 1.5, 20.0)
+    return False
+
+
 def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full: bool = False) -> Any:
     """Execute a tool call against ``client`` and return a JSON-safe result.
 
@@ -5860,7 +5896,20 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
             if isinstance(base, int):
                 args["limit"] = base + int(offset)
     try:
-        result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
+        try:
+            result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
+        except Exception as exc:
+            busy = _box_busy(exc)
+            if busy is None:
+                raise
+            back = _wait_box_back(client)
+            if spec.mutating or not back:
+                return {"error": {"type": "BoxBusy", "tool": name, "message": busy, "box_back": back,
+                                  "hint": ("the box was refusing every request (" + busy + "); it answers again "
+                                           "now: call this once more" if back else
+                                           "the box is still refusing every request (" + busy + "); stop and "
+                                           "report it, retrying will not help until it finishes")}}
+            result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
         if offset:
             # A typed pyfsr return (describe_module's model) is not a dict yet, and _skip would pass it through
             # unchanged: the agent asked for offset=48 and got items 0-15 again (live, FortiAgent 1.0.2).
