@@ -318,3 +318,13 @@ def test_an_empty_render_earlier_does_not_take_the_root_cause_from_a_real_defect
     roots = [f.claim for f in r.findings if "likely root cause" in f.claim]
     assert len(roots) == 1 and "'Lookup'" not in roots[0] and "(method_object)" in roots[0]
     assert any("renders empty against the run's vars: suspect" in f.claim for f in r.findings)
+
+
+def test_uncalled_timestamp_renders_as_the_runtime_int():
+    # Live 8.0.1: the playbook runtime stores arrow ...timestamp as an int (old arrow property);
+    # the jinja-editor endpoint (arrow 1.x) would render it as a bound method.
+    from fsr_agentic_toolkit.workflows.rerender import runtime_equivalent
+    t = "{{arrow.utcnow().shift(days=+(globalVars.Default_Indicator_TTL_Days | int)).timestamp}}"
+    assert runtime_equivalent(t).endswith(".int_timestamp}}")
+    assert runtime_equivalent("{{ x.timestamp() }}") == "{{ x.timestamp() }}"
+    assert runtime_equivalent("{{ vars.timestamp_field }}") == "{{ vars.timestamp_field }}"

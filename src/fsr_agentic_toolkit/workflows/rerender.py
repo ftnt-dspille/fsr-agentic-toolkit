@@ -97,6 +97,17 @@ def _render_context(template: str, env: dict[str, Any], steps: dict[str, Any],
     return values
 
 
+# The jinja-editor endpoint runs arrow 1.x, where Arrow.timestamp is a method; the playbook runtime on
+# FortiSOAR 8.0.1 runs an older arrow, where it is an int property. An uncalled `.timestamp` is correct in a
+# real run (shipped playbooks and the Current_Date global use it), so render it the way the runtime does.
+_UNCALLED_TIMESTAMP = re.compile(r"\.timestamp\b(?!\s*\()")
+
+
+def runtime_equivalent(template: str) -> str:
+    """The template as the 8.0.1 playbook runtime evaluates it, for the jinja-editor endpoint."""
+    return _UNCALLED_TIMESTAMP.sub(".int_timestamp", template)
+
+
 def _diag(step: str, path: str, template: str, code: str, **extra: Any) -> dict[str, Any]:
     row = {"step": step, "arg_path": path, "template": template, "code": code,
            "ok": code == "ok"}
@@ -189,7 +200,7 @@ def render_run(client: Any, pk: str) -> dict[str, Any]:
             # render_raw keeps the box's typed result: render_jinja turns a null or empty result into its JSON
             # envelope, which reads as text and hides an empty render.
             try:
-                raw = client.wf_tools.render_raw(leaf, context)
+                raw = client.wf_tools.render_raw(runtime_equivalent(leaf), context)
                 cache[leaf] = ("error", str(raw.get("error"))[:400]) if raw.get("error") else (
                     "ok", raw.get("result"))
             except Exception as exc:  # noqa: BLE001 -- the render error is the finding
