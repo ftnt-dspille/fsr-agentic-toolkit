@@ -838,7 +838,12 @@ def _picklists_readable(client, module: str) -> bool:
         if schema is not None:
             schema.get(module)
         if catalog is not None:
-            catalog.list()
+            # One row, not the catalog: list() downloads every picklist value (~2.7 s on an 8.0.1 box).
+            first = getattr(catalog, "first_name", None)
+            if callable(first):
+                first()
+            else:
+                catalog.list()
     except FortiSOARPermissionError:
         return False
     return True

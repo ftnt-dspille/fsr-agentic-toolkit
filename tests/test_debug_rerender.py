@@ -328,3 +328,26 @@ def test_uncalled_timestamp_renders_as_the_runtime_int():
     assert runtime_equivalent(t).endswith(".int_timestamp}}")
     assert runtime_equivalent("{{ x.timestamp() }}") == "{{ x.timestamp() }}"
     assert runtime_equivalent("{{ vars.timestamp_field }}") == "{{ vars.timestamp_field }}"
+
+
+def test_picklist_readability_reads_one_name_not_the_catalog():
+    from fsr_agentic_toolkit.verbs.tools import _picklists_readable
+
+    class Cat:
+        def __init__(self):
+            self.calls = []
+
+        def first_name(self):
+            self.calls.append("first_name")
+            return "AlertStatus"
+
+        def list(self):
+            self.calls.append("list")
+
+    class C:
+        schema = None
+        picklists = Cat()
+
+    c = C()
+    assert _picklists_readable(c, "alerts") is True
+    assert c.picklists.calls == ["first_name"]
