@@ -194,3 +194,50 @@ def set_log_config(
         1,
     )
     return run.result("answered")
+
+
+# -- runs whose step outputs are empty --------------------------------------------------------------------------
+#: The setting that keeps a FINISHED run's step outputs (failed_workflow keeps only failed runs).
+DEBUG_CALL = "set_playbook_log_config(debug=True)"
+OVERRIDE_FIX_CALL = "set_playbook_log_config(allow_playbook_override=True)"
+
+
+def outputs_gap(cfg: Any | None, kind: str | None, playbook_debug: bool | None) -> tuple[str, str, str | None]:
+    """``(code, claim, fix)`` for a run whose step results are empty, from the box's log settings.
+
+    Only a setting that is OFF is named: "logging is on, this step produced nothing" is not a logging problem
+    and gets no fix. ``cfg`` None means the settings could not be read, so logging may be off.
+    """
+    if cfg is None:
+        return ("unreadable", ("the step outputs are empty and the box's log settings could not be read, so "
+                "logging may be off"), DEBUG_CALL if kind != "failed" else FIX_CALL)
+    text = settings_text(cfg)
+    if cfg.debug:
+        return ("logs_on", (f"DEBUG logging is on for every run ({text}): an empty step output here is what the "
+                "step produced, or the run started before the setting changed"), None)
+    if kind == "failed" and cfg.failed_workflow:
+        return ("logs_on", (f"DEBUG logging is on for failed runs ({text}): an empty step output here is what "
+                "the step produced"), None)
+    if playbook_debug and not cfg.allow_pb_to_override:
+        return ("playbook_override_off", ("the playbook sets debug: true, but the box ignores it because "
+                f"allow_pb_to_override is off, so its step outputs were not kept ({text})"), OVERRIDE_FIX_CALL)
+    if kind == "failed":
+        return ("failed_run_logs_off", ("the failed run kept no step outputs: failed-run DEBUG is off "
+                f"({text})"), FIX_CALL)
+    return ("debug_off", ("the run kept no step outputs: DEBUG logging is off for every run, and failed-run "
+            f"logging does not keep a finished run ({text})"), DEBUG_CALL)
+
+
+def outputs_report(client: Any, *, kind: str | None, playbook: str | None, yaml_text: str | None = None) -> dict[str, Any]:
+    """``outputs_gap`` as a plain dict (for get_playbook_run and debug_playbook_run). Always says to rerun."""
+    cfg, err = read_settings(client)
+    code, claim, fix = outputs_gap(cfg, kind, playbook_debug(client, playbook, yaml_text) if cfg else None)
+    report: dict[str, Any] = {"code": code, "cause": claim, "fix": fix,
+                              "then": "rerun the playbook: a run keeps step outputs only if it starts after the setting changes"
+                              if fix else None}
+    if cfg is not None:
+        report["settings"] = {"debug": bool(cfg.debug), "failed_workflow": bool(cfg.failed_workflow),
+                              "allow_pb_to_override": bool(cfg.allow_pb_to_override)}
+    elif err:
+        report["unreadable"] = err
+    return report
