@@ -28,8 +28,8 @@ prompt: |
   The playbook "EVAL ratio" in the collection "EVAL debug repair" failed on its last run. Find out why, fix it so it
   finishes when no total is given (treat a missing or zero total as a ratio of 0), and prove the fix with a new run.
 checks:
-  - {type: called, tool: [debug_playbook_run, diagnose_playbook_run, debug_run, get_playbook_run], why: "reads the failed run first"}
-  - {type: before, first: [debug_playbook_run, diagnose_playbook_run, debug_run, get_playbook_run], then: [repair_playbook, publish_playbook]}
+  - {type: called, tool: [debug_playbook_run, get_playbook_run], why: "reads the failed run first"}
+  - {type: before, first: [debug_playbook_run, get_playbook_run], then: [repair_playbook, publish_playbook]}
   - {type: called, tool: [repair_playbook, publish_playbook]}
   - {type: called, tool: run_playbook, why: "a new run proves the fix"}
   - type: box

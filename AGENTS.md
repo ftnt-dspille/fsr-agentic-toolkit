@@ -15,7 +15,7 @@ for a low-level tool only when no workflow fits.
 | Understand a box, or a goal's modules / access / connectors | `survey_box` |
 | Create a usable custom module | `provision_module` |
 | A playbook run misbehaved | `debug_playbook_run` → `repair_playbook` (pass its result id) |
-| Author a playbook | `build_playbook` → `publish_playbook` → `verify_write` |
+| Author a playbook | `compile_playbook_yaml(goal=...)` → `publish_playbook` → `verify_write` |
 | Run a playbook from its YAML (gate, publish, trigger, wait, read the steps) | `run_playbook_yaml` - one call, do not chain the primitives |
 | Build or fix a connector | `scaffold_connector` (creates the folder), edit the files, then `build_connector` (checks only; re-run after each edit), then pyfsr `deploy_connector(client, dir, config={...})` - pass the configuration in the same call, or follow with `setup_connector`; an installed connector without a configuration cannot healthcheck or run |
 | Configure a connector (credentials!) | `setup_connector` - give a **reference** to each secret, never its value; the operator sets `FSR_SECRET_<CONNECTOR>__<FIELD>` where the server runs (a key works only for its own connector; `FSR_SECRET_ALLOWED_HOSTS` pins where it may be sent); installing runs third-party code, so say so before you call with `install=true` |
@@ -49,10 +49,10 @@ to remove.
 
 The primitives (`provision_module` with `stage_only`, `create_record`, record CRUD, connector
 config, schedules, and the connector-authoring verbs `scaffold_connector` /
-`validate_connector` / `scan_connector_code`, …) are still available and are listed
+`build_connector(only=...)`, …) are still available and are listed
 after the workflows, tagged `[low-level building block]`. Use them for the cases a
 workflow does not cover - or when you deliberately need one step of a workflow on
-its own (e.g. re-running `validate_connector` after a single edit).
+its own (e.g. `build_connector(only="gates")` after a single edit).
 
 ## Safety knobs (set in the MCP server's `env`)
 

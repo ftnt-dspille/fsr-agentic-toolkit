@@ -97,7 +97,6 @@ TRIMS = {
     "publish_playbook": publish,
     "create_record": write,
     "update_record": write,
-    "upsert_record": write,
     "run_connector_operation": connector_operation,
-    "build_playbook": build,
+    "compile_playbook_yaml": build,
 }

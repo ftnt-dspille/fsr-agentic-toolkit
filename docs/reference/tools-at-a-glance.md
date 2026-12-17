@@ -19,7 +19,6 @@ Whole jobs, end to end. An agent should reach for these first.
 | [`share_to_soarshelf`](tools.md#share_to_soarshelf) | Share one item from a FortiSOAR box to soarshelf, the public community site, in one call. ([how it works](../tool-guides/share_to_soarshelf.md)) | write |
 | [`repair_playbook`](tools.md#repair_playbook) | Fix a playbook's YAML from a debug result: mechanical fixes applied, the rest listed. ([how it works](../tool-guides/repair_playbook.md)) | read |
 | [`investigate_alert`](tools.md#investigate_alert) | Gather an alert's evidence: its indicators, and the lookups on this box that can enrich them. ([how it works](../tool-guides/investigate_alert.md)) | read |
-| [`build_playbook`](tools.md#build_playbook) | Check a playbook's YAML against the box and get the next calls to publish and prove it. ([how it works](../tool-guides/build_playbook.md)) | read |
 | [`build_connector`](tools.md#build_connector) | Statically validate a FortiSOAR connector directory and say what to fix next. ([how it works](../tool-guides/build_connector.md)) | read |
 | [`run_playbook_yaml`](tools.md#run_playbook_yaml) | Compile, publish, run and read back a playbook from its YAML in one call. ([how it works](../tool-guides/run_playbook_yaml.md)) | write |
 | [`setup_connector`](tools.md#setup_connector) | Install, configure and healthcheck a connector; secrets are passed by reference, never as values. ([how it works](../tool-guides/setup_connector.md)) | write (destructive with some arguments) |
@@ -33,53 +32,40 @@ Direct reads and writes the workflows do not cover.
 | [`list_modules`](tools.md#list_modules) | List every module on the FortiSOAR appliance as {type[, label][, plural]} (label/plural shown only when they differ from type). | read |
 | [`list_roles`](tools.md#list_roles) | List the box's roles (name, description). | read |
 | [`describe_module`](tools.md#describe_module) | Describe one module's fields: name, title, type, required-ness, and the picklist a field binds to. | read |
-| [`get_record`](tools.md#get_record) | Fetch a single record by reference. | read |
-| [`search_records`](tools.md#search_records) | Free-text search a module. | read |
-| [`find_records`](tools.md#find_records) | Query a module with a terse predicate instead of filter JSON: where="status=Open and severity=High". | read |
-| [`bulk_update_records`](tools.md#bulk_update_records) | Update MANY records in one call, instead of one update_record per record. | write |
+| [`get_record`](tools.md#get_record) | One record by reference; to query or search a module use find_records. | read |
+| [`find_records`](tools.md#find_records) | Query, count, group or free-text search records in a module; one record by reference is get_record. | read |
+| [`bulk_update_records`](tools.md#bulk_update_records) | Many records in one call; for one record use update_record. | write |
 | [`create_record`](tools.md#create_record) | Create a record in a module. | write |
-| [`update_record`](tools.md#update_record) | Update an existing record by reference. | write |
+| [`update_record`](tools.md#update_record) | One record by reference; for many records matching a condition use bulk_update_records. | write |
 | [`delete_record`](tools.md#delete_record) | Delete a single record by reference. | destructive |
 | [`list_related_records`](tools.md#list_related_records) | List the records related to a record through a relationship field (e.g. | read |
 | [`link_records`](tools.md#link_records) | Relate one or more records to a record through its relationship field (e.g. | write |
-| [`unlink_records`](tools.md#unlink_records) | Remove one or more related records from a record's relationship field. | write |
 | [`add_comment`](tools.md#add_comment) | Add a comment to a record -- the analyst annotation trail. | write |
 | [`search_content_hub`](tools.md#search_content_hub) | Find connectors the box's Content Hub offers, installed or not, with the version each would install. | read |
-| [`list_connectors`](tools.md#list_connectors) | List installed + configured connectors with their versions and configurations. | read |
+| [`list_connectors`](tools.md#list_connectors) | Which connectors are installed and configured (health=true: reachable); for one connector's actions use list_connector_operations. | read |
 | [`healthcheck_connector`](tools.md#healthcheck_connector) | Live-check whether a connector configuration is reachable. | read |
-| [`republish_connector`](tools.md#republish_connector) | Recycle the integrations workers onto a connector's installed code. | write |
-| [`run_connector_operation`](tools.md#run_connector_operation) | Execute one connector operation. | write |
+| [`run_connector_operation`](tools.md#run_connector_operation) | Runs any connector action, writes included (tell the user first); for a read use lookup_connector_operation. | write |
 | [`render_jinja`](tools.md#render_jinja) | Try a playbook Jinja expression on real data before you put it in a step. | read |
 | [`find_pyfsr_method`](tools.md#find_pyfsr_method) | Find the pyfsr method for a FortiSOAR task in plain words (e.g. | read |
-| [`lookup_connector_operation`](tools.md#lookup_connector_operation) | Run one READ-ONLY connector lookup (an enrichment or query operation such as get_reputation_ip or search_events). | read |
+| [`lookup_connector_operation`](tools.md#lookup_connector_operation) | Runs a READ-ONLY connector action without approval; a write goes through run_connector_operation. | read |
 | [`list_agent_sessions`](tools.md#list_agent_sessions) | List recent FortiAI Agentic Assistant chat sessions (session_id, title, entries, timestamps), newest first. | read |
-| [`get_agent_session`](tools.md#get_agent_session) | Fetch a full FortiAI Agentic Assistant chat transcript by session_id. | read |
-| [`list_playbook_runs`](tools.md#list_playbook_runs) | List recent playbook runs (live + historical, newest first). | read |
-| [`get_playbook_run`](tools.md#get_playbook_run) | Fetch one playbook run by its pk (the trailing id of a run's @id). | read |
-| [`run_fortiai_investigation`](tools.md#run_fortiai_investigation) | Trigger FortiSOAR's native FortiAI agentic investigation of an alert (normalize → hypothesize → plan → gather evidence over MCP → verdict). | write |
+| [`list_playbook_runs`](tools.md#list_playbook_runs) | Runs (history); for the playbooks themselves use list_playbooks. | read |
+| [`get_playbook_run`](tools.md#get_playbook_run) | One run's status and step results; for the playbook's definition use get_playbook_yaml. | read |
+| [`run_fortiai_investigation`](tools.md#run_fortiai_investigation) | Starts FortiSOAR's built-in AI investigation; for this toolkit's evidence gathering use investigate_alert. | write |
 | [`get_investigation_result`](tools.md#get_investigation_result) | Fetch the status and result/verdict of a FortiAI investigation by the investigation_task_id run_fortiai_investigation returned (not any other job id). | read |
 | [`list_ai_config`](tools.md#list_ai_config) | Report the FortiAI configuration: whether AI features are enabled, the configured LLM reasoning profiles, and the registered MCP servers the agents... | read |
-| [`list_registered_mcp_tools`](tools.md#list_registered_mcp_tools) | List the tools an MCP server registered in FortiSOAR advertises, by opening a real MCP tools/list against it with the url and authentication stored... | read |
-| [`call_registered_mcp_tool`](tools.md#call_registered_mcp_tool) | Run one tool on an MCP server registered in FortiSOAR (external or built-in), resolving its url and authentication from the registration, so you... | write |
 | [`delete_module`](tools.md#delete_module) | Delete a module -- the only operation that actually removes one. | destructive |
-| [`get_execution_context`](tools.md#get_execution_context) | Cross-reference a playbook run against concurrent record changes. | read |
-| [`upsert_record`](tools.md#upsert_record) | Insert a record or update an existing one. | write |
-| [`schedule_playbook`](tools.md#schedule_playbook) | Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc). | write |
-| [`trigger_schedule_now`](tools.md#trigger_schedule_now) | Fire a scheduled task immediately, out-of-band of its cron. | write |
-| [`delete_schedule`](tools.md#delete_schedule) | Delete a scheduled periodic task entirely by name. | destructive |
+| [`schedule_playbook`](tools.md#schedule_playbook) | Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc). | write (destructive with some arguments) |
 | [`plan_use_case`](tools.md#plan_use_case) | Classify a free-text operational use case to a FortiSOAR archetype and fill its parameter slots. | read |
-| [`whoami`](tools.md#whoami) | Identify the calling user and appliance: loginid, email, person/user UUIDs, the base URL this server targets, and the FortiSOAR version. | read |
 | [`create_user`](tools.md#create_user) | Idempotently create a FortiSOAR user (looked up by email; an existing user is returned unchanged with created=false). | write |
-| [`list_connector_operations`](tools.md#list_connector_operations) | List a connector's operations LIVE from the appliance: operation name, title, description, and each parameter's name/type/required. | read |
-| [`install_connector`](tools.md#install_connector) | Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) or a local .tgz bundle (path wins when both are... | write (destructive with some arguments) |
-| [`list_playbooks`](tools.md#list_playbooks) | List the box's playbook collections, or the playbooks in one collection or whose name contains some words (name, collection, is_active). | read |
-| [`get_playbook_yaml`](tools.md#get_playbook_yaml) | Read a published playbook back as editable YAML, by name -- including one built or changed in the FortiSOAR designer. | read |
-| [`compile_playbook_yaml`](tools.md#compile_playbook_yaml) | Check a playbook's YAML OFFLINE (no appliance I/O): compile fsr_playbooks-format YAML to FortiSOAR JSON AND run the grounded checks (whether each... | read |
+| [`list_connector_operations`](tools.md#list_connector_operations) | One connector's actions and their parameters; to run a read action use lookup_connector_operation, a write run_connector_operation. | read |
+| [`install_connector`](tools.md#install_connector) | Puts a connector's code on the box; to save its settings and healthcheck it use setup_connector. | write (destructive with some arguments) |
+| [`list_playbooks`](tools.md#list_playbooks) | Playbook definitions and collections; for runs use list_playbook_runs. | read |
+| [`get_playbook_yaml`](tools.md#get_playbook_yaml) | A playbook's definition as YAML; for what a run did use get_playbook_run. | read |
+| [`compile_playbook_yaml`](tools.md#compile_playbook_yaml) | Check a playbook's YAML OFFLINE (no appliance I/O): compile fsr_playbooks-format YAML to FortiSOAR JSON AND run the grounded checks (whether each... ([how it works](../tool-guides/compile_playbook_yaml.md)) | read |
 | [`delete_playbook_collection`](tools.md#delete_playbook_collection) | Delete a playbook collection and every playbook in it, by exact name or uuid. | destructive |
 | [`publish_playbook`](tools.md#publish_playbook) | Compile playbook YAML and deploy it to the appliance as a named, visible collection (create-or-update in place, uuid-ownership pre-flight). | write |
 | [`playbook_yaml_reference`](tools.md#playbook_yaml_reference) | The playbook YAML authoring reference: top-level shape, step types, universal step keys, variables and Jinja, routing, looping, and each step type... | read |
-| [`find_recipe`](tools.md#find_recipe) | Find a canonical playbook PATTERN to start from before you author. | read |
-| [`get_step_type`](tools.md#get_step_type) | The YAML shape of ONE step type: its accepted keys, with examples. | read |
 | [`find_widgets`](tools.md#find_widgets) | Search for an existing widget before building one. | read |
 | [`scaffold_widget`](tools.md#scaffold_widget) | Start a new widget: writes a working, lint-clean single-module count widget into an empty directory (info.json, view and edit controllers and... | write |
 | [`lint_widget`](tools.md#lint_widget) | Check a widget before it is installed: a widget folder (or the repo holding widget/) or a packaged .tgz. | read |
@@ -95,11 +81,10 @@ Direct reads and writes the workflows do not cover.
 | [`update_dashboard`](tools.md#update_dashboard) | Change a dashboard or report by actions applied to the stored record, so nothing it holds is lost: rename {name}; add_row {columns, index?}... | write |
 | [`delete_dashboard`](tools.md#delete_dashboard) | Permanently delete a dashboard or report by name or uuid. | destructive |
 | [`update_view_layout`](tools.md#update_view_layout) | Change the layout of a module's detail or list template (the page an analyst sees for a record) by the same actions as update_dashboard (no rename)... | write |
-| [`run_playbook`](tools.md#run_playbook) | Run an already-published playbook by name, and return its run pk and status. | write |
+| [`run_playbook`](tools.md#run_playbook) | Runs a playbook already published on the box, by name; to run YAML you just wrote use run_playbook_yaml. | write |
 | [`list_pending_inputs`](tools.md#list_pending_inputs) | List the playbook inputs and approvals waiting for a person (manual input and approval steps), with the run, the input id, the assignee and the... | read |
 | [`terminate_playbook_run`](tools.md#terminate_playbook_run) | Cancel a playbook run that is awaiting a person (or running) and will never resume, for example one whose playbook was deleted. | destructive |
 | [`answer_input`](tools.md#answer_input) | Answer a waiting manual input or approval by its input id and an option (its label or its index), which resumes the playbook. | write |
-| [`soarshelf_login`](tools.md#soarshelf_login) | Sign in to soarshelf, the community site, once, so share_to_soarshelf can upload without gh. | write |
 | [`picklists`](tools.md#picklists) | Picklists on the box. | read |
 | [`record_timeline`](tools.md#record_timeline) | A record's trail in one tool. | read |
 
@@ -109,8 +94,6 @@ Low-level tools a workflow usually does for you.
 
 | Tool | What it does | Tier |
 |---|---|---|
-| [`validate_connector`](tools.md#validate_connector) | [low-level building block] Run the domain static gates on a connector DIRECTORY (no box): info.json shape, dispatch coverage, imports, class... | read |
-| [`scan_connector_code`](tools.md#scan_connector_code) | [low-level building block] Scan a connector's operations.py for security and robustness problems (missing error handling, disabled TLS verification... | read |
 | [`scaffold_connector`](tools.md#scaffold_connector) | Start a new connector: write a gate-clean ConnectorsV2 skeleton to an empty directory (safe request helper, dispatch, health check) via pyfsr. | write |
 
 ## Optional group: appliance

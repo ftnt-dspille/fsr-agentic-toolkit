@@ -29,7 +29,7 @@ cannot tell you.
    configured and healthy in one call (survey_box warmed the health). Missing or failing: follow `connector-secrets` (references only).
    **No connector exists for the product** (any non-Fortinet product, or one we have not built):
    use `generic-http` for its API or `ssh-v2` for a shell. See `no-connector.md` in `playbook-authoring`. Do not report the use case as impossible.
-5. **Playbook.** Follow `playbook-authoring`: `build_playbook(goal, yaml_text, modules)` until
+5. **Playbook.** Follow `playbook-authoring`: `compile_playbook_yaml(goal, yaml_text, modules)` until
    it is ready, then `publish_playbook`. Use `overwrite_changed=true` only when the user agrees
    to discard UI edits the YAML lacks.
 6. **Prove, both ways.** An on-create trigger fires for a record that is created, not one that is
@@ -49,7 +49,7 @@ cannot tell you.
 - Playbook run `failed` or `partial`: use `debug-and-repair`. Do not call the use case done.
 - A connector needs a credential the user has not set: stop at that step and say which
   reference to set. Do not invent a mock to get past it and call it working.
-- Scheduling: `schedule_playbook` only with the user's cadence. `trigger_schedule_now` only when the
+- Scheduling: `schedule_playbook` only with the user's cadence. `schedule_playbook(action="run_now")` only when the
   user allows a manual run.
 - Anything that changes data beyond the use case (bulk updates, containment, deletes): ask first,
   with the exact change.

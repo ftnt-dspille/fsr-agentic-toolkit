@@ -3,13 +3,13 @@
 
 # Tools, in full
 
-Every tool the MCP server can serve: 90 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see [Tools at a glance](tools-at-a-glance.md).
+Every tool the MCP server can serve: 73 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see [Tools at a glance](tools-at-a-glance.md).
 
 | Section | Tools |
 |---|---|
-| [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `set_playbook_log_config`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_playbook`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
-| [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `list_playbooks`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
-| [Building blocks](#building-blocks) | `validate_connector`, `scan_connector_code`, `scaffold_connector` |
+| [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `set_playbook_log_config`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
+| [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `delete_module`, `schedule_playbook`, `plan_use_case`, `create_user`, `list_connector_operations`, `install_connector`, `list_playbooks`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `picklists`, `record_timeline` |
+| [Building blocks](#building-blocks) | `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
 
 ## Workflows
@@ -18,10 +18,10 @@ Whole jobs, end to end, with evidence. An agent should reach for these first.
 
 ### `debug_playbook_run`
 
-**read** · former names: `debug_run`, `diagnose_playbook_run`, `diagnose_run`, `diagnose_trigger`, `diagnose_schedule`, `schedule_audit`
+**read**
 
 
-Explain why a playbook did or did not do what it should, with evidence, in one call. Give a playbook name (its latest failed run, else its latest run) or a run pk, and it reads that run: the failing step and its error, any step argument that does not render against the run's own vars (the likely root cause), and definition_vs_run (which defined steps ran, did not run or failed). When no run has started since the record, it also checks the trigger (record=<uuid> with module: why the record trigger did not fire); a schedule (schedule=<name>) is audited: enabled, its target still exists, and whether beat fired it. Each check's evidence is under data. yaml_text re-renders the Jinja; pass the result id to repair_playbook.
+Explain why a playbook did or did not do what it should, with evidence, in one call. Give a playbook name (its latest failed run, else its latest run) or a run pk, and it reads that run: the failing step and its error, any step argument that does not render against the run's own vars (the likely root cause), and definition_vs_run (which defined steps ran, did not run or failed). When no run has started since the record, it also checks the trigger (record=<uuid> with module: why the record trigger did not fire); a schedule (schedule=<name>) is audited: enabled, its target still exists, and whether beat fired it. Each check's evidence is under data. yaml_text re-renders the Jinja; pass the result id to repair_playbook. run_pk alone shows what other playbooks or people changed the same records while that run ran.
 
 
 [How `debug_playbook_run` works, in detail](../tool-guides/debug_playbook_run.md)
@@ -38,11 +38,13 @@ Explain why a playbook did or did not do what it should, with evidence, in one c
 | `run_limit` | integer | Schedule audit: recent runs to include (default 10). |
 | `wait_for_fire` | boolean | Schedule audit: poll until it has fired (or timeout). |
 | `timeout` | integer | Seconds for wait_for_fire (default 360). |
+| `run_pk` | string | A run pk: show what other playbooks or people changed the same records while that run ran (why it saw an unexpected state). |
+| `window_seconds` | integer | (with run_pk) Buffer in seconds added before and after the run window (default 60). |
 
 
 ### `verify_write`
 
-**read** · former names: `verify_effect`
+**read**
 
 
 Read the box back after a write and report what actually changed. Name a record (module + uuid) and the field values the write should have set; any mismatch makes the result partial, naming the field. Use after create_record / update_record / a run.
@@ -61,7 +63,7 @@ Read the box back after a write and report what actually changed. Name a record 
 
 ### `survey_box`
 
-**read** · former names: `orient`
+**read**
 
 
 What this box has for a goal, in one call: each named module's real field names and picklist values, whether the caller can read it (and if not, which break: unpublished, role or team, with the fix), and the configured connectors matching the goal.
@@ -98,7 +100,7 @@ Set the box's playbook log level so failed runs keep their step errors. With not
 
 ### `provision_module`
 
-**write (destructive with some arguments)** · former names: `create_module`, `publish_module_changes`, `publish`
+**write (destructive with some arguments)**
 
 
 Create a usable custom module in ONE call. Do NOT hand-roll a create + publish + create_record + a role grant -- this does all of it and proves it: create, publish (only when nothing else is staged; a publish already in flight is waited out and reported, so you never sleep or poll), grant the role(s) (a role that already has the access is left alone, so a re-run finishes what an interrupted call missed), then verify the caller can read and create there. A field whose picklist name does not exist is refused before anything is written (or pass picklists={name: [values]} to create it). check_only=true writes nothing and names the break (unpublished, role, team) and the fix. stage_only=true only stages the schema (no publish, no grant). publish_only=true commits ALL staged schema changes appliance-wide (every staged change ships at once, staged deletes included): say exactly what will ship before calling it.
@@ -131,7 +133,7 @@ Create a usable custom module in ONE call. Do NOT hand-roll a create + publish +
 **write**
 
 
-Share one item from a FortiSOAR box to soarshelf, the public community site, in one call. type is playbook (a playbook collection), solution-pack, connector or widget. Give the item by name (or uuid) on the box (the call's box; with several boxes, pass instance as for any tool), or by path to a local export or connector/widget source folder. It pre-checks the item with soarshelf's own pipeline (the scrub for hosts, credentials and dates, the official-copy and provenance checks, the meta rules and the trust tier) and reports every finding with its evidence. A REJECT stops it. dry_run=true (the default) stops after the pre-check and shows the pull request it would open. dry_run=false opens that pull request from the user's GitHub fork (gh must be signed in); without gh it writes a zip with the cleaned item and the upload steps (the site's upload page needs a GitHub sign-in in the browser). rights_confirmed=true is required: the user must confirm they may share the item. test=true imports and runs the item on the box first (playbooks and packs) and records the result in the item. Nothing is pushed to soarshelf's main.
+Share one item from a FortiSOAR box to soarshelf, the public community site, in one call. type is playbook (a playbook collection), solution-pack, connector or widget. Give the item by name (or uuid) on the box (the call's box; with several boxes, pass instance as for any tool), or by path to a local export or connector/widget source folder. It pre-checks the item with soarshelf's own pipeline (the scrub for hosts, credentials and dates, the official-copy and provenance checks, the meta rules and the trust tier) and reports every finding with its evidence. A REJECT stops it. dry_run=true (the default) stops after the pre-check and shows the pull request it would open. dry_run=false opens that pull request from the user's GitHub fork (gh must be signed in); without gh it writes a zip with the cleaned item and the upload steps (the site's upload page needs a GitHub sign-in in the browser). rights_confirmed=true is required: the user must confirm they may share the item. test=true imports and runs the item on the box first (playbooks and packs) and records the result in the item. Nothing is pushed to soarshelf's main. login="start" then login="finish" (with user_code) signs in to soarshelf once, when a share says it is not signed in.
 
 
 [How `share_to_soarshelf` works, in detail](../tool-guides/share_to_soarshelf.md)
@@ -139,7 +141,7 @@ Share one item from a FortiSOAR box to soarshelf, the public community site, in 
 
 | Argument | Type | Description |
 |---|---|---|
-| `type` (required) | `playbook` or `solution-pack` or `connector` or `widget` | playbook (a playbook collection) \| solution-pack \| connector \| widget. |
+| `type` | `playbook` or `solution-pack` or `connector` or `widget` | playbook (a playbook collection) \| solution-pack \| connector \| widget. |
 | `name` | string | The item's name on the box (a collection name, pack name, connector machine name, or widget name). |
 | `uuid` | string | The item's uuid on the box (a collection or widget). |
 | `path` | string | A local file (playbook .json, pack .zip, connector/widget .tgz) or, for a connector or widget, its source folder. Instead of name/uuid. |
@@ -159,6 +161,9 @@ Share one item from a FortiSOAR box to soarshelf, the public community site, in 
 | `output_dir` | string | Where the cleaned item and any zip are written (default under ~/.cache/fsr-agentic-toolkit/share-to-soarshelf). |
 | `solution_packs` | array of object | Official Content Hub solution packs the item calls into, written as meta.yaml solution_packs. soarshelf covers a reference to one of their playbooks and asks users to install the pack first. |
 | `official_forks` | array of object | Playbooks that deliberately copy an official playbook, written as meta.yaml official_fork. Each excuses that playbook from the 'Matches an official playbook' REJECT; soarshelf shows the reason. Maintainers use this. |
+| `login` | `start` or `finish` or `status` or `logout` | Sign in to soarshelf once (start, then finish with user_code) instead of sharing. |
+| `user_code` | string | (with login) The code start returned (finish). |
+| `wait_s` | number | (with login) How long finish may wait for the approval (default 110). |
 
 
 ### `repair_playbook`
@@ -183,7 +188,7 @@ Fix a playbook from a debug_playbook_run diagnosis: pass the debug_playbook_run 
 **read**
 
 
-Gather an alert's evidence: read the record, pull its indicators, and list the connector lookups configured here and the registered MCP tools that fit each indicator (as next calls, with gaps named). It does not judge. For FortiSOAR's own native AI investigation use run_fortiai_investigation.
+This toolkit's own evidence gathering for an alert (indicators and the lookups to run); for FortiSOAR's built-in AI investigation use run_fortiai_investigation. Gather an alert's evidence: read the record, pull its indicators, and list the connector lookups configured here and the registered MCP tools that fit each indicator (as next calls, with gaps named). It does not judge. For FortiSOAR's own native AI investigation use run_fortiai_investigation.
 
 
 [How `investigate_alert` works, in detail](../tool-guides/investigate_alert.md)
@@ -194,30 +199,12 @@ Gather an alert's evidence: read the record, pull its indicators, and list the c
 | `iri` (required) | string | The alert IRI, /api/3/alerts/<uuid>. |
 
 
-### `build_playbook`
-
-**read**
-
-
-Orient on the modules a playbook touches, then check the playbook YAML with verify_playbook and hand back the next calls (publish, then verify_write on a test record). Without yaml_text it returns the facts to write the playbook from.
-
-
-[How `build_playbook` works, in detail](../tool-guides/build_playbook.md)
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `goal` (required) | string |  |
-| `yaml_text` | string |  |
-| `modules` | array of string |  |
-
-
 ### `build_connector`
 
 **read**
 
 
-Statically validate a FortiSOAR connector directory and say what to fix next. Reads the folder only: it runs the domain gates (info.json shape, dispatch coverage, imports, class structure, code safety/robustness) and returns each blocking issue plus the next call; re-run it after each edit. For a new connector, call scaffold_connector first (it writes the skeleton), then this. To deploy, call install_connector(path=<this directory>): it packs the folder and installs it. Then setup_connector, because an installed connector without a configuration cannot healthcheck or run. Needs no box until deploy.
+Statically validate a FortiSOAR connector directory and say what to fix next. Reads the folder only: it runs the domain gates (info.json shape, dispatch coverage, imports, class structure, code safety/robustness) and returns each blocking issue plus the next call; re-run it after each edit. For a new connector, call scaffold_connector first (it writes the skeleton), then this. To deploy, call install_connector(path=<this directory>): it packs the folder and installs it. Then setup_connector, because an installed connector without a configuration cannot healthcheck or run. Needs no box until deploy. only="gates" or only="scan" runs one check alone.
 
 
 [How `build_connector` works, in detail](../tool-guides/build_connector.md)
@@ -226,6 +213,7 @@ Statically validate a FortiSOAR connector directory and say what to fix next. Re
 | Argument | Type | Description |
 |---|---|---|
 | `directory` (required) | string | Connector directory to check. |
+| `only` | `gates` or `scan` | Run one check alone: gates (info.json shape, ...) or scan (operations.py security). |
 
 
 ### `run_playbook_yaml`
@@ -233,7 +221,7 @@ Statically validate a FortiSOAR connector directory and say what to fix next. Re
 **write**
 
 
-Run a playbook from its YAML in ONE call: compile + grounded gate, publish, trigger, wait, and read back every step's result. Do NOT chain compile_playbook_yaml, publish_playbook, schedule_playbook, trigger_schedule_now and get_playbook_run(wait=true) by hand. A failed gate deploys nothing; a failed run comes back with its diagnosis (debug_playbook_run) attached. cleanup=true deletes the collection and playbooks THIS call created (never ones that already existed), for throwaway probes. For a playbook with a manual_input/approval gate pass answers={<prompt title or variable>: <value>}; for a record-scoped trigger pass record_uuid + module.
+Publishes YAML and runs it in one call; for a playbook already on the box use run_playbook. Run a playbook from its YAML in ONE call: compile + grounded gate, publish, trigger, wait, and read back every step's result. Do NOT chain compile_playbook_yaml, publish_playbook, schedule_playbook(action="run_now") and get_playbook_run(wait=true) by hand. A failed gate deploys nothing; a failed run comes back with its diagnosis (debug_playbook_run) attached. cleanup=true deletes the collection and playbooks THIS call created (never ones that already existed), for throwaway probes. For a playbook with a manual_input/approval gate pass answers={<prompt title or variable>: <value>}; for a record-scoped trigger pass record_uuid + module.
 
 
 [How `run_playbook_yaml` works, in detail](../tool-guides/run_playbook_yaml.md)
@@ -255,7 +243,7 @@ Run a playbook from its YAML in ONE call: compile + grounded gate, publish, trig
 
 ### `setup_connector`
 
-**write (destructive with some arguments)** · former names: `create_connector_configuration`, `update_connector_configuration`, `upsert_connector_configuration`, `validate_connector_config`, `get_default_connector_config`, `default_connector_config`, `set_default_connector_config`
+**write (destructive with some arguments)**
 
 
 Configure a connector in ONE call: (install it), save a named configuration, and healthcheck it. SECRETS NEVER GO THROUGH YOU: put plain values (server URL, port, verify_ssl) in `fields`, and for each password/API-key field give a REFERENCE in `secrets`, e.g. secrets={'api_key': {'env': 'FSR_SECRET_VIRUSTOTAL__API_KEY'}}. The operator sets that variable where the MCP server runs; this tool reads it and sends it straight to FortiSOAR. A literal value for a secret field is refused. Only variables named FSR_SECRET_<CONNECTOR>__* resolve, and only for that connector; {'file': '<connector>/<name>'} reads a file inside $FSR_SECRETS_DIR. The result names where each secret came from and never contains it. delete=true removes the named configuration and its credentials instead; the connector stays installed. check_only=true validates the fields and resolves the references without writing. install=true installs from Content Hub when the connector is missing (it runs third-party code on the box, so say so first). A configuration with the same config_name is overwritten, and the result says so (exist_ok=false refuses instead). config_id updates that configuration in place. get_default=true returns the connector's default configuration (the template to edit before saving). default_only=true makes an existing configuration (config_id or config_name) the default and changes nothing else.
@@ -332,7 +320,7 @@ Describe one module's fields: name, title, type, required-ness, and the picklist
 **read**
 
 
-Fetch a single record by reference. module may be omitted when ref is a full IRI (/api/3/<module>/<uuid>). Pass summary=true or fields=[...] to keep the result small. A record that no longer exists returns a NotFound error: to prove a record is gone, use find_records and read its total (0 means gone), not get_record.
+One record by reference; to query or search a module use find_records. Fetch a single record by reference. module may be omitted when ref is a full IRI (/api/3/<module>/<uuid>). Pass summary=true or fields=[...] to keep the result small. A record that no longer exists returns a NotFound error: to prove a record is gone, use find_records and read its total (0 means gone), not get_record.
 
 
 | Argument | Type | Description |
@@ -343,29 +331,12 @@ Fetch a single record by reference. module may be omitted when ref is a full IRI
 | `summary` | boolean | Return a compact identity + triage summary instead of the full record(s). |
 
 
-### `search_records`
+### `find_records`
 
 **read**
 
 
-Free-text search a module. Returns a compact identity+triage summary of each record by default (summary=true); pass summary=false for full records, or fields=[...] to pick exact keys. match_count is the number of matches (same as total). The output does not repeat the search term; search.strategy says what ran (index, or index+field_match when the index missed). To prove a record is ABSENT, use find_records with count_only=true (or match_count/total == 0 here) on an exact predicate, never a substring check on this JSON.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `module` (required) | string | Module type, e.g. 'alerts' or 'incidents'. Use list_modules to discover. |
-| `term` | string | Free-text search term. |
-| `limit` | integer | Maximum number of records to return. |
-| `fields` | array of string | Return only these fields (the record's @id/uuid are always kept). |
-| `summary` | boolean | Return a compact identity + triage summary instead of the full record(s). |
-
-
-### `find_records`
-
-**read** · former names: `query_records`, `count_records`, `count_by`, `find_duplicates`
-
-
-Query a module with a terse predicate instead of filter JSON: where="status=Open and severity=High". Operators: = != > >= < <= , ~ for contains (name~"Agent Lab"), and 'in' for a set (status in Open,Investigating). Combine clauses with 'and' OR 'or' (not both). Quote values with spaces. The tool owns the FortiSOAR quirks for you -- contains adds SQL wildcards, and a picklist field (like status/severity) is matched by its display value -- so you never write operator JSON or .itemValue. Empty where lists the module. Returns a compact summary per record (summary=true default; fields=[...] for exact keys). Sort with sort="createDate desc". The same call answers the counting questions: count_only=true returns just the count; group_by=<field> returns the counts per value (a picklist by its value; top=N keeps the largest N); group_by=<key field> with duplicates_only=true lists the key values held by more than one record (min_count, default 2) with their record uuids. filters=[{field, operator, value}] (+ logic) is the JSON form for a condition the terse predicate cannot say. To prove a record is absent or gone, use count_only=true with an exact predicate (e.g. where="uuid=<uuid>" or name="<exact name>") and check count == 0; the count response puts the predicate under query and never a substring check on the JSON.
+Query, count, group or free-text search records in a module; one record by reference is get_record. Query a module with a terse predicate instead of filter JSON: where="status=Open and severity=High". Operators: = != > >= < <= , ~ for contains (name~"Agent Lab"), and 'in' for a set (status in Open,Investigating). Combine clauses with 'and' OR 'or' (not both). Quote values with spaces. The tool owns the FortiSOAR quirks for you -- contains adds SQL wildcards, and a picklist field (like status/severity) is matched by its display value -- so you never write operator JSON or .itemValue. Empty where lists the module. Returns a compact summary per record (summary=true default; fields=[...] for exact keys). Sort with sort="createDate desc". The same call answers the counting questions: count_only=true returns just the count; group_by=<field> returns the counts per value (a picklist by its value; top=N keeps the largest N); group_by=<key field> with duplicates_only=true lists the key values held by more than one record (min_count, default 2) with their record uuids. filters=[{field, operator, value}] (+ logic) is the JSON form for a condition the terse predicate cannot say. To prove a record is absent or gone, use count_only=true with an exact predicate (e.g. where="uuid=<uuid>" or name="<exact name>") and check count == 0; the count response puts the predicate under query and never a substring check on the JSON. text="<words>" searches the module's text fields (free text) instead of where.
 
 
 | Argument | Type | Description |
@@ -384,6 +355,7 @@ Query a module with a terse predicate instead of filter JSON: where="status=Open
 | `top` | integer | With group_by: keep only the largest N groups. |
 | `duplicates_only` | boolean | With group_by: only the key values held by more than one record. |
 | `min_count` | integer | With duplicates_only: the fewest records a key value needs (default 2). |
+| `text` | string | Free-text search across the module's text fields instead of where. |
 
 
 ### `bulk_update_records`
@@ -391,7 +363,7 @@ Query a module with a terse predicate instead of filter JSON: where="status=Open
 **write**
 
 
-Update MANY records in one call, instead of one update_record per record. Two forms: (1) where=<predicate> + set={fields} updates every matching record -- e.g. where="status=Open and source='Agent Lab'", set={status:'Investigating'}; (2) records=[...] updates an explicit list, each row carrying its uuid plus the fields to change. Rows are matched by uuid and never created: a row with no uuid is refused. Friendly picklist values (e.g. 'Investigating') resolve automatically. More matches than 'limit' is refused with the true count, never a silent subset. dry_run=true previews the count and a sample without writing. Returns {ok, matched, updated, failed}.
+Many records in one call; for one record use update_record. Update MANY records in one call, instead of one update_record per record. Two forms: (1) where=<predicate> + set={fields} updates every matching record -- e.g. where="status=Open and source='Agent Lab'", set={status:'Investigating'}; (2) records=[...] updates an explicit list, each row carrying its uuid plus the fields to change. Rows are matched by uuid and never created: a row with no uuid is refused. Friendly picklist values (e.g. 'Investigating') resolve automatically. More matches than 'limit' is refused with the true count, never a silent subset. dry_run=true previews the count and a sample without writing. Returns {ok, matched, updated, failed}.
 
 
 | Argument | Type | Description |
@@ -412,7 +384,7 @@ Update MANY records in one call, instead of one update_record per record. Two fo
 **write**
 
 
-Create a record in a module. data is a field->value mapping; friendly picklist values (e.g. 'High') map to IRIs automatically -- set resolve_picklists=false to skip.
+Create a record in a module. data is a field->value mapping; friendly picklist values (e.g. 'High') map to IRIs automatically -- set resolve_picklists=false to skip. upsert=true updates the matching record (by key, else the natural key) instead of adding a duplicate; on_conflict="keep" returns it unchanged.
 
 
 | Argument | Type | Description |
@@ -421,6 +393,9 @@ Create a record in a module. data is a field->value mapping; friendly picklist v
 | `data` (required) | object | Field -> value mapping for the new record. |
 | `resolve_picklists` | boolean | Map friendly picklist values to IRIs before sending (default true; set false to skip). |
 | `strict_picklists` | boolean | Raise pre-flight on a friendly value that doesn't resolve (typo, wrong casing) -- returns field, bad value, and valid options instead of an opaque box 400. Default true. |
+| `upsert` | boolean | Update the record that matches (by key, else the module's natural key) instead of creating a second one. |
+| `key` | any | (with upsert) Field name(s) to match an existing record on (default: natural key). |
+| `on_conflict` | `update` or `keep` | (with upsert) update (default): update the match. keep: return the match, or create it. |
 
 
 ### `update_record`
@@ -428,7 +403,7 @@ Create a record in a module. data is a field->value mapping; friendly picklist v
 **write**
 
 
-Update an existing record by reference. data carries the fields to change.
+One record by reference; for many records matching a condition use bulk_update_records. Update an existing record by reference. data carries the fields to change.
 
 
 | Argument | Type | Description |
@@ -478,7 +453,7 @@ List the records related to a record through a relationship field (e.g. an alert
 **write**
 
 
-Relate one or more records to a record through its relationship field (e.g. link indicators or assets onto an alert). related is a uuid (with related_module to qualify it), a 'module:uuid', an IRI, or a list of those. Hides the __link wire shape and IRI plumbing. Use list_related_records to confirm.
+Relate one or more records to a record through its relationship field (e.g. link indicators or assets onto an alert). related is a uuid (with related_module to qualify it), a 'module:uuid', an IRI, or a list of those. Hides the __link wire shape and IRI plumbing. Use list_related_records to confirm. remove=true takes the related records off the field instead.
 
 
 | Argument | Type | Description |
@@ -488,23 +463,7 @@ Relate one or more records to a record through its relationship field (e.g. link
 | `field` (required) | string | Relationship field to add to, e.g. 'indicators', 'assets'. |
 | `related` (required) | string or array | Related record(s): uuid (needs related_module), 'module:uuid', IRI, or a list. |
 | `related_module` | string | Module of the related records, to qualify bare uuids (e.g. 'indicators'). |
-
-
-### `unlink_records`
-
-**write**
-
-
-Remove one or more related records from a record's relationship field. The inverse of link_records; the related records themselves are not deleted. Same related/related_module forms as link_records.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `module` (required) | string | Module type, e.g. 'alerts' or 'incidents'. Use list_modules to discover. |
-| `ref` (required) | string | Record reference: bare uuid, 'module:uuid' shorthand, or full /api/3/... IRI. |
-| `field` (required) | string | Relationship field to remove from. |
-| `related` (required) | string or array | Related record(s) to remove: uuid (needs related_module), 'module:uuid', IRI, or a list. |
-| `related_module` | string | Module of the related records, to qualify bare uuids. |
+| `remove` | boolean | Remove the related records from the field instead of adding them. |
 
 
 ### `add_comment`
@@ -541,7 +500,7 @@ Find connectors the box's Content Hub offers, installed or not, with the version
 **read**
 
 
-List installed + configured connectors with their versions and configurations. match="virus" keeps connectors whose name or label contains it; limit=N caps the list.
+Which connectors are installed and configured (health=true: reachable); for one connector's actions use list_connector_operations. List installed + configured connectors with their versions and configurations. match="virus" keeps connectors whose name or label contains it; limit=N caps the list.
 
 
 | Argument | Type | Description |
@@ -567,25 +526,12 @@ Live-check whether a connector configuration is reachable. The configuration che
 | `config` | string | Optional configuration UUID. |
 
 
-### `republish_connector`
-
-**write**
-
-
-Recycle the integrations workers onto a connector's installed code. Use after a same-version reinstall whose behavior did not change: the install writes the new files but the long-lived workers keep serving the previously imported module (the ghost-bytecode bug), so code edits silently do not take. Opens the installed connector in the Connector Studio dev workspace and publishes that twin back -- the supported, SSH-free recycle.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `connector` (required) | string | Connector name, e.g. 'virustotal'. |
-
-
 ### `run_connector_operation`
 
 **write**
 
 
-Execute one connector operation. Tell the user what will change before a write (block, isolate, create, update ...); a read-only lookup (get_, search_, lookup_, list_ ... with no write verb) needs no such step. An operation on an agent-bound configuration (or with agent=) runs on that agent through a temporary playbook, so its result is real, and the result names the agent and confirms the playbook was removed.
+Runs any connector action, writes included (tell the user first); for a read use lookup_connector_operation. Execute one connector operation. Tell the user what will change before a write (block, isolate, create, update ...); a read-only lookup (get_, search_, lookup_, list_ ... with no write verb) needs no such step. An operation on an agent-bound configuration (or with agent=) runs on that agent through a temporary playbook, so its result is real, and the result names the agent and confirms the playbook was removed.
 
 
 | Argument | Type | Description |
@@ -634,7 +580,7 @@ Find the pyfsr method for a FortiSOAR task in plain words (e.g. 'create an api k
 **read**
 
 
-Run one READ-ONLY connector lookup (an enrichment or query operation such as get_reputation_ip or search_events). Refuses any operation that changes something: use run_connector_operation for those. Use it for enrichment and correlation. A lookup on an agent-bound configuration (or with agent=) runs on that agent through a temporary playbook, and the result names the agent and confirms the cleanup.
+Runs a READ-ONLY connector action without approval; a write goes through run_connector_operation. Run one READ-ONLY connector lookup (an enrichment or query operation such as get_reputation_ip or search_events). Refuses any operation that changes something: use run_connector_operation for those. Use it for enrichment and correlation. A lookup on an agent-bound configuration (or with agent=) runs on that agent through a temporary playbook, and the result names the agent and confirms the cleanup.
 
 
 | Argument | Type | Description |
@@ -652,36 +598,22 @@ Run one READ-ONLY connector lookup (an enrichment or query operation such as get
 **read**
 
 
-List recent FortiAI Agentic Assistant chat sessions (session_id, title, entries, timestamps), newest first. Use get_agent_session to read a full transcript.
+List recent FortiAI Agentic Assistant chat sessions (session_id, title, entries, timestamps), newest first. session_id reads one session's full transcript.
 
 
 | Argument | Type | Description |
 |---|---|---|
 | `limit` | integer | Maximum number of records to return. |
 | `connector` | string | Override the assistant connector name (default 'connector-fsr-soc-assistant'; some boxes use 'fortinet-fsr-playbook-builder'). |
-
-
-### `get_agent_session`
-
-**read**
-
-
-Fetch a full FortiAI Agentic Assistant chat transcript by session_id. Returns the turn sequence including raw tool-call arguments and API response bodies -- the ground truth for what a create_record/update_record call actually sent and received.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `session_id` (required) | string | The chat session id to fetch. |
-| `limit` | integer | Maximum number of records to return. |
-| `connector` | string | Override the assistant connector name (default 'connector-fsr-soc-assistant'; some boxes use 'fortinet-fsr-playbook-builder'). |
+| `session_id` | string | Read that session's full transcript instead of listing sessions. |
 
 
 ### `list_playbook_runs`
 
-**read** · former names: `last_playbook_run`
+**read**
 
 
-List recent playbook runs (live + historical, newest first). Scope to one playbook by name or uuid; status=["failed"] keeps only those runs; compact=true returns id/name/status/times only (50 full runs are ~20k chars). The latest run is limit=1 (the first row).
+Runs (history); for the playbooks themselves use list_playbooks. List recent playbook runs (live + historical, newest first). Scope to one playbook by name or uuid; status=["failed"] keeps only those runs; compact=true returns id/name/status/times only (50 full runs are ~20k chars). The latest run is limit=1 (the first row).
 
 
 | Argument | Type | Description |
@@ -696,10 +628,10 @@ List recent playbook runs (live + historical, newest first). Scope to one playbo
 
 ### `get_playbook_run`
 
-**read** · former names: `wait_for_playbook_run`
+**read**
 
 
-Fetch one playbook run by its pk (the trailing id of a run's @id). wait=true blocks until the run reaches a terminal state: give run_pk to wait on that run, or playbook (name or playbook_uuid) to wait on that playbook's newest run, only one newer than since (ISO timestamp) when given; record=<ref> picks the run that record started. A run still running at the timeout is an error.
+One run's status and step results; for the playbook's definition use get_playbook_yaml. Fetch one playbook run by its pk (the trailing id of a run's @id). wait=true blocks until the run reaches a terminal state: give run_pk to wait on that run, or playbook (name or playbook_uuid) to wait on that playbook's newest run, only one newer than since (ISO timestamp) when given; record=<ref> picks the run that record started. A run still running at the timeout is an error.
 
 
 | Argument | Type | Description |
@@ -722,7 +654,7 @@ Fetch one playbook run by its pk (the trailing id of a run's @id). wait=true blo
 **write**
 
 
-Trigger FortiSOAR's native FortiAI agentic investigation of an alert (normalize → hypothesize → plan → gather evidence over MCP → verdict). Pass an alert reference; set wait=true to block for the final verdict, or wait=false to return a {task_id} to poll with get_investigation_result.
+Starts FortiSOAR's built-in AI investigation; for this toolkit's evidence gathering use investigate_alert. Read the verdict with get_investigation_result. Trigger FortiSOAR's native FortiAI agentic investigation of an alert (normalize → hypothesize → plan → gather evidence over MCP → verdict). Pass an alert reference; set wait=true to block for the final verdict, or wait=false to return a {task_id} to poll with get_investigation_result.
 
 
 | Argument | Type | Description |
@@ -755,36 +687,6 @@ Fetch the status and result/verdict of a FortiAI investigation by the investigat
 Report the FortiAI configuration: whether AI features are enabled, the configured LLM reasoning profiles, and the registered MCP servers the agents can call.
 
 
-### `list_registered_mcp_tools`
-
-**read**
-
-
-List the tools an MCP server registered in FortiSOAR advertises, by opening a real MCP tools/list against it with the url and authentication stored in its registration. Use list_ai_config to find the registered server names first.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `server` (required) | string | The registered MCP server name (as list_ai_config shows it) or uuid. |
-| `token` | string | Credential to use when the stored one is masked or rotated. Optional. |
-
-
-### `call_registered_mcp_tool`
-
-**write**
-
-
-Run one tool on an MCP server registered in FortiSOAR (external or built-in), resolving its url and authentication from the registration, so you reach the same server and credential FortiSOAR's own agents use. The tool's side effects are the remote server's: a tool its server marks readOnlyHint runs as is; tell the user the server and tool before any other. Call list_registered_mcp_tools first for names and schemas.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `server` (required) | string | The registered MCP server name (as list_ai_config shows it) or uuid. |
-| `tool` (required) | string | The tool name, from list_registered_mcp_tools. |
-| `arguments` | object | The tool's arguments, shaped by its input schema. |
-| `token` | string | Credential to use when the stored one is masked or rotated. Optional. |
-
-
 ### `delete_module`
 
 **destructive**
@@ -801,88 +703,31 @@ Delete a module -- the only operation that actually removes one. By default deta
 | `publish` | boolean | Publish the delete appliance-wide immediately (default true). |
 
 
-### `get_execution_context`
-
-**read** · former names: `execution_context`
-
-
-Cross-reference a playbook run against concurrent record changes. Answers 'why did this playbook see state X when I expected state Y?' by showing what other playbooks or manual actions changed the same record during (and just before) the run's time window. Returns a one-line summary plus concurrent_changes, concurrent_runs, and prior_changes.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `run_pk` (required) | string | Execution pk (from RunSummary.pk or list_playbook_runs). |
-| `window_seconds` | integer | Buffer in seconds added before and after the run window (default 60). |
-
-
-### `upsert_record`
-
-**write** · former names: `get_or_create_record`
-
-
-Insert a record or update an existing one. With key omitted, FortiSOAR matches by natural key; pass key (a field name) to match on that field. Friendly picklist values map to IRIs by default. on_conflict=keep makes it get-or-create: the matching record is returned as it is, or created when none matches ({record, created}; key then defaults to uuid and must be in data).
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `module` (required) | string | Module type, e.g. 'alerts' or 'incidents'. Use list_modules to discover. |
-| `data` (required) | object | Field -> value mapping for the record. |
-| `key` | any | Field name(s) to match an existing record on (default: natural key). |
-| `on_conflict` | `update` or `keep` | update (default): update the match. keep: return the match, or create it. |
-| `resolve_picklists` | boolean | Map friendly picklist values to IRIs before sending (default true). |
-| `strict_picklists` | boolean | Raise pre-flight on a friendly value that doesn't resolve (see create_record). Default true. |
-
-
 ### `schedule_playbook`
 
-**write**
+**write (destructive with some arguments)**
 
 
-Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc). Returns the created schedule with its server-generated id. The playbook fires asynchronously on the cron; use trigger_schedule_now to fire it immediately and get_playbook_run(wait=true) to track the resulting run. cron is 5-field: 'minute hour day_of_month month_of_year day_of_week' (e.g. '7 2 * * *' = 02:07 daily).
+Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc). Returns the created schedule with its server-generated id. The playbook fires asynchronously on the cron; action='run_now' fires it immediately and get_playbook_run(wait=true) to track the resulting run. cron is 5-field: 'minute hour day_of_month month_of_year day_of_week' (e.g. '7 2 * * *' = 02:07 daily). action="run_now" fires an existing schedule now (pair with get_playbook_run(wait=true)); action="delete" removes it.
 
 
 | Argument | Type | Description |
 |---|---|---|
-| `name` (required) | string | Schedule display name. |
+| `name` | string | Schedule display name. |
 | `playbook` | string | Playbook name. Scope to one playbook by its display name. |
 | `collection` | string | Collection name, to pick the playbook when its name is in more than one collection. |
 | `playbook_uuid` | string | Identify the playbook by UUID instead of name. |
-| `cron` (required) | string | 5-field cron: 'minute hour day_of_month month_of_year day_of_week'. |
+| `cron` | string | 5-field cron: 'minute hour day_of_month month_of_year day_of_week'. |
 | `timezone` | string | IANA timezone for the cron (default UTC). |
 | `enabled` | boolean | Create the task enabled (default true). |
 | `exit_if_running` | boolean | Skip a fire if the previous run is still active (default true). |
-
-
-### `trigger_schedule_now`
-
-**write**
-
-
-Fire a scheduled task immediately, out-of-band of its cron. The trigger is asynchronous; pair with get_playbook_run(wait=true) to track the resulting run. Identify the schedule by name (resolved to its id) or by task_id (the id from schedule_playbook).
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `name` | string | Schedule display name (resolved to its id). |
-| `task_id` | string | The schedule's id (Fernet token from schedule_playbook) instead of name. |
-
-
-### `delete_schedule`
-
-**destructive**
-
-
-Delete a scheduled periodic task entirely by name. Resolves the task's current id and DELETEs it. Use disable to merely pause a schedule; use this to remove one created for testing or no longer wanted.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `name` (required) | string | Schedule display name to delete. |
+| `action` | `create` or `run_now` or `delete` | create (default) a schedule; run_now fires an existing one; delete removes it. |
+| `task_id` | string | (with action='run_now') The schedule's id (Fernet token from schedule_playbook) instead of name. |
 
 
 ### `plan_use_case`
 
-**read** · former names: `map_use_case`
+**read**
 
 
 Classify a free-text operational use case to a FortiSOAR archetype and fill its parameter slots. Returns the matched archetype name, a confidence + rationale, the filled vs pending parameters, and notes. Use this as the entry point when standing up a new use case: then create the module from the archetype's module_schema, configure the manifest's connectors, and push a playbook from its skeleton. No appliance I/O -- reads the local archetype store only.
@@ -891,14 +736,6 @@ Classify a free-text operational use case to a FortiSOAR archetype and fill its 
 | Argument | Type | Description |
 |---|---|---|
 | `use_case` (required) | string | Free-text use case, e.g. 'compare FortiCloud assets vs ServiceNow CMDB, email a CSV on mismatches'. |
-
-
-### `whoami`
-
-**read**
-
-
-Identify the calling user and appliance: loginid, email, person/user UUIDs, the base URL this server targets, and the FortiSOAR version. Call this FIRST to verify the connection and credentials before doing anything else.
 
 
 ### `create_user`
@@ -926,7 +763,7 @@ Idempotently create a FortiSOAR user (looked up by email; an existing user is re
 **read**
 
 
-List a connector's operations LIVE from the appliance: operation name, title, description, and each parameter's name/type/required. Use after list_connectors to discover what a connector can do and what run_connector_operation expects in params. A big connector (FortiGate: ~47k chars) is cheaper filtered: match="block" keeps operations whose name, title or description contains it; names_only=true lists just operation and title; operation="create_address" returns one operation with every parameter, including the ones that only apply to a category (`when`).
+One connector's actions and their parameters; to run a read action use lookup_connector_operation, a write run_connector_operation. List a connector's operations LIVE from the appliance: operation name, title, description, and each parameter's name/type/required. Use after list_connectors to discover what a connector can do and what run_connector_operation expects in params. A big connector (FortiGate: ~47k chars) is cheaper filtered: match="block" keeps operations whose name, title or description contains it; names_only=true lists just operation and title; operation="create_address" returns one operation with every parameter, including the ones that only apply to a category (`when`).
 
 
 | Argument | Type | Description |
@@ -943,7 +780,7 @@ List a connector's operations LIVE from the appliance: operation name, title, de
 **write (destructive with some arguments)**
 
 
-Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) or a local .tgz bundle (path wins when both are given). Waits for the install job by default, then healthchecks. Configure it afterwards with setup_connector (get_default=true, then save). Returns installed_version: the version the box lists after the install, read back from the box.
+Puts a connector's code on the box; to save its settings and healthcheck it use setup_connector. Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) or a local .tgz bundle (path wins when both are given). Waits for the install job by default, then healthchecks. Configure it afterwards with setup_connector (get_default=true, then save). Returns installed_version: the version the box lists after the install, read back from the box. republish=true with name installs nothing: it recycles the workers onto the installed code (after a same-version reinstall whose new code does not run).
 
 
 | Argument | Type | Description |
@@ -955,6 +792,7 @@ Install a connector: by name from Content Hub, or by path to a connector folder 
 | `wait` | boolean | Block until the install job finishes (default true). |
 | `timeout` | number | Max seconds to wait (default 300). |
 | `on_existing_version` | `bump_patch` or `error` or `allow` | When the .tgz's version is already installed: 'bump_patch' (default) installs it as the next patch version, 'error' refuses, 'allow' reinstalls in place and recycles the box's workers (republish) so the new code runs. |
+| `republish` | boolean | Install nothing: recycle the workers onto the installed code of connector name (after a same-version reinstall). |
 
 
 ### `list_playbooks`
@@ -962,7 +800,7 @@ Install a connector: by name from Content Hub, or by path to a connector folder 
 **read**
 
 
-List the box's playbook collections, or the playbooks in one collection or whose name contains some words (name, collection, is_active). Use it to find a playbook's exact name before get_playbook_yaml, debug_playbook_run or run_playbook. No arguments lists the collections only.
+Playbook definitions and collections; for runs use list_playbook_runs. List the box's playbook collections, or the playbooks in one collection or whose name contains some words (name, collection, is_active). Use it to find a playbook's exact name before get_playbook_yaml, debug_playbook_run or run_playbook. No arguments lists the collections only.
 
 
 | Argument | Type | Description |
@@ -977,7 +815,7 @@ List the box's playbook collections, or the playbooks in one collection or whose
 **read**
 
 
-Read a published playbook back as editable YAML, by name -- including one built or changed in the FortiSOAR designer. Use it to fix or change an existing playbook: get its YAML, then repair_playbook (after debug_playbook_run) or edit it and publish_playbook. The YAML holds only that playbook, with its uuids, so publishing it updates it in place and leaves the collection's other playbooks alone. Also reports is_active (a playbook switched off never runs, even when its schedule fires).
+A playbook's definition as YAML; for what a run did use get_playbook_run. Read a published playbook back as editable YAML, by name -- including one built or changed in the FortiSOAR designer. Use it to fix or change an existing playbook: get its YAML, then repair_playbook (after debug_playbook_run) or edit it and publish_playbook. The YAML holds only that playbook, with its uuids, so publishing it updates it in place and leaves the collection's other playbooks alone. Also reports is_active (a playbook switched off never runs, even when its schedule fires).
 
 
 | Argument | Type | Description |
@@ -992,12 +830,17 @@ Read a published playbook back as editable YAML, by name -- including one built 
 **read**
 
 
-Check a playbook's YAML OFFLINE (no appliance I/O): compile fsr_playbooks-format YAML to FortiSOAR JSON AND run the grounded checks (whether each step-output reference resolves at run time, plus effects). Reports {ok, errors[], playbooks[], required_fixes[]}. ok is false if the structure is wrong OR a reference would render empty at run time. Run this before publish_playbook and fix every required_fix first. Requires the optional fsr_playbooks package (pip install 'pyfsr[playbooks]').
+Check a playbook's YAML OFFLINE (no appliance I/O): compile fsr_playbooks-format YAML to FortiSOAR JSON AND run the grounded checks (whether each step-output reference resolves at run time, plus effects). Reports {ok, errors[], playbooks[], required_fixes[]}. ok is false if the structure is wrong OR a reference would render empty at run time. Run this before publish_playbook and fix every required_fix first. Requires the optional fsr_playbooks package (pip install 'pyfsr[playbooks]'). goal (+ modules) also orients on the box: the modules' real fields and picklists the YAML must use.
+
+
+[How `compile_playbook_yaml` works, in detail](../tool-guides/compile_playbook_yaml.md)
 
 
 | Argument | Type | Description |
 |---|---|---|
-| `yaml_text` (required) | string | The playbook collection YAML source. |
+| `yaml_text` | string | The playbook collection YAML source. |
+| `goal` | string | The playbook's goal: also orients on the modules it touches and checks the YAML against them (pass modules too). |
+| `modules` | array of string | (with goal) |
 
 
 ### `delete_playbook_collection`
@@ -1033,7 +876,7 @@ Compile playbook YAML and deploy it to the appliance as a named, visible collect
 **read**
 
 
-The playbook YAML authoring reference: top-level shape, step types, universal step keys, variables and Jinja, routing, looping, and each step type with examples. Without topic: the overview and the list of topics. With topic (a heading or a step type such as Triggers, create_record, decision, manual_input): that section, plus the step's accepted YAML keys. Pass topics=[...] to read several sections in one call. Long sections come in parts: follow next. Read this before writing a playbook.
+The playbook YAML authoring reference: top-level shape, step types, universal step keys, variables and Jinja, routing, looping, and each step type with examples. Without topic: the overview and the list of topics. With topic (a heading or a step type such as Triggers, create_record, decision, manual_input): that section, plus the step's accepted YAML keys. Pass topics=[...] to read several sections in one call. Long sections come in parts: follow next. Read this before writing a playbook. step_type="<type>" gives ONE step type's keys with examples; recipe="<words>" finds a canonical playbook pattern to start from (look for one BEFORE authoring).
 
 
 | Argument | Type | Description |
@@ -1041,37 +884,11 @@ The playbook YAML authoring reference: top-level shape, step types, universal st
 | `topic` | string | A heading or step type; omit for the overview. |
 | `topics` | array of string | Several topics in one call (up to 8), e.g. ["Triggers", "update_record", "for_each"]. |
 | `part` | integer | Page of a long section (see parts/next). |
-
-
-### `find_recipe`
-
-**read**
-
-
-Find a canonical playbook PATTERN to start from before you author. Ranks the library's canonical recipes (enrichment, containment, HITL approval, decision branch, parent-child, ingestion, ...) for a goal and returns each with when_to_use and what it demonstrates -- a worked example to copy, not a blank page. Pass query= the goal in plain words, optionally kind= to narrow. Several matches return as lean summaries; call again with that name and limit=1 for its full yaml_template. Use this FIRST, then get_step_type / playbook_yaml_reference for the step detail.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `query` | string | The goal in plain words, e.g. 'enrich ip reputation then contain'. |
-| `kind` | string | Optional authoring kind to narrow (enrichment, containment, hitl_approval, decision_branch, ...). |
-| `limit` | integer | Max patterns to return (default 3); limit=1 returns the top one with its full yaml_template. |
-| `part` | integer | Page of a long yaml_template (see parts/next). |
-
-
-### `get_step_type`
-
-**read**
-
-
-The YAML shape of ONE step type: its accepted keys, with examples. For the input-form steps (manual_input and the start triggers) it returns the COMPLETE input-field catalog -- every friendly kind: (text, picklist, lookup, checkbox, datetime, ...), the data-source key each needs, and the visible_when operators -- so you build a form without guessing. An unknown name comes back with suggestions. Pass name= a step type (create_record, decision, manual_input, for_each, ...).
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `name` (required) | string | A step type: create_record, decision, manual_input, for_each, set_variables, ... |
-| `verbose` | boolean | Include the fuller/less-common detail (default false). |
-| `part` | integer | Page of a long step body (see parts/next). |
+| `step_type` | string | The YAML shape of ONE step type (its keys, with examples). |
+| `verbose` | boolean | (with step_type) Include the fuller/less-common detail (default false). |
+| `recipe` | string | Find a canonical playbook pattern to start from, in plain words. |
+| `kind` | string | (with recipe) Optional authoring kind to narrow (enrichment, containment, hitl_approval, decision_branch, ...). |
+| `limit` | integer | (with recipe) Max patterns to return (default 3); limit=1 returns the top one with its full yaml_template. |
 
 
 ### `find_widgets`
@@ -1313,7 +1130,7 @@ Change the layout of a module's detail or list template (the page an analyst see
 **write**
 
 
-Run an already-published playbook by name, and return its run pk and status. Names are the way in: playbook=<name> with collection=<name> (a name in more than one collection must say which). A manual playbook runs without a record, or on one record (record=<uuid or /api/3/alerts/<uuid>>; module is read from the playbook's trigger when it names one); a referenced playbook takes inputs={...}; an API-route playbook is called on its route with inputs as the body. inputs are checked before the run: an undeclared name or a missing required one stops with the declared names, and a declared default is filled in. A playbook triggered by a record change or a schedule is not started here (create or update a record, or use trigger_schedule_now). wait=true blocks until the run finishes.
+Runs a playbook already published on the box, by name; to run YAML you just wrote use run_playbook_yaml. Run an already-published playbook by name, and return its run pk and status. Names are the way in: playbook=<name> with collection=<name> (a name in more than one collection must say which). A manual playbook runs without a record, or on one record (record=<uuid or /api/3/alerts/<uuid>>; module is read from the playbook's trigger when it names one); a referenced playbook takes inputs={...}; an API-route playbook is called on its route with inputs as the body. inputs are checked before the run: an undeclared name or a missing required one stops with the declared names, and a declared default is filled in. A playbook triggered by a record change or a schedule is not started here (create or update a record, or use schedule_playbook action='run_now'). wait=true blocks until the run finishes.
 
 
 | Argument | Type | Description |
@@ -1370,24 +1187,9 @@ Answer a waiting manual input or approval by its input id and an option (its lab
 | `inputs` | object | Values for the prompt's form fields, keyed by field name (list_pending_inputs lists them under fields, e.g. {"comment": "..."}). Unknown names are refused; a required field must be given. |
 
 
-### `soarshelf_login`
-
-**write**
-
-
-Sign in to soarshelf, the community site, once, so share_to_soarshelf can upload without gh. action=start returns a link and a code: show both to the user, who signs in with GitHub in the browser and approves the code. Then call action=finish with the user_code; it waits for the approval and stores the token (if it reports pending, call finish again). action=status says whether the stored token is still good; action=logout revokes it on the site and forgets it here. The token is never shown.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `action` (required) | `start` or `finish` or `status` or `logout` |  |
-| `user_code` | string | The code start returned (finish). |
-| `wait_s` | number | How long finish may wait for the approval (default 110). |
-
-
 ### `picklists`
 
-**read** · former names: `list_picklists`, `get_picklist_values`, `resolve_picklist`
+**read**
 
 
 Picklists on the box. No name: every picklist name. name: that picklist's items (itemValue, uuid, iri, ordinal). name + value (or module + field, to find the picklist from a field): the IRI the friendly value (e.g. 'High') resolves to.
@@ -1403,7 +1205,7 @@ Picklists on the box. No name: every picklist name. name: that picklist's items 
 
 ### `record_timeline`
 
-**read** · former names: `get_record_history`, `record_lifecycle`, `list_record_activity`, `audit_activities`, `list_comments`
+**read**
 
 
 A record's trail in one tool. source=history (default): audit events (create/update/link/comment/trigger) plus playbook executions, oldest first -- 'what happened to this alert and in what order?'. source=activity: the raw audit log, optionally one operation (Create, Update, Link, Unlink, Comment, Trigger, ...). source=comments: the analyst comments, each {text, by, at}. ref is the record uuid or its IRI; module is its module (required for comments, an optional scope otherwise).
@@ -1424,32 +1226,6 @@ A record's trail in one tool. source=history (default): audit events (create/upd
 ## Building blocks
 
 Low-level tools a workflow usually does for you. Still available; advertised last.
-
-### `validate_connector`
-
-**read**
-
-
-[low-level building block] Run the domain static gates on a connector DIRECTORY (no box): info.json shape, dispatch coverage, imports, class structure. Returns {errors[], warnings[], clean}. Prefer build_connector, which runs this plus the code-safety scan and names the next call; use this alone to re-check one edit.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `directory` (required) | string | Connector directory on disk. |
-
-
-### `scan_connector_code`
-
-**read**
-
-
-[low-level building block] Scan a connector's operations.py for security and robustness problems (missing error handling, disabled TLS verification, and the like), reading the code only -- no box and nothing is executed. Returns {issues[], clean}. Prefer build_connector, which runs this alongside validate_connector.
-
-
-| Argument | Type | Description |
-|---|---|---|
-| `directory` (required) | string | Connector directory on disk. |
-
 
 ### `scaffold_connector`
 

@@ -13,7 +13,16 @@ python evals/harness.py score evals/results/<time>/<goal>      # rescore saved e
 python evals/harness.py run --variants all --repeat 3 ...        # every phrasing of every goal, 3 runs each
 python evals/harness.py run --variants all --jobs 3 ...           # three goals at a time (each goal's cases stay in order)
 python evals/harness.py compare evals/results/<old> evals/results/<new>   # pass and stuck rates, old vs new
+python evals/harness.py run --detach --out evals/results/<name> ...   # start in the background, return at once
+python evals/harness.py status evals/results/<name>    # running/done/died, cases done of planned, ETA
+python evals/harness.py wait evals/results/<name>      # block until the round ends (exit 1 if it died early)
+python evals/harness.py run --resume --out evals/results/<name> ...   # rerun only missing and never-started cases
+python evals/harness.py rescore evals/results/<name>   # recompute call checks and stuck signals offline
 ```
+
+A round records its own state in `run.json` (planned cases, pid, host, `running`/`done`/`crashed`), so `status`
+and `wait` never guess from the process list. A case whose agent made no call (the model or the lab dropped)
+counts as never started: `--resume` runs it again.
 
 ## Blind, varied, repeatable
 

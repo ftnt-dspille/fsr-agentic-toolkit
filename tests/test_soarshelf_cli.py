@@ -118,7 +118,7 @@ def test_finish_gives_up_after_the_wait_and_can_be_called_again(monkeypatch):
                                "verificationUriComplete": ""}), (400, {"error": "authorization_pending"}))
     cli.login_start()
     out = cli.login_finish("GGGG-HHHH", wait_s=0)
-    assert out["status"] == "pending" and "finish again" in out["next"]
+    assert out["status"] == "pending" and "login='finish' again" in out["next"]
     assert "GGGG-HHHH" in cli._PENDING
 
 
@@ -194,7 +194,7 @@ def test_token_upload_maps_each_outcome(tmp_path, monkeypatch):
 
     script(monkeypatch, (401, {"error": "Token revoked. Run soarshelf login again."}))
     out = up.submit(item)
-    assert out.status == "failed" and "soarshelf_login" in out.detail and TOKEN not in out.detail
+    assert out.status == "failed" and "login='start'" in out.detail and TOKEN not in out.detail
 
     script(monkeypatch, (409, {"error": "This exact file has already been submitted", "id": "e" * 32}))
     assert "already been submitted" in up.submit(item).detail

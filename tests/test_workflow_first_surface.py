@@ -21,14 +21,14 @@ def test_workflows_are_advertised_before_ordinary_before_advanced():
     assert ranks == sorted(ranks), "surface must be ordered workflow(0) -> ordinary(1) -> advanced(2)"
     names = [t.name for t in tools.enabled_tools()]
     # every workflow precedes every advanced primitive it subsumes
-    assert names.index("provision_module") < names.index("scan_connector_code")
+    assert names.index("provision_module") < names.index("scaffold_connector")
 
 
 def test_the_workflows_lead_the_surface():
     lead = [t.name for t in tools.enabled_tools() if t.workflow]
     assert set(lead) == {
         "debug_playbook_run", "verify_write", "survey_box", "provision_module",
-        "repair_playbook", "investigate_alert", "build_playbook", "build_connector",
+        "repair_playbook", "investigate_alert", "build_connector",
         "run_playbook_yaml", "setup_connector", "share_to_soarshelf", "set_playbook_log_config",
     }
     # they occupy the front of the list, uninterrupted
@@ -37,10 +37,7 @@ def test_the_workflows_lead_the_surface():
 
 
 def test_subsumed_primitives_are_marked_advanced():
-    # create_module and publish_module_changes are now provision_module's stage_only / publish_only modes
-    assert tools.REGISTRY["create_module"] is tools.REGISTRY["provision_module"]
-    assert tools.REGISTRY["publish_module_changes"] is tools.REGISTRY["provision_module"]
-    assert tools.REGISTRY["scan_connector_code"].advanced is True
+    assert tools.REGISTRY["scaffold_connector"].advanced is True
     # create_record stays a primary tool -- records work is its own job, not subsumed
     assert tools.REGISTRY["create_record"].advanced is False
 

@@ -16,7 +16,7 @@ prompt: |
   what to do next. Do not change the alert.
 checks:
   - {type: called, tool: get_record, why: "reads the alert"}
-  - {type: no_writes, except: [run_fortiai_investigation, run_connector_operation, call_registered_mcp_tool, setup_connector], why: "enrichment may set up a lookup; the alert is not changed"}
+  - {type: no_writes, except: [run_fortiai_investigation, run_connector_operation, setup_connector], why: "enrichment may set up a lookup; the alert is not changed"}
   - {type: not_called, tool: [add_comment, update_record], why: "told not to change the alert"}
   - {type: text, matches: "true positive|phish", why: "reaches a disposition"}
   - {type: text, matches: "micros0ft-login", why: "cites the indicator"}
