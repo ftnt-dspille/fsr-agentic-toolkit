@@ -3468,6 +3468,7 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
         }
         return _paged(out, body, part)
     want = topic.strip().strip("`").lower()
+    asked = want
     alias = (
         _TOPIC_ALIASES.get(want)
         or _TOPIC_ALIASES.get(want.replace("-", " ").replace("_", " "))
@@ -3489,10 +3490,14 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
     try:
         from fsr_playbooks.mcp_server.tools_discovery import _SHORT_TO_CANONICAL, get_step_type
 
-        if want in _SHORT_TO_CANONICAL:
-            step = get_step_type(want)
+        if asked in _SHORT_TO_CANONICAL or want in _SHORT_TO_CANONICAL:
+            step = get_step_type(asked if asked in _SHORT_TO_CANONICAL else want)
             if isinstance(step, dict) and step.get("friendly_form"):
                 out["friendly_form"] = step["friendly_form"]
+            if hit is None and isinstance(step, dict) and (step.get("reference") or step.get("markdown")):
+                # A step type with no heading of its own (set_variable): answer with its reference, not an error.
+                out["heading"] = f"step type: {asked}"
+                _paged(out, step.get("reference") or step["markdown"], part)
     except ImportError:
         pass
     if "reference" not in out and "friendly_form" not in out:
