@@ -155,3 +155,10 @@ def test_aggregate_and_compare_report_pass_and_stuck_rates_per_case():
     assert agg["cases"]["g"]["pass_rate"] == 0.5 and agg["cases"]["g"]["stuck_rate"] == 0.5
     md = h.compare_md(old, new)
     assert "| g | 50% -> 100% | 50% -> 0%" in md and "| h | added" in md and "2 cases better, 0 worse" in md
+
+
+def test_execute_bracket_access_counts_as_a_call():
+    code = 'await tools["fortisoar"].find_records({module: "alerts", duplicates_only: true});\n' \
+           "await tools['fortisoar']['list_connectors']({});"
+    names = [c.tool for c in h.parse_opencode([oc_tool("execute", {"code": code})]).calls]
+    assert names == ["find_records", "list_connectors"]

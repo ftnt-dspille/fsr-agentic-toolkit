@@ -219,7 +219,7 @@ class Transcript:
     error: str = ""
 
 
-_CODE_CALL = re.compile(r"tools\.fortisoar\.([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_CODE_CALL = re.compile(r"""tools\s*(?:\.\s*fortisoar|\[\s*["'`]fortisoar["'`]\s*\])\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["'`]([A-Za-z_]\w*)["'`]\s*\])\s*\(""")
 
 
 def _js_object(code: str, start: int) -> str:
@@ -291,7 +291,7 @@ def parse_opencode(lines: list[str]) -> Transcript:
             code = inp["code"]
             for m in _CODE_CALL.finditer(code):
                 lit = _js_object(code, m.end())
-                calls.append(Call(m.group(1), _loose_json(lit), lit or code[m.end():m.end() + 300],
+                calls.append(Call(m.group(1) or m.group(2), _loose_json(lit), lit or code[m.end():m.end() + 300],
                                   st.get("status", ""), out))
         else:
             name = re.sub(r"^(mcp__)?fortisoar_+", "", name)
@@ -759,7 +759,18 @@ def main(argv: list[str] | None = None) -> int:
         for variant, text in cases(g, a.variants):
             for attempt in range(1, max(1, a.repeat) + 1):
                 label = g.id if variant == "default" else f"{g.id}@{variant}"
-                res = run_goal(a, g, tk, out, variant, text, attempt)
+                res = None
+                for setup_try in (1, 2):
+                    # A setup failure (vault or skills install while the lab blips) must not end the whole round.
+                    try:
+                        res = run_goal(a, g, tk, out, variant, text, attempt)
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"!! {label}: setup failed (try {setup_try}): {exc}", flush=True)
+                        if setup_try == 1:
+                            time.sleep(30)
+                if res is None:
+                    continue
                 stuck = "; ".join(res["signals"].get("stuck") or []) if res.get("signals") else ""
                 with lock:
                     results.append(res)
