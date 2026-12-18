@@ -3,6 +3,8 @@
 # minutes to find in CI. `make install` puts this in .git/hooks, where the machine's global hooks chain to it.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
+# git exports GIT_DIR (and friends) to hooks in a linked worktree; tests that run git in a temp dir would then rewrite THIS repo (core.bare, index). cwd is the work tree, so discovery still works.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 py="$root/.venv/bin/python"
 [ -x "$py" ] || { echo "pre-push: no .venv in this checkout; run 'make install' first" >&2; exit 1; }
 "$py" -c "import ruff, pytest" 2>/dev/null || { echo "pre-push: ruff or pytest is not installed in .venv; run 'make install'" >&2; exit 1; }

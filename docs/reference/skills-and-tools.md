@@ -12,7 +12,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | [box-onboarding](skills/box-onboarding.md) | `healthcheck_connector` (3), `list_connectors` (2), `lookup_connector_operation` (2), `record_timeline` (2), `survey_box` (2), `list_connector_operations` (1), `list_modules` (1) |
 | [connector-building](skills/connector-building.md) | `build_connector` (9), `install_connector` (3), `scaffold_connector` (3), `scan_connector_code` (2), `setup_connector` (2), `list_connector_operations` (1) |
 | [connector-secrets](skills/connector-secrets.md) | `setup_connector` (3), `lookup_connector_operation` (2), `healthcheck_connector` (1), `list_connector_operations` (1) |
-| [dashboard-building](skills/dashboard-building.md) | `create_dashboard` (2), `get_dashboard` (2), `update_dashboard` (2), `widget_config_fields` (2), `find_widgets` (1), `list_dashboards` (1), `verify_widget` (1) |
+| [dashboard-building](skills/dashboard-building.md) | `get_dashboard` (3), `create_dashboard` (2), `update_dashboard` (2), `widget_config_fields` (2), `find_widgets` (1), `list_dashboards` (1), `read_dashboard_widget` (1), `verify_widget` (1) |
 | [debug-and-repair](skills/debug-and-repair.md) | `debug_playbook_run` (6), `get_playbook_yaml` (3), `provision_module` (3), `trigger_schedule_now` (3), `find_records` (2), `get_execution_context` (2), `picklists` (2), `publish_playbook` (2), `repair_playbook` (2), `answer_input` (1), `compile_playbook_yaml` (1), `describe_module` (1), `get_playbook_run` (1), `healthcheck_connector` (1), `list_pending_inputs` (1), `list_playbook_runs` (1), `setup_connector` (1), `terminate_playbook_run` (1), `update_record` (1) |
 | [investigation](skills/investigation.md) | `find_records` (7), `search_records` (4), `add_comment` (2), `call_registered_mcp_tool` (2), `investigate_alert` (2), `describe_module` (1), `get_investigation_result` (1), `healthcheck_connector` (1), `link_records` (1), `list_ai_config` (1), `list_connector_operations` (1), `list_connectors` (1), `list_registered_mcp_tools` (1), `list_related_records` (1), `lookup_connector_operation` (1), `record_timeline` (1), `run_connector_operation` (1), `run_fortiai_investigation` (1), `update_record` (1) |
 | [module-building](skills/module-building.md) | `provision_module` (14), `picklists` (10), `verify_write` (3), `create_record` (2), `whoami` (2), `delete_module` (1), `describe_module` (1), `list_roles` (1), `survey_box` (1) |
@@ -85,7 +85,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | `bump_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
 | `deploy_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
 | `place_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
-| `read_dashboard_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
+| `read_dashboard_widget` | [dashboard-building](skills/dashboard-building.md), [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
 | `verify_widget` | [dashboard-building](skills/dashboard-building.md), [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
 | `widget_config_fields` | [dashboard-building](skills/dashboard-building.md), [widget-building](skills/widget-building.md) |
 | `list_dashboards` | [dashboard-building](skills/dashboard-building.md) |

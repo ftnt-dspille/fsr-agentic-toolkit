@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `dashboard-building` skill: how to say where a tile's numbers come from (read the stored config with `read_dashboard_widget`, say plainly what a custom widget keeps inside itself) instead of searching widget source for minutes.
+
 ## 0.4.45
 
 - Depends on `pyfsr>=0.38.18` and `fsr-playbooks>=0.14.13`.
