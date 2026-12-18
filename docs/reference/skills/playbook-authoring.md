@@ -122,63 +122,12 @@ playbooks:
   set_variable, manual_input...), and `playbook_yaml_reference(topic="Variables and
   Jinja")` for expressions and the broader topics. Do not read the whole reference first.
 
-## Traps that compile clean and fail on the box
+## Traps
 
-The compile check flags these; know why so you fix them right:
-
-- A `code_snippet` step's output is what its code **prints**. Assigning a variable
-  hands the next step nothing. `print(dict)` keeps the type.
-- The snippet sandbox rejects some names outright: `all`, `map`, `set`, `isinstance`,
-  `seq`. Use `or []` / `or {}` instead of type checks.
-- A `find_record` step's result **is** the row list. `hydra:member` on it is always
-  empty, so a sweep built on it runs clean and changes nothing.
-- Never compare a picklist field to its text in a trigger, condition or filter
-  (`severity == "Critical"`): it silently never matches. Compare `severity.itemValue`,
-  or the value's `@id` from `{{ "Severity" | picklist("Critical", "@id") }}`.
-- Dates are epoch seconds on the box. The record tools convert ISO for you; inside a
-  playbook, convert explicitly.
-- `set_variable` takes its variables under `vars:` (`vars: {win_start: "..."}`). A `variables:`
-  key is refused by the compiler: a variable with that name is not the wrapper, and the names under
-  it would stay unset.
-- A connector `datetime` parameter (FortiAnalyzer `start`/`end`) is not given a format in the
-  operation metadata. The FortiAnalyzer connector wants ISO 8601 with milliseconds and a Z:
-  `2026-12-04T00:00:00.000Z`. A bare `...T00:00:00Z` fails at run time with "does not match format".
-- A connector `select` parameter takes exactly one of its listed values. Read them with
-  `list_connector_operations(connector=..., operation=<name>)`: each select lists its `options`
-  (FortiAnalyzer `time-order` is `ASC` or `DESC`, not `Descending`). Copy them exactly; the
-  compile check names the allowed set when you miss.
-- A `code_snippet` may not `import` anything unless the connector config allows imports
-  (`code-snippet` `allow_imports`). The box has them off, so `import datetime` (or `time`,
-  `date`) fails the compile. Do not import it to compute a window: use Jinja, which renders
-  before Python runs. Live-verified on the box: `"{{ '%s' | strftime }}"` is the current
-  epoch seconds and `"{{ '%Y%m%d' | strftime }}"` a formatted date. the `now` helper is not defined
-  there. Set the value in a `set_variable` step, read it in the snippet as `vars.<name>`, and
-  do the arithmetic on that; or use the connector's own relative time option in the params.
-- A connector `datetime` parameter takes ISO 8601 with milliseconds and a Z; a bare
-  `...T17:28:44Z` is refused with "does not match format". Pass `2026-12-04T17:28:44.000Z`.
-- FortiManager (`fortinet-fortimanager-json-rpc`) reads go through `json_rpc_get` with a `url`:
-  `/dvmdb/adom/<adom>/device` for managed devices, `/pm/pkg/adom/<adom>` for policy packages,
-  `/pm/config/adom/<adom>/pkg/<package>/...` for policies, `/pm/config/adom/<adom>/obj/firewall/address`
-  for address objects. Those are reads. Do not install or edit a package.
-- FortiGate `create_address` needs different parameters for each `address_category` and then
-  each `type`. `list_connector_operations(connector=..., operation="create_address")` lists
-  `always` (every call) and one `when` entry per choice, for example
-  `address_category = IPv4 Address and type = Subnet` needs `subnet`. Send exactly the set for
-  the choice you made. A FortiGate address group (`create_address_group`) needs a starter
-  member: `member` is required at creation, so name an existing address; add more later with
-  `update_address_group`.
-- A value an operator starts a playbook with is read as `vars.input.params.<name>`, on every
-  start path: declare it under `parameters:` and the start step's `inputVariables:`. The
-  runner's `inputs=` also fills `vars.inputs.<name>`, but a parent playbook's call and the
-  Execute dialog do not, so `vars.inputs.<name>` is only for the runner. The compiler rewrites a
-  declared `vars.inputs.<name>` to `vars.input.params.<name>` and warns about it.
-  A name under `parameters:` only (no `inputVariables:` row) is filled by a parent playbook's call, but a run
-  started through the API (`run_playbook`, `run_playbook_yaml`) leaves `vars.input.params.<name>` and
-  `vars.inputs.<name>` empty there; only `vars.<name>` holds it. Add the `inputVariables:` row for a playbook
-  you will run directly.
-- Connector operations that start a search task (FortiAnalyzer `start_..._log_search_request`,
-  then `fetch_log_search_result_by_task_id`) only read. `lookup_connector_operation` runs
-  them as reads; a write-named operation goes through `run_connector_operation`.
+`traps.md` in this folder lists what the compiler now fixes or refuses for you, the traps that still
+compile clean and fail on the box (snippet output, picklists, dates, connector parameter shapes, inputs),
+and what blind evals found (picklists render as objects, capped results, comment links, `message:` in a
+loop). Read it before writing a `code_snippet`, a picklist comparison, a date or a connector `select`.
 
 ## Run it by name, on a record, with inputs
 
@@ -199,34 +148,6 @@ run_playbook(playbook="Lookup ServiceNow incident", collection="EVAL err",
 - Values arrive as `vars.input.params.<name>` and the record as `vars.input.records[0]`. `inputs_sent` in the result
   shows exactly what was delivered.
 - A playbook that fires on create or update is not started here: create the record (a fixture) and read the run.
-
-## Traps the blind evals found
-
-- **A picklist field renders as an object.** `get_record` shows `severity` as the text `High`, but inside a run
-  `vars.input.records[0].severity` is a picklist dict, so interpolating it prints the dict. Use `.itemValue`. A recorded
-  sample will not show this; only a run does, so put one picklist field in the first test run's comment.
-- **A connector's result can be capped.** FortiSIEM `get_incidents` returns at most 1000 rows even for a larger `size`. A
-  count made from it is a floor: write "1000 or more" when the length equals the cap, not "1000".
-- **Linking a comment to a record:** `create_record` on `comments` with `content` and `alerts: [<the alert's @id>]`.
-  `get_record` reads `alerts` back as null even when linked; read the link back with `record_timeline` on the alert.
-- **A `code_snippet`'s printed output is at `vars.steps.<Step>.data.code_output`** (the compiler rewrites a bare
-  `code_output` and warns).
-- **ServiceNow:** `get_SIR` with no match returns Success and an empty `data.result` (there is no 404 to branch on:
-  test `length == 0`); `create_incident` returns the number at `data.result.number`.
-- **A `message:` block inside a `for_each` fails at run time** ("No record found for posting the given message"), though it
-  compiles clean. Post per item from a child playbook called with `workflow_reference`; the parent may ignore the
-  "child returns no data" warning. A top-level `record:` key on a step is ignored; it works only inside `message:`.
-- **Reading "has no comment":** `comments` is not returned by `find_records` or `get_record` on an alert. Use
-  `list_related_records` or a relation filter (`comments.uuid like '%'`). A soft-deleted comment still counts as a related
-  row, so a sweep keyed on "has a comment" keeps skipping that alert.
-- **A probe run must not carry `message:` steps against a real record**; it posts for real.
-- **Harmless compile warnings** on a live playbook: a `mock_result` on every connector step, and `button_label` on a
-  start step with a module.
-- **`render_jinja` not in your tool list** (the MCP server predates it): test the template by publishing a throwaway
-  playbook in an `EVAL`-style collection that swaps the connector step for a `set_variable` holding the sample, run it,
-  and delete it. Say in your report that it was a real run, not an offline render.
-- **Lookups on an agent-bound configuration** run through a temporary playbook on the agent. That is normal and
-  writes nothing.
 
 ## Leave a trail: comment what the playbook did
 
@@ -312,24 +233,13 @@ Trigger conditions must be as narrow as the goal: if the goal says "Critical ale
 named X", the trigger checks both the name and the severity. Test the negative case
 too (a record that must be left alone) and show both results.
 
-## Ingestion: dedup, watermark, proof
+## Ingestion
 
-A playbook that pulls from a feed on a schedule runs again and again, so it must not
-create the same record twice.
-
-- **Dedup by a unique key.** Give every ingested record the source's own id (for alerts,
-  `sourceId`) and write it with an upsert: `upsert_record` with `key="sourceId"`, or
-  `upsert_record` with `on_conflict="keep"` on that key. Never a
-  plain `create_record` in a loop. `sourceId` on an alert is unique, so a repeat pull
-  updates the row instead of adding one.
-- **Last-pull watermark.** Store the time of the last successful pull (a `last_pull`
-  value in the playbook's own store or a config record) and ask the source only for what
-  is newer. Advance it only after the batch is written, so a failed run pulls the same
-  window again instead of skipping it.
-- **Prove it.** Run the ingestion twice on the same source window and count the records
-  before and after: the second run must add zero and update in place. Show both counts.
-  A count that doubles is a dedup failure, whatever the run's status says.
+A scheduled pull from a feed: read `ingestion.md` in this folder (dedup by a unique key, last-pull
+watermark, the two-run proof).
 
 ## Files with this skill
 
+- [ingestion.md](https://github.com/ftnt-dspille/fsr-agentic-toolkit/blob/main/src/fsr_agentic_toolkit/skills/playbook-authoring/ingestion.md)
 - [no-connector.md](https://github.com/ftnt-dspille/fsr-agentic-toolkit/blob/main/src/fsr_agentic_toolkit/skills/playbook-authoring/no-connector.md)
+- [traps.md](https://github.com/ftnt-dspille/fsr-agentic-toolkit/blob/main/src/fsr_agentic_toolkit/skills/playbook-authoring/traps.md)

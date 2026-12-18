@@ -36,7 +36,10 @@ cannot tell you.
    not). For the positive one: `get_playbook_run(playbook=..., wait=true)`, then `verify_write` on the
    record and on whatever it should have produced. For the negative one: `get_playbook_run(playbook=..., since=<time it was created>)`
    must report no run, and its fields must be unchanged (`verify_write`).
-7. **Report.** What was built (module, fields, playbook, connectors), the test records and their
+7. **Package it** when anyone else will run it (a demo, a hand-over, a customer): follow
+   `packaging.md`. Setup, Reset and Verify playbooks in the same collection, an integrations list,
+   a guide with the exact clicks, a picture per guide step, and one rehearsal in the UI from a fresh Reset.
+8. **Report.** What was built (module, fields, playbook, connectors), the test records and their
    proof, what is still manual or assumed, and the list of test objects, with an offer to delete them.
 
 ## Decisions and failures
@@ -56,3 +59,10 @@ cannot tell you.
 - Never mark a playbook done on its publish response: it needs a run and a read-back.
 - Never test only the positive case when the trigger has a condition.
 - Never give test records generic names; use the prefix the user gave.
+- Never hand over a guide that has not been walked in the UI from a fresh Reset, or whose record ids
+  come from an older run.
+- Never leave a schedule and a manual run able to process the same item twice (`packaging.md`).
+
+## Files with this skill
+
+- [packaging.md](https://github.com/ftnt-dspille/fsr-agentic-toolkit/blob/main/src/fsr_agentic_toolkit/skills/use-case-building/packaging.md)
