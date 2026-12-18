@@ -53,6 +53,19 @@ top to bottom.
    on it, or open the dashboard and check each tile shows data. A saved layout is not proof that a
    tile shows anything.
 
+## Saying where a tile's numbers come from
+
+When the user asks what a tile shows and where its numbers come from, answer from what the box
+stores, in a few calls, and then answer:
+
+- `read_dashboard_widget(dashboard, widget)` (or `get_dashboard(full=true)` for a built-in tile) returns
+  the tile's saved config: its title and any sources, modules and queries it was set up with.
+- Report those. A custom widget's own counting or bucketing logic is not in that config and no tool
+  returns it. Say so plainly ("the config carries only the title; the severity buckets and the 24h
+  window are inside the widget") instead of searching its source files for the answer.
+- Reading a widget's code is for building or fixing that widget, not for describing a tile. If you
+  have made more than a handful of calls and no answer is forming, stop and answer with what you have.
+
 ## Decisions and failures
 
 - `needs` has a `problem` (built for another page): no setting fixes that. Choose another widget.
