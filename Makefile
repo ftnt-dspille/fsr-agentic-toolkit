@@ -3,7 +3,7 @@
 VENV ?= .venv
 PY   := $(VENV)/bin/python
 # A uv-made venv has no pip (the lab's does not): fall back to `uv pip` against the same interpreter.
-PIP  := $(shell test -x $(VENV)/bin/pip && echo $(VENV)/bin/pip || echo uv pip --python $(VENV)/bin/python)
+PIP_INSTALL := $(shell test -x $(VENV)/bin/pip && echo $(VENV)/bin/pip install || echo uv pip install --python $(VENV)/bin/python)
 
 .PHONY: help install hooks ci test lint fix clean
 help: ## Show this help
@@ -12,10 +12,10 @@ help: ## Show this help
 
 $(VENV):
 	python3 -m venv $(VENV)
-	$(PIP) install --quiet --upgrade pip
+	$(VENV)/bin/pip install --quiet --upgrade pip
 
 install: $(VENV) ## Editable install with dev deps (pytest + ruff) into .venv, plus the pre-push hook
-	$(PIP) install --quiet --upgrade -e ".[dev]"
+	$(PIP_INSTALL) --quiet --upgrade -e ".[dev]"
 	@python3 scripts/install_hooks.py
 
 hooks: $(VENV) ## Install only the pre-push hook (ruff + floor check + pytest), no pip install
