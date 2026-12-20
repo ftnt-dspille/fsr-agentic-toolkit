@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.46
+
 - `install_connector` takes an optional `agent=` (an access node name): one command for a tenant-only or tenant-plus-agent install, with no separate upgrade step. Access node SSH details, only needed when an agent already holds an older version, come from the server-side `FSR_MCP_AGENT_HOSTS` file. Depends on `pyfsr>=0.38.20`.
 
 ## 0.4.45
