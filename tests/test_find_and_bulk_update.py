@@ -50,6 +50,18 @@ class _Client:
                 return client.describe_module(module)
         return _Modules()
 
+    @property
+    def schema(self):
+        """pyfsr's shared schema cache: where_body reads picklist fields from schema.get(module).fields."""
+        from types import SimpleNamespace
+
+        class _Schema:
+            def get(_self, module):
+                return SimpleNamespace(fields={
+                    f["name"]: SimpleNamespace(is_picklist=f.get("type") == "picklists") for f in _FIELDS})
+
+        return _Schema()
+
     def records(self, module):
         recs = _Records(self.store, self._members)
         recs.client, recs.module = self, module
