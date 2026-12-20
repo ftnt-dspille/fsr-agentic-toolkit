@@ -600,7 +600,7 @@ def test_install_connector_with_an_agent_passes_it_and_the_server_side_hosts(cli
 
 def test_install_connector_without_an_agent_is_tenant_only(client, tmp_path, monkeypatch):
     (tmp_path / "info.json").write_text("{}")
-    monkeypatch.setattr(tools, "_agent_hosts", lambda: {})
+    monkeypatch.setattr(tools, "_agent_hosts", dict)
     tools.dispatch(client, "install_connector", {"path": str(tmp_path), "confirm": True})
     assert client.connectors.route == {}
 
