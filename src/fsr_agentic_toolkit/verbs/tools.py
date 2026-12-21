@@ -2169,8 +2169,8 @@ def _agent_hosts() -> dict[str, Any]:
     """SSH access to automation agents, read server-side so no key or password passes through the model.
 
     ``FSR_MCP_AGENT_HOSTS`` names a JSON file: ``{"<agent name>": {"host", "user", "port", "key_path", "container"}}``.
-    Moving an agent off an older connector version needs it (the tenant's own route is broken); a first install
-    on an agent, and an install with no agent involved, do not.
+    Optional: an agent holding an older connector version is moved over the tenant API with no SSH (pyfsr 0.38.21);
+    an entry here upgrades that agent in place instead, which also removes the old version's files from the node.
     """
     path = os.environ.get("FSR_MCP_AGENT_HOSTS", "").strip()
     if not path:

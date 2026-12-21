@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.47
+
+- `install_connector` with `agent=` moves an agent that holds an older version with no SSH (pyfsr 0.38.21: configurations removed, new version installed beside the old, configurations re-created under their old `config_id`). `FSR_MCP_AGENT_HOSTS` is now optional and only adds an in-place upgrade that also removes the old files. Tenant uninstall of a version an access node still holds is refused (Mantis 1382323, 1381267). Depends on `pyfsr>=0.38.21`.
+
 ## 0.4.46
 
 - `install_connector` takes an optional `agent=` (an access node name): one command for a tenant-only or tenant-plus-agent install, with no separate upgrade step. Access node SSH details, only needed when an agent already holds an older version, come from the server-side `FSR_MCP_AGENT_HOSTS` file. Depends on `pyfsr>=0.38.20`.
