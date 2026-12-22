@@ -56,3 +56,14 @@ what you inferred, and say what you could not check. A gap is a finding.
 - **A soft delete is not a cleanup.** `delete_record` soft-deletes by default, and the record stays
   in the recycle bin. When the user asked for test objects to be removed, delete them with
   `hard=true` and read back that the record is gone (a 404 on get_record).
+
+## Wording for preview.lab work: one rules file
+
+When the task touches the homelab's preview.lab — a `publish-preview` run, a `lab-task` decision
+ask, or a Send-to-Frank brief — every wording lives in ONE file:
+`services/previews/coaching-rules.json` in the homelab-infra repo. Its sections cover the brief
+linter's checks (`surface: "brief"`), the two brief templates (`brief_template`), the pre-review
+coach (`prescreen`) and the pre-reviewer's judging vocabulary (`judging`). The linter, the
+prescreen and `llm_review` read the file at run time, so **edit the file, never the prompts**.
+When you write a brief, a decision ask or a run's `--task`/`--goal` lines, match that file's
+wording — do not invent a second vocabulary beside it.
