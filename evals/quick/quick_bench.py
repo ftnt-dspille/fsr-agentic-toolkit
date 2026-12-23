@@ -47,18 +47,18 @@ def run_checks(files, checks, timeout=30):
     for n, s in files.items():
         Path(d, n).write_text(s)
     runner = (
-        "import sys, json, traceback\nsys.path.insert(0, %r)\nns = {}\nres = []\n"
-        "for n in %r:\n    exec('from %%s import *' %% n, ns)\n"
+        "import sys, json, traceback\nsys.path.insert(0, {!r})\nns = {{}}\nres = []\n"
+        "for n in {!r}:\n    exec('from %s import *' % n, ns)\n"
         "for c in json.loads(sys.stdin.read()):\n    try:\n        exec(c, ns); res.append(1)\n"
         "    except BaseException:\n        res.append(0)\nprint('RES' + json.dumps(res))\n"
-    ) % (d, [n[:-3] for n in files if n.endswith(".py")])
+    ).format(d, [n[:-3] for n in files if n.endswith(".py")])
     Path(d, "_run.py").write_text(runner)
     try:
-        p = subprocess.run([sys.executable, "-I", str(Path(d, "_run.py"))], input=json.dumps(checks), text=True,
+        p = subprocess.run([sys.executable, "-I", str(Path(d, "_run.py"))], check=False, input=json.dumps(checks), text=True,
                            capture_output=True, timeout=timeout, cwd=d)
         m = re.search(r"RES(\[.*\])", p.stdout)
         res = json.loads(m.group(1)) if m else [0] * len(checks)
-    except Exception:
+    except BaseException:  # noqa: BLE001 - a failed runner scores zero, never crashes the bench
         res = [0] * len(checks)
     return sum(res) / len(checks)
 
@@ -83,7 +83,7 @@ TASKS = []
 
 
 def task(id, band, prompt, grade):
-    TASKS.append(dict(id=id, band=band, prompt=prompt, grade=grade))
+    TASKS.append({"id": id, "band": band, "prompt": prompt, "grade": grade})
 
 
 # ---- easy
@@ -96,7 +96,7 @@ def g_jinja(txt):
     for alerts, want in ((data1, "2"), ([], "0"), ([{"severity": {"itemValue": "Low"}}], "0")):
         try:
             ok += jinja2.Template("{{ " + expr + " }}").render(alerts=alerts).strip() == want
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - a template that does not render just scores 0
             pass
     return ok / 3
 
@@ -157,10 +157,10 @@ task("md_links", "easy", "These files exist: docs/guides/setup.md, docs/guides/f
 task("cef_parse", "easy", "Write `parse_cef(line)` returning a dict with keys vendor, product, version, sig_id, name, severity (int) "
      "and ext (dict). The line looks like `CEF:0|Acme|FW|1.0|100|Port scan|5|src=1.2.3.4 dst=5.6.7.8 msg=hello big world act=blocked`. "
      "In the extension, a value runs until the next ` key=` token (so values may contain spaces). Reply with one python code block.",
-     g_code(["r = parse_cef('CEF:0|Acme|FW|1.0|100|Port scan|5|src=1.2.3.4 dst=5.6.7.8 msg=hello big world act=blocked')\n"
-             "assert (r['vendor'], r['product'], r['version'], r['sig_id'], r['name'], r['severity']) == ('Acme','FW','1.0','100','Port scan',5)",
-             "r = parse_cef('CEF:0|Acme|FW|1.0|100|Port scan|5|src=1.2.3.4 dst=5.6.7.8 msg=hello big world act=blocked')\n"
-             "assert r['ext'] == {'src':'1.2.3.4','dst':'5.6.7.8','msg':'hello big world','act':'blocked'}",
+     g_code([("r = parse_cef('CEF:0|Acme|FW|1.0|100|Port scan|5|src=1.2.3.4 dst=5.6.7.8 msg=hello big world act=blocked')\n"
+             "assert (r['vendor'], r['product'], r['version'], r['sig_id'], r['name'], r['severity']) == ('Acme','FW','1.0','100','Port scan',5)"),
+             ("r = parse_cef('CEF:0|Acme|FW|1.0|100|Port scan|5|src=1.2.3.4 dst=5.6.7.8 msg=hello big world act=blocked')\n"
+             "assert r['ext'] == {'src':'1.2.3.4','dst':'5.6.7.8','msg':'hello big world','act':'blocked'}"),
              "assert parse_cef('CEF:0|A|B|2|7|n|1|k=v')['ext'] == {'k':'v'}",
              "assert parse_cef('CEF:0|A|B|2|7|n|10|')['ext'] == {} and parse_cef('CEF:0|A|B|2|7|n|10|')['severity'] == 10"]))
 
@@ -194,13 +194,13 @@ def g_tests(txt):
     def passes(impl):
         d = tempfile.mkdtemp(prefix="qb-")
         Path(d, "impl.py").write_text(impl)
-        Path(d, "t.py").write_text("import sys\nsys.path.insert(0, %r)\nfrom impl import *\n" % d + tests + "\nimport inspect\nbad = 0\nfor n, f in list(globals().items()):\n"
+        Path(d, "t.py").write_text(f"import sys\nsys.path.insert(0, {d!r})\nfrom impl import *\n" + tests + "\nimport inspect\nbad = 0\nfor n, f in list(globals().items()):\n"
                                    "    if n.startswith('test') and callable(f):\n        try:\n            f()\n        except BaseException:\n            bad += 1\n"
                                    "print('BAD', bad)")
         try:
-            p = subprocess.run([sys.executable, "-I", "t.py"], capture_output=True, text=True, timeout=20, cwd=d)
+            p = subprocess.run([sys.executable, "-I", "t.py"], capture_output=True, text=True, timeout=20, cwd=d, check=False)
             return "BAD 0" in p.stdout and "BAD" in p.stdout
-        except Exception:
+        except Exception:  # noqa: BLE001 - a crashed grader sandbox scores 0
             return False
     if not passes(_SEV_OK):
         return 0.0
@@ -250,11 +250,11 @@ task("reshape", "medium", "Write `summarize(alerts)`. `alerts` is a list of dict
      "Return a list of dicts {'source', 'alerts': <count>, 'indicators': <count of distinct (type,value) pairs across that "
      "source's alerts>, 'types': <sorted list of distinct types>}, sorted by alerts descending then source ascending. "
      "Reply with one python code block.",
-     g_code(["a=[{'id':1,'source':'fw','indicators':[{'type':'ip','value':'1'},{'type':'url','value':'u'}]},"
+     g_code([("a=[{'id':1,'source':'fw','indicators':[{'type':'ip','value':'1'},{'type':'url','value':'u'}]},"
              "{'id':2,'source':'fw','indicators':[{'type':'ip','value':'1'}]},{'id':3,'source':'edr','indicators':[]},"
              "{'id':4,'source':'av','indicators':[{'type':'hash','value':'h'}]}]\n"
              "assert summarize(a) == [{'source':'fw','alerts':2,'indicators':2,'types':['ip','url']},"
-             "{'source':'av','alerts':1,'indicators':1,'types':['hash']},{'source':'edr','alerts':1,'indicators':0,'types':[]}]",
+             "{'source':'av','alerts':1,'indicators':1,'types':['hash']},{'source':'edr','alerts':1,'indicators':0,'types':[]}]"),
              "assert summarize([]) == []",
              "assert summarize([{'id':1,'source':'x','indicators':[{'type':'ip','value':'1'},{'type':'ip','value':'1'}]}])[0]['indicators'] == 1"]))
 
@@ -335,7 +335,7 @@ task("retry_multifile", "hard", "Three modules are below. Add retry with exponen
      "ConnectionError, or raise ApiError for a 5xx. Keep every existing public signature working. `Config` needs no change "
      "except what you think necessary. Reply with the FULL content of each file you change, each in its own python code block "
      "whose first line is `# file: <name>.py`.\n\n"
-     + "".join("```python\n# file: %s\n%s```\n\n" % (n, s) for n, s in _T1.items()),
+     + "".join(f"```python\n# file: {n}\n{s}```\n\n" for n, s in _T1.items()),
      g_files(_T1, [
          _HARD1 + "\nfrom config import Config\nfrom client import Client\nw=[]; t=T([ConnectionError('x'),(500,{}),(200,{'ok':1})]); c=Client(t,Config('http://h',retries=3,backoff=1),w.append)\nassert c.request('GET','/a')=={'ok':1} and w==[1,2] and t.n==3",
          _HARD1 + "\nfrom config import Config\nfrom client import Client, ApiError\nw=[]; t=T([(404,{})]); c=Client(t,Config('h',retries=3),w.append)\ntry:\n    c.request('GET','/a'); raise SystemExit(1)\nexcept ApiError: pass\nassert t.n==1 and w==[]",
@@ -387,7 +387,7 @@ task("sla_bug", "hard", "SLA due times are wrong. This test fails: opened Friday
      "must also work for a ticket opened at 08:30 or 17:00 on any weekday, and for a Saturday or Sunday opening. 0.5 hours = "
      "30 minutes must be honoured exactly. Fix the code. Reply with the FULL content of each file you change, each in its own "
      "python code block whose first line is `# file: <name>.py`.\n\n"
-     + "".join("```python\n# file: %s\n%s```\n\n" % (n, s) for n, s in _T2.items()),
+     + "".join(f"```python\n# file: {n}\n{s}```\n\n" for n, s in _T2.items()),
      g_files(_T2, [
          "import datetime as dt\nassert due(dt.datetime(2026,12,18,16),4)==dt.datetime(2026,12,21,12)",
          "import datetime as dt\nassert due(dt.datetime(2026,12,19,10),1)==dt.datetime(2026,12,21,10)",
@@ -465,16 +465,17 @@ def bench(a, model):
             try:
                 txt, secs, ttft, toks = call(a.base, a.key, model, t["prompt"], a.temp)
                 score = float(t["grade"](txt))
-            except Exception as e:
-                txt, secs, ttft, toks, score = "ERROR %s" % e, 0, None, None, 0.0
-            rows.append(dict(model=model, task=t["id"], band=t["band"], rep=rep, score=round(score, 3), secs=round(secs, 1),
-                             ttft=round(ttft, 1) if ttft else None, tokens=toks, answer=txt))
+            except Exception as e:  # noqa: BLE001 - any failure becomes a scored ERROR row
+                txt, secs, ttft, toks, score = f"ERROR {e}", 0, None, None, 0.0
+            rows.append({"model": model, "task": t["id"], "band": t["band"], "rep": rep, "score": round(score, 3), "secs": round(secs, 1),
+                             "ttft": round(ttft, 1) if ttft else None, "tokens": toks, "answer": txt})
             print(model, t["id"], rep, round(score, 2), round(secs, 1), flush=True)
     return rows
 
 
 def report(path):
-    rows = json.load(open(path))
+    with open(path) as fh:
+        rows = json.load(fh)
     ms = sorted({r["model"] for r in rows})
     bands = ["easy", "medium", "hard"]
 
@@ -514,11 +515,13 @@ if __name__ == "__main__":
     q.add_argument("out")
     a = ap.parse_args()
     if a.cmd == "regrade":
-        rows = json.load(open(a.out))
+        with open(a.out) as fh:
+            rows = json.load(fh)
         by = {t["id"]: t["grade"] for t in TASKS}
         for r in rows:
             r["score"] = round(float(by[r["task"]](r["answer"])), 3) if r["answer"].strip() else 0.0
-        json.dump(rows, open(a.out, "w"), indent=1)
+        with open(a.out, "w") as fh:
+            json.dump(rows, fh, indent=1)
         report(a.out)
         sys.exit()
     if a.cmd == "report":
@@ -528,5 +531,6 @@ if __name__ == "__main__":
     ms = [m for m in a.models.split(",") if m] or models_from(a.base, a.key)
     with ThreadPoolExecutor(len(ms)) as ex:
         res = [x for rows in ex.map(lambda m: bench(a, m), ms) for x in rows]
-    json.dump(res, open(a.out, "w"), indent=1)
+    with open(a.out, "w") as fh:
+        json.dump(res, fh, indent=1)
     report(a.out)
