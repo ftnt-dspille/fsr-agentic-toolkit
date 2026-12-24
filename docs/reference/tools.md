@@ -780,13 +780,14 @@ One connector's actions and their parameters; to run a read action use lookup_co
 **write (destructive with some arguments)**
 
 
-Puts a connector's code on the box; to save its settings and healthcheck it use setup_connector. Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) or a local .tgz bundle (path wins when both are given). Waits for the install job by default, then healthchecks. Configure it afterwards with setup_connector (get_default=true, then save). Returns installed_version: the version the box lists after the install, read back from the box. republish=true with name installs nothing: it recycles the workers onto the installed code (after a same-version reinstall whose new code does not run).
+Puts a connector's code on the box; to save its settings and healthcheck it use setup_connector. Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) or a local .tgz bundle (path wins when both are given). One command for every case: new, new version, same version again. With no agent it goes on the tenant (FortiSOAR / FortiSOC) only; give agent=<automation agent name> to put it on that agent too. A connector that already runs on agents is upgraded on them first, so nothing breaks, and its playbooks and Data Ingestion are kept. Waits for the install job by default, then healthchecks. Configure it afterwards with setup_connector (get_default=true, then save). Returns installed_version: the version the box lists after the install, read back from the box. republish=true with name installs nothing: it recycles the workers onto the installed code (after a same-version reinstall whose new code does not run).
 
 
 | Argument | Type | Description |
 |---|---|---|
 | `name` | string | Content Hub connector name, e.g. 'virustotal'. |
 | `path` | string | A connector folder (the one build_connector checked; it is packed and uploaded in one step, no packaging command needed) or a local connector .tgz. |
+| `agent` | string | Automation agent to install on as well (with path). Omit to install on the tenant only. Agent SSH access is configured on the server, never passed here. |
 | `version` | string | Version to install (Content Hub path only). |
 | `replace` | boolean | Re-install over an existing same-version install (default false). |
 | `wait` | boolean | Block until the install job finishes (default true). |

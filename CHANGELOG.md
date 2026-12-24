@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.4.47
+
+- `install_connector` with `agent=` moves an agent that holds an older version with no SSH (pyfsr 0.38.21: configurations removed, new version installed beside the old, configurations re-created under their old `config_id`). `FSR_MCP_AGENT_HOSTS` is now optional and only adds an in-place upgrade that also removes the old files. Tenant uninstall of a version an access node still holds is refused (Mantis 1382323, 1381267). Depends on `pyfsr>=0.38.21`.
+
+## 0.4.46
+
+- `install_connector` takes an optional `agent=` (an access node name): one command for a tenant-only or tenant-plus-agent install, with no separate upgrade step. Access node SSH details, only needed when an agent already holds an older version, come from the server-side `FSR_MCP_AGENT_HOSTS` file. Depends on `pyfsr>=0.38.20`.
+
+## 0.4.45
+
+- Depends on `pyfsr>=0.38.18` and `fsr-playbooks>=0.14.13`.
+- The picklist readability check before a write reads one picklist name (`pyfsr picklists.first_name()`) instead of the whole catalog. Depends on `pyfsr>=0.38.18`.
+
+- `run_playbook_yaml` still triggers its run with `force_debug=true` (so step values can be read), and now says so: a finding names that the run was forced to DEBUG, so its step logs say nothing about the box's own log setting, and it carries the box's playbook log settings (`run.data["logging"]`). A caller's `env={"force_debug": false}` gets no note.
+
 ## 0.4.44
 
 - Depends on `pyfsr>=0.38.17` and `fsr-playbooks>=0.14.12`.

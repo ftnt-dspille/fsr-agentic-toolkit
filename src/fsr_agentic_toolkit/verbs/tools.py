@@ -869,7 +869,12 @@ def _picklists_readable(client, module: str) -> bool:
         if schema is not None:
             schema.get(module)
         if catalog is not None:
-            catalog.list()
+            # One row, not the catalog: list() downloads every picklist value (~2.7 s on an 8.0.1 box).
+            first = getattr(catalog, "first_name", None)
+            if callable(first):
+                first()
+            else:
+                catalog.list()
     except FortiSOARPermissionError:
         return False
     return True
@@ -2353,11 +2358,38 @@ def _hub_connector_version(client, name: str) -> str:
                      "or pass version")
 
 
+def _agent_hosts() -> dict[str, Any]:
+    """SSH access to automation agents, read server-side so no key or password passes through the model.
+
+    ``FSR_MCP_AGENT_HOSTS`` names a JSON file: ``{"<agent name>": {"host", "user", "port", "key_path", "container"}}``.
+    Optional: an agent holding an older connector version is moved over the tenant API with no SSH (pyfsr 0.38.21);
+    an entry here upgrades that agent in place instead, which also removes the old version's files from the node.
+    """
+    path = os.environ.get("FSR_MCP_AGENT_HOSTS", "").strip()
+    if not path:
+        return {}
+    from pyfsr.api.agent_host import AgentHost
+
+    spec = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    return {
+        agent: AgentHost.ssh(
+            c["host"],
+            user=c.get("user", "root"),
+            port=int(c.get("port", 22)),
+            key_path=c.get("key_path"),
+            container=c.get("container"),
+            insecure_skip_host_key_check=bool(c.get("insecure_skip_host_key_check", False)),
+        )
+        for agent, c in spec.items()
+    }
+
+
 def _h_install_connector(
     client,
     *,
     name=None,
     path=None,
+    agent=None,
     version=None,
     replace=False,
     wait=True,
@@ -2365,6 +2397,15 @@ def _h_install_connector(
     on_existing_version="bump_patch",
 ) -> Any:
     bundle_name, bundle_version = _bundle_identity(path) if path else (None, None)
+    if agent and not path:
+        raise ValueError("agent needs 'path': a Content Hub install goes to the tenant only")
+    routed: dict[str, Any] = {}
+    if path:
+        hosts = _agent_hosts()
+        if agent:
+            routed["agent"] = agent
+        if hosts:
+            routed["agent_host"] = hosts
     before = _installed_versions(client, name or bundle_name) if (name or bundle_name) else None
     if path and Path(path).expanduser().is_dir():
         # A connector SOURCE folder (the one build_connector checks): pyfsr packs it into a
@@ -2377,10 +2418,11 @@ def _h_install_connector(
             wait=wait,
             timeout=timeout,
             on_existing_version=on_existing_version,
+            **routed,
         )
     elif path:
         result = client.connectors.install_from_file(
-            path, replace=replace, wait=wait, timeout=timeout, on_existing_version=on_existing_version
+            path, replace=replace, wait=wait, timeout=timeout, on_existing_version=on_existing_version, **routed
         )
     elif name:
         if not version:
@@ -4651,7 +4693,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "install_connector",
         "Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) "
         "or a local .tgz bundle "
-        "(path wins when both are given). Waits for the install job by default, then "
+        "(path wins when both are given). One command for every case: new, new version, same version again. "
+        "With no agent it goes on the tenant (FortiSOAR / FortiSOC) only; give agent=<automation agent name> to "
+        "put it on that agent too. A connector that already runs on agents is upgraded on them first, so nothing "
+        "breaks, and its playbooks and Data Ingestion are kept. Waits for the install job by default, then "
         "healthchecks. Configure it afterwards with setup_connector (get_default=true, then save). Returns "
         "installed_version: the version the box lists after the install, read back from the box.",
         _obj(
@@ -4663,6 +4708,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
                         "A connector folder (the one build_connector checked; it is packed and uploaded "
                         "in one step, no packaging command needed) or a local connector .tgz."
                     ),
+                },
+                "agent": {
+                    "type": "string",
+                    "description": "Automation agent to install on as well (with path). Omit to install on the "
+                    "tenant only. Agent SSH access is configured on the server, never passed here.",
                 },
                 "version": {"type": "string", "description": "Version to install (Content Hub path only)."},
                 "replace": {

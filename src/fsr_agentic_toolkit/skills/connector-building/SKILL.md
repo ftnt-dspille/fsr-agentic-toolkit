@@ -41,7 +41,7 @@ again, until it comes back `answered`.
 | --- | --- |
 | Start a new integration | `scaffold_connector(directory, ops=[...])`, then `build_connector(directory)` — a clean foundation, not a hand-rolled skeleton |
 | Fix / review an existing connector | `build_connector(directory)` — then edit what it flags and re-run |
-| Install + smoke-test on a box | `install_connector(path=<the folder>)` (packs, installs, recycles workers, healthchecks; bumps the version on reupload so you don't get a ghost connector) |
+| Install + smoke-test on a box | `install_connector(path=<the folder>)` (packs, installs, recycles workers, healthchecks; bumps the version on reupload so you don't get a ghost connector; add `agent=<agent name>` to put it on an agent too, none means tenant only) |
 
 **Read and edit with your own file tools.** Open the files with your read tool (not a shell loop or `cat` chain) and
 change `info.json` and `operations.py` with your edit or write tool, never with a script run in the shell (python, sed, a heredoc): a reviewer can read

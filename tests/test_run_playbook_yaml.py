@@ -348,3 +348,40 @@ playbooks:
     out = run_mod.run_playbook_yaml(yaml_text)
     assert out.status == "blocked"
     assert "Record IRI is empty" in " ".join(out.unknowns)
+
+
+def _log_config(**flags):
+    cfg = {"debug": False, "failed_workflow": False, "allow_pb_to_override": False, **flags}
+    return SimpleNamespace(**cfg)
+
+
+def test_forced_debug_run_says_so_and_names_the_box_log_config(monkeypatch):
+    client, _ = _wire(monkeypatch)
+    client.system_settings = SimpleNamespace(get_playbook_log_config=lambda: _log_config())
+    r = R.run_playbook_yaml(YAML)
+    note = [f for f in r.findings if "forced to DEBUG" in f.claim]
+    assert note and "force_debug=true" in note[0].claim
+    assert "debug=false failed_workflow=false allow_pb_to_override=false" in note[0].claim
+    assert r.data["logging"] == {"forced_debug": True, "box": {
+        "debug": False, "failed_workflow": False, "allow_pb_to_override": False}}
+    assert r.status == "answered"  # the note is a finding, not an unknown
+
+
+def test_forced_debug_note_says_when_the_box_config_cannot_be_read(monkeypatch):
+    client, _ = _wire(monkeypatch)
+
+    def boom():
+        raise RuntimeError("403 forbidden")
+
+    client.system_settings = SimpleNamespace(get_playbook_log_config=boom)
+    r = R.run_playbook_yaml(YAML)
+    assert any("could not be read" in f.claim and "403" in f.claim for f in r.findings)
+    assert r.data["logging"]["box"] is None and "403" in r.data["logging"]["unreadable"]
+
+
+def test_caller_override_of_force_debug_gets_no_note(monkeypatch):
+    client, _ = _wire(monkeypatch)
+    client.system_settings = SimpleNamespace(get_playbook_log_config=lambda: _log_config())
+    r = R.run_playbook_yaml(YAML, env={"force_debug": False})
+    assert not any("forced to DEBUG" in f.claim for f in r.findings)
+    assert "logging" not in r.data

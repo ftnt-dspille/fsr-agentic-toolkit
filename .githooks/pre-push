@@ -3,6 +3,8 @@
 # minutes to find in CI. `make install` puts this in .git/hooks, where the machine's global hooks chain to it.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
+# git exports GIT_DIR (and friends) to hooks in a linked worktree; tests that run git in a temp dir would then rewrite THIS repo (core.bare, index). cwd is the work tree, so discovery still works.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 py="$root/.venv/bin/python"
 [ -x "$py" ] || { echo "pre-push: no .venv in this checkout; run 'make install' first" >&2; exit 1; }
 "$py" -c "import ruff, pytest" 2>/dev/null || { echo "pre-push: ruff or pytest is not installed in .venv; run 'make install'" >&2; exit 1; }
@@ -10,6 +12,12 @@ echo "pre-push: floors on our own packages exist on PyPI" >&2
 "$py" "$root/scripts/check_floors.py" || { echo "pre-push: a floor is not on PyPI (CI would fail to install)" >&2; exit 1; }
 echo "pre-push: ruff check" >&2
 "$py" -m ruff check "$root" -q || { echo "pre-push: ruff failed (CI's lint job would too). Try: make fix" >&2; exit 1; }
+echo "pre-push: docs/reference is current (docs.yml gate)" >&2
+"$py" "$root/scripts/gen_reference.py" --check || { echo "pre-push: docs/reference is stale (CI's docs job would fail). Run: make docs-reference and commit" >&2; exit 1; }
+if command -v uvx >/dev/null; then
+  echo "pre-push: mkdocs build --strict" >&2
+  NO_MKDOCS_2_WARNING=1 uvx --with "mkdocs-material>=9.5,<10" --with "$root" mkdocs build --strict -q -d "$(mktemp -d)" || { echo "pre-push: mkdocs strict build failed (CI's docs job would too)" >&2; exit 1; }
+fi
 echo "pre-push: pytest" >&2
 cd "$root"
 if ! out="$(TOOLKIT_LIKE_CI=1 "$py" -m pytest -q -x -p no:cacheprovider 2>&1)"; then
