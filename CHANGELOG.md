@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `bump_widget` with `part: repair` renames a widget's controllers to a version somebody edited by hand. It used to refuse and leave no way to fix it with a tool.
+
 - `lint_widget`, `scaffold_widget`, `bump_widget`, `scaffold_connector`, `find_pyfsr_method` and `playbook_yaml_reference` run with no box configured, as the widget skill always said, and while the box is down.
 
 - `survey_box`, `find_records`, `get_record` and `debug_playbook_run` ask the client to stay loaded (`anthropic/alwaysLoad`), so a client that loads tools on demand starts without a search. Other clients ignore the mark.

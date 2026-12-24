@@ -89,7 +89,7 @@ commands (`npm install`, `npm test`, `npx jest`), run from inside the widget fol
 Controller names are derived, never typed: `<name><digits>DevCtrl` and `edit<Name><digits>DevCtrl`,
 where `<digits>` is the version with the dots removed (`1.0.0` gives `100`). A mismatch does not
 error. The widget is blank. Change the version only with `bump_widget`, which rewrites the names in
-step.
+step. Someone already changed it by hand? `bump_widget` with `part: repair` renames the controllers to it.
 
 ## Reading the lint
 

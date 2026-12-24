@@ -946,7 +946,7 @@ Raise a widget folder's version (patch, minor or major) and rename both controll
 | Argument | Type | Description |
 |---|---|---|
 | `path` (required) | string | Widget folder (or the repo holding widget/). |
-| `part` | `patch` or `minor` or `major` | Default patch. |
+| `part` | `patch` or `minor` or `major` or `repair` | Which part to raise (default patch). repair keeps the version and renames the controllers to match it, after someone edited the version by hand. |
 
 
 ### `deploy_widget`

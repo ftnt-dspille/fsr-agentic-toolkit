@@ -274,3 +274,19 @@ def test_a_widget_goals_planted_fault_fails_its_checks_until_it_is_fixed(g, tmp_
     left = [c.detail for c in state() if not c.passed]
     # undoing the edit cannot do what the task asks for beyond it (theme colours, the renamed version)
     assert len(left) <= 1, left
+
+
+def test_a_round_does_not_start_when_the_toolkit_server_is_down(tmp_path, capsys):
+    script = tmp_path / "broken"
+    script.write_text("#!/bin/sh\necho 'ValueError: no box' >&2\nexit 1\n")
+    script.chmod(0o755)
+    assert "no box" in h.server_problem(h.Toolkit([str(script)], {}))
+    assert h.main(["run", "--toolkit", str(script), "--out", str(tmp_path / "out")]) == 2
+
+
+def test_the_server_check_passes_for_a_working_server(tmp_path):
+    cfg = tmp_path / "i.toml"
+    cfg.write_text('[instances.none]\nbase_url = "https://fortisoar.example.com"\n'
+                   '[instances.none.auth]\ntype = "api_key"\nkey = "not-real"\n')
+    argv = [sys.executable, "-m", "fsr_agentic_toolkit.cli"]
+    assert h.server_problem(h.Toolkit(argv, {"PYFSR_INSTANCES": str(cfg)})) == ""
