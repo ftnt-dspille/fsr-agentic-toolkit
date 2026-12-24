@@ -517,11 +517,16 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "Read the box back after a write and report what actually changed. Name a record "
         "(module + uuid) and the field values the write should have set; any mismatch makes the "
         "result partial, naming the field. Use after create_record / update_record / a run.",
-        _obj({"module": _STR, "uuid": _STR,
+        _obj({"module": {**_STR, "description": "Module of the record to read back, e.g. alerts."},
+              "uuid": {**_STR, "description": "The record's uuid (the bare id, not the IRI)."},
               "fields": {"type": "object", "description": "field -> expected value. A picklist value may be its label, "
                          "or {'@id': <item IRI>, 'itemValue': <label it had>} to compare by item: a same item under a "
                          "new label is reported as 'value renamed'."},
-              "assertions": {"type": "array", "items": {"type": "object"}}}),
+              "assertions": {"type": "array", "items": {"type": "object"},
+                             "description": "Checks across records instead of one record's fields: "
+                                            "{kind: record_exists | record_count | field_equals, module, filters: "
+                                            "{field: value}}. record_count adds op (eq, ne, gt, gte, lt, lte) and value; "
+                                            "field_equals adds field and value."}}),
         _wf(_verify_effect),
         workflow=True,
         aliases=("verify_effect",),
@@ -531,7 +536,8 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "What this box has for a goal, in one call: each named module's real field names and "
         "picklist values, whether the caller can read it (and if not, which break: unpublished, "
         "role or team, with the fix), and the configured connectors matching the goal.",
-        _obj({"goal": _STR, "modules": _STRS,
+        _obj({"goal": {**_STR, "description": "What you want to do, in plain words; matched against the box's connectors."},
+              "modules": {**_STRS, "description": "Modules to describe, by type name, e.g. [\"alerts\", \"incidents\"]."},
               "fresh": {"type": "boolean",
                         "description": "Skip the 2-minute cache (after you changed the box)."},
               "detail": {"type": "boolean",
@@ -570,12 +576,16 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "publish_only=true commits ALL staged schema changes appliance-wide (every staged change "
         "ships at once, staged deletes included): say exactly what will ship before calling it.",
         _obj({"module": {**_STR, "description": "Module type, lowercase_with_underscores (not for publish_only)."},
-              "label": _STR, "plural": _STR,
+              "label": {**_STR, "description": "Display name of one record, e.g. Lost Laptop."},
+              "plural": {**_STR, "description": "Display name of the list, e.g. Lost Laptops."},
               "fields": {"type": "array", "items": {"type": "object"},
                          "description": "[{name, type[, picklist][, required][, label]}]; picklist is a "
                                         "list of values (created) or the name of an existing picklist"},
-              "roles": _STRS, "probe_record": {"type": "object"},
-              "check_only": {"type": "boolean"},
+              "roles": {**_STRS, "description": "Names of existing roles that get access to the module (list_roles shows them; default: Full App Permissions)."},
+              "probe_record": {"type": "object",
+                               "description": "Field values for the test record that proves create works (default: built from the fields)."},
+              "check_only": {"type": "boolean",
+                             "description": "Write nothing: say whether the caller can use the module and what is missing."},
               "stage_only": {"type": "boolean", "description": "Stage the schema only: no publish, no role grant, no probe."},
               "publish_only": {"type": "boolean", "description": "Publish the staged schema changes (no module needed)."},
               "grant_to": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
@@ -626,7 +636,7 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "description": {**_STR, "description": "Markdown: what it does, what to tune, where to get its connectors."},
               "use_cases": {**_STRS, "description": "soarshelf use-case ids (triage, enrichment, phishing, containment, "
                             "vulnerability, identity, case-management, ingestion, notification, reporting, utility)."},
-              "tags": _STRS,
+              "tags": {**_STRS, "description": "Search words shown on the item's soarshelf page."},
               "version": {**_STR, "description": "Version to publish; a re-upload of an item you own must go up."},
               "min_version": {**_STR, "description": "Minimum FortiSOAR version, e.g. 7.6.0."},
               "changes": {**_STR, "description": "What changed (for an update)."},
@@ -662,7 +672,9 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "Fix a playbook from a debug_playbook_run diagnosis: pass the debug_playbook_run result id as follow_up "
         "and the YAML. Mechanical fixes are applied and re-validated (data.yaml); the rest are "
         "listed for a hand edit. Publishing the fix is a separate call.",
-        _obj({"follow_up": _STR, "yaml_text": _STR}, ["follow_up", "yaml_text"]),
+        _obj({"follow_up": {**_STR, "description": "The id of the debug_playbook_run result to fix from."},
+              "yaml_text": {**_STR, "description": "The playbook's current YAML (get_playbook_yaml returns it)."}},
+             ["follow_up", "yaml_text"]),
         _wf(_repair_playbook),
         workflow=True,
     ),
@@ -681,7 +693,9 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "Orient on the modules a playbook touches, then check the playbook YAML with "
         "verify_playbook and hand back the next calls (publish, then verify_write on a test "
         "record). Without yaml_text it returns the facts to write the playbook from.",
-        _obj({"goal": _STR, "yaml_text": _STR, "modules": _STRS}, ["goal"]),
+        _obj({"goal": {**_STR, "description": "What the playbook should do, in plain words."},
+              "yaml_text": {**_STR, "description": "The playbook YAML to check. Leave out to get the facts to write it from."},
+              "modules": {**_STRS, "description": "Modules the playbook reads or writes, e.g. [\"alerts\"]."}}, ["goal"]),
         _wf(_build_playbook),
         workflow=True,
     ),
@@ -719,12 +733,16 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "env": {"type": "object",
                       "description": "Top-level trigger values; fills vars.input.params for a "
                                      "start step that declares inputVariables."},
-              "record_uuid": _STR, "module": _STR,
-              "answers": {"type": "object"},
+              "record_uuid": {**_STR, "description": "The record to run on, for a playbook with a record trigger."},
+              "module": {**_STR, "description": "Module of record_uuid, e.g. alerts."},
+              "answers": {"type": "object",
+                          "description": "Replies for manual input or approval steps: {prompt title or variable: value}."},
               "timeout": {"type": "number", "description": "Seconds to wait for the run (default 120)."},
               "overwrite_changed": {"type": "boolean",
                                     "description": "Discard live UI-edited steps the YAML lacks."},
-              "cleanup": {"type": "boolean"}}, ["yaml_text"]),
+              "cleanup": {"type": "boolean",
+                          "description": "Afterwards delete the collection and playbooks this call created (default false)."}},
+             ["yaml_text"]),
         _wf(_run_playbook_yaml),
         mutating=True,
         workflow=True,
@@ -755,8 +773,8 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "secrets": {"type": "object",
                           "description": "Secret fields by name, each a reference: "
                                          "{'env': 'FSR_SECRET_<CONNECTOR>__<FIELD>'} or {'file': '<name>'}. Never a value."},
-              "version": _STR,
-              "make_default": {"type": "boolean"},
+              "version": {**_STR, "description": "Connector version to configure or install (leave out for the installed one)."},
+              "make_default": {"type": "boolean", "description": "Make this configuration the connector's default."},
               "agent": {**_STR, "description": "Save on a remote agent (its uuid); omit for the hub."},
               "exist_ok": {"type": "boolean", "description": "A configuration with this name exists: overwrite it (default true); false refuses."},
               "autofill": {"type": "boolean", "description": "Fill schema-defaulted fields the save omits (default true)."},

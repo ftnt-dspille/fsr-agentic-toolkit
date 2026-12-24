@@ -17,6 +17,19 @@ def test_every_skill_ships_with_a_description():
         assert S._description(src / "SKILL.md"), name
 
 
+def test_every_skill_header_is_strict_yaml():
+    """An unquoted ': ' in a description is invalid YAML: a strict agent drops the header, and with it the skill."""
+    import yaml
+
+    for name, src in S.bundled().items():
+        text = (src / "SKILL.md").read_text()
+        assert text.startswith("---\n"), name
+        head = yaml.safe_load(text.split("\n---", 1)[0][4:])
+        assert head["name"] == name
+        assert 0 < len(head["description"]) <= 1024, name
+        assert S._description(src / "SKILL.md") == " ".join(head["description"].split()), name
+
+
 def test_skills_name_only_tools_the_toolkit_has():
     import re
 
