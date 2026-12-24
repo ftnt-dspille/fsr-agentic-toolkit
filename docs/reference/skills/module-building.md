@@ -23,7 +23,7 @@ role table are in `reference.md` next to this file.
    the values come from the user.
 3. **Name it.** Type name is lowercase_with_underscores (`loaner_laptop`); the label is
    what people read. Ask the user for the name only if the goal does not give one.
-4. **Roles.** `whoami` shows the caller's role. Ask which roles should read and write
+4. **Roles.** `survey_box(modules=[...])` shows what the caller's roles can do. Ask which roles should read and write
    (the default grant is Full App Permissions, which is broader than most modules need).
    Pass them as `roles=[...]`.
 5. **Plan with no change.** `provision_module(module, label, plural, fields, roles,

@@ -10,16 +10,16 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | Skill | Tools it names (mentions) |
 |---|---|
 | [box-onboarding](skills/box-onboarding.md) | `healthcheck_connector` (3), `list_connectors` (2), `lookup_connector_operation` (2), `record_timeline` (2), `list_connector_operations` (1), `list_modules` (1), `survey_box` (1) |
-| [connector-building](skills/connector-building.md) | `build_connector` (9), `install_connector` (3), `scaffold_connector` (3), `scan_connector_code` (2), `setup_connector` (2), `list_connector_operations` (1) |
+| [connector-building](skills/connector-building.md) | `build_connector` (11), `install_connector` (3), `scaffold_connector` (3), `setup_connector` (2), `list_connector_operations` (1) |
 | [connector-secrets](skills/connector-secrets.md) | `setup_connector` (3), `lookup_connector_operation` (2), `healthcheck_connector` (1), `list_connector_operations` (1) |
 | [dashboard-building](skills/dashboard-building.md) | `create_dashboard` (2), `get_dashboard` (2), `update_dashboard` (2), `widget_config_fields` (2), `find_widgets` (1), `list_dashboards` (1), `verify_widget` (1) |
-| [debug-and-repair](skills/debug-and-repair.md) | `debug_playbook_run` (6), `get_playbook_yaml` (3), `provision_module` (3), `trigger_schedule_now` (3), `find_records` (2), `get_execution_context` (2), `picklists` (2), `publish_playbook` (2), `repair_playbook` (2), `answer_input` (1), `compile_playbook_yaml` (1), `describe_module` (1), `get_playbook_run` (1), `healthcheck_connector` (1), `list_pending_inputs` (1), `list_playbook_runs` (1), `list_playbooks` (1), `setup_connector` (1), `terminate_playbook_run` (1), `update_record` (1) |
-| [investigation](skills/investigation.md) | `find_records` (7), `investigate_alert` (4), `search_records` (4), `add_comment` (2), `call_registered_mcp_tool` (2), `describe_module` (1), `get_investigation_result` (1), `healthcheck_connector` (1), `link_records` (1), `list_ai_config` (1), `list_connector_operations` (1), `list_connectors` (1), `list_registered_mcp_tools` (1), `list_related_records` (1), `lookup_connector_operation` (1), `record_timeline` (1), `run_connector_operation` (1), `run_fortiai_investigation` (1), `survey_box` (1), `update_record` (1) |
-| [module-building](skills/module-building.md) | `provision_module` (14), `picklists` (10), `verify_write` (3), `create_record` (2), `whoami` (2), `delete_module` (1), `describe_module` (1), `list_roles` (1), `survey_box` (1) |
-| [playbook-authoring](skills/playbook-authoring.md) | `create_record` (5), `list_connector_operations` (5), `provision_module` (5), `render_jinja` (5), `run_playbook` (5), `run_playbook_yaml` (5), `playbook_yaml_reference` (4), `compile_playbook_yaml` (3), `get_playbook_run` (3), `get_record` (3), `lookup_connector_operation` (3), `answer_input` (2), `get_step_type` (2), `install_connector` (2), `list_connectors` (2), `list_pending_inputs` (2), `picklists` (2), `update_record` (2), `upsert_record` (2), `debug_playbook_run` (1), `describe_module` (1), `find_recipe` (1), `find_records` (1), `get_playbook_yaml` (1), `list_playbook_runs` (1), `list_playbooks` (1), `list_related_records` (1), `plan_use_case` (1), `publish_playbook` (1), `record_timeline` (1), `run_connector_operation` (1), `schedule_playbook` (1), `search_content_hub` (1), `setup_connector` (1), `survey_box` (1), `terminate_playbook_run` (1) |
-| [prove-the-work](skills/prove-the-work.md) | `provision_module` (3), `verify_write` (3), `get_record` (2), `add_comment` (1), `create_record` (1), `debug_playbook_run` (1), `delete_record` (1), `get_playbook_run` (1), `healthcheck_connector` (1), `install_connector` (1), `investigate_alert` (1), `lookup_connector_operation` (1), `publish_playbook` (1), `run_playbook_yaml` (1), `setup_connector` (1) |
-| [use-case-building](skills/use-case-building.md) | `get_playbook_run` (2), `provision_module` (2), `survey_box` (2), `verify_write` (2), `build_playbook` (1), `list_connectors` (1), `picklists` (1), `plan_use_case` (1), `publish_playbook` (1), `schedule_playbook` (1), `trigger_schedule_now` (1) |
-| [widget-angularjs](skills/widget-angularjs.md) | `lint_widget` (9), `provision_module` (7), `verify_widget` (6), `bump_widget` (5), `picklists` (4), `read_dashboard_widget` (4), `deploy_widget` (3), `find_records` (1), `place_widget` (1), `scaffold_widget` (1) |
+| [debug-and-repair](skills/debug-and-repair.md) | `debug_playbook_run` (8), `get_playbook_yaml` (3), `schedule_playbook` (3), `find_records` (2), `picklists` (2), `publish_playbook` (2), `repair_playbook` (2), `answer_input` (1), `compile_playbook_yaml` (1), `describe_module` (1), `get_playbook_run` (1), `healthcheck_connector` (1), `list_pending_inputs` (1), `list_playbook_runs` (1), `list_playbooks` (1), `setup_connector` (1), `terminate_playbook_run` (1), `update_record` (1) |
+| [investigation](skills/investigation.md) | `find_records` (11), `investigate_alert` (4), `add_comment` (2), `describe_module` (1), `get_investigation_result` (1), `healthcheck_connector` (1), `link_records` (1), `list_connector_operations` (1), `list_connectors` (1), `list_related_records` (1), `lookup_connector_operation` (1), `record_timeline` (1), `run_connector_operation` (1), `run_fortiai_investigation` (1), `survey_box` (1), `update_record` (1) |
+| [module-building](skills/module-building.md) | `picklists` (10), `provision_module` (7), `survey_box` (3), `verify_write` (3), `create_record` (2), `delete_module` (1), `describe_module` (1), `list_roles` (1) |
+| [playbook-authoring](skills/playbook-authoring.md) | `create_record` (7), `playbook_yaml_reference` (7), `list_connector_operations` (5), `render_jinja` (5), `run_playbook` (5), `run_playbook_yaml` (5), `compile_playbook_yaml` (3), `get_playbook_run` (3), `get_record` (3), `lookup_connector_operation` (3), `answer_input` (2), `install_connector` (2), `list_connectors` (2), `list_pending_inputs` (2), `picklists` (2), `update_record` (2), `debug_playbook_run` (1), `describe_module` (1), `find_records` (1), `get_playbook_yaml` (1), `list_playbook_runs` (1), `list_playbooks` (1), `list_related_records` (1), `plan_use_case` (1), `publish_playbook` (1), `record_timeline` (1), `run_connector_operation` (1), `schedule_playbook` (1), `search_content_hub` (1), `setup_connector` (1), `survey_box` (1), `terminate_playbook_run` (1) |
+| [prove-the-work](skills/prove-the-work.md) | `verify_write` (3), `get_record` (2), `add_comment` (1), `create_record` (1), `debug_playbook_run` (1), `delete_record` (1), `get_playbook_run` (1), `healthcheck_connector` (1), `install_connector` (1), `investigate_alert` (1), `lookup_connector_operation` (1), `provision_module` (1), `publish_playbook` (1), `run_playbook_yaml` (1), `setup_connector` (1) |
+| [use-case-building](skills/use-case-building.md) | `get_playbook_run` (2), `schedule_playbook` (2), `survey_box` (2), `verify_write` (2), `compile_playbook_yaml` (1), `list_connectors` (1), `picklists` (1), `plan_use_case` (1), `provision_module` (1), `publish_playbook` (1) |
+| [widget-angularjs](skills/widget-angularjs.md) | `lint_widget` (9), `verify_widget` (6), `bump_widget` (5), `picklists` (4), `read_dashboard_widget` (4), `deploy_widget` (3), `find_records` (1), `place_widget` (1), `scaffold_widget` (1) |
 | [widget-building](skills/widget-building.md) | `verify_widget` (12), `deploy_widget` (6), `lint_widget` (5), `picklists` (5), `find_widgets` (4), `read_dashboard_widget` (4), `scaffold_widget` (4), `survey_box` (4), `update_dashboard` (4), `bump_widget` (3), `find_records` (3), `place_widget` (3), `describe_module` (2), `create_dashboard` (1), `update_view_layout` (1), `widget_config_fields` (1) |
 | [widget-design](skills/widget-design.md) | (none) |
 
@@ -31,7 +31,6 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | `list_roles` | [module-building](skills/module-building.md) |
 | `describe_module` | [debug-and-repair](skills/debug-and-repair.md), [investigation](skills/investigation.md), [module-building](skills/module-building.md), [playbook-authoring](skills/playbook-authoring.md), [widget-building](skills/widget-building.md) |
 | `get_record` | [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
-| `search_records` | [investigation](skills/investigation.md) |
 | `find_records` | [debug-and-repair](skills/debug-and-repair.md), [investigation](skills/investigation.md), [playbook-authoring](skills/playbook-authoring.md), [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
 | `create_record` | [module-building](skills/module-building.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
 | `update_record` | [debug-and-repair](skills/debug-and-repair.md), [investigation](skills/investigation.md), [playbook-authoring](skills/playbook-authoring.md) |
@@ -49,34 +48,23 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | `get_playbook_run` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md), [use-case-building](skills/use-case-building.md) |
 | `run_fortiai_investigation` | [investigation](skills/investigation.md) |
 | `get_investigation_result` | [investigation](skills/investigation.md) |
-| `list_ai_config` | [investigation](skills/investigation.md) |
-| `list_registered_mcp_tools` | [investigation](skills/investigation.md) |
-| `call_registered_mcp_tool` | [investigation](skills/investigation.md) |
 | `delete_module` | [module-building](skills/module-building.md) |
-| `get_execution_context` | [debug-and-repair](skills/debug-and-repair.md) |
-| `upsert_record` | [playbook-authoring](skills/playbook-authoring.md) |
-| `schedule_playbook` | [playbook-authoring](skills/playbook-authoring.md), [use-case-building](skills/use-case-building.md) |
-| `trigger_schedule_now` | [debug-and-repair](skills/debug-and-repair.md), [use-case-building](skills/use-case-building.md) |
+| `schedule_playbook` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md), [use-case-building](skills/use-case-building.md) |
 | `plan_use_case` | [playbook-authoring](skills/playbook-authoring.md), [use-case-building](skills/use-case-building.md) |
-| `whoami` | [module-building](skills/module-building.md) |
 | `list_connector_operations` | [box-onboarding](skills/box-onboarding.md), [connector-building](skills/connector-building.md), [connector-secrets](skills/connector-secrets.md), [investigation](skills/investigation.md), [playbook-authoring](skills/playbook-authoring.md) |
 | `install_connector` | [connector-building](skills/connector-building.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
 | `list_playbooks` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md) |
 | `get_playbook_yaml` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md) |
-| `compile_playbook_yaml` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md) |
+| `compile_playbook_yaml` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md), [use-case-building](skills/use-case-building.md) |
 | `publish_playbook` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md), [use-case-building](skills/use-case-building.md) |
 | `playbook_yaml_reference` | [playbook-authoring](skills/playbook-authoring.md) |
-| `find_recipe` | [playbook-authoring](skills/playbook-authoring.md) |
-| `get_step_type` | [playbook-authoring](skills/playbook-authoring.md) |
-| `scan_connector_code` | [connector-building](skills/connector-building.md) |
 | `scaffold_connector` | [connector-building](skills/connector-building.md) |
 | `debug_playbook_run` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
 | `verify_write` | [module-building](skills/module-building.md), [prove-the-work](skills/prove-the-work.md), [use-case-building](skills/use-case-building.md) |
 | `survey_box` | [box-onboarding](skills/box-onboarding.md), [investigation](skills/investigation.md), [module-building](skills/module-building.md), [playbook-authoring](skills/playbook-authoring.md), [use-case-building](skills/use-case-building.md), [widget-building](skills/widget-building.md) |
-| `provision_module` | [debug-and-repair](skills/debug-and-repair.md), [module-building](skills/module-building.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md), [use-case-building](skills/use-case-building.md), [widget-angularjs](skills/widget-angularjs.md) |
+| `provision_module` | [module-building](skills/module-building.md), [prove-the-work](skills/prove-the-work.md), [use-case-building](skills/use-case-building.md) |
 | `repair_playbook` | [debug-and-repair](skills/debug-and-repair.md) |
 | `investigate_alert` | [investigation](skills/investigation.md), [prove-the-work](skills/prove-the-work.md) |
-| `build_playbook` | [use-case-building](skills/use-case-building.md) |
 | `build_connector` | [connector-building](skills/connector-building.md) |
 | `run_playbook_yaml` | [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
 | `setup_connector` | [connector-building](skills/connector-building.md), [connector-secrets](skills/connector-secrets.md), [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
@@ -105,7 +93,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 
 These are served to the agent but no skill tells it when to use them. Each is either self-explanatory from its description, or a gap in a skill.
 
-`bulk_update_records`, `unlink_records`, `republish_connector`, `find_pyfsr_method`, `list_agent_sessions`, `get_agent_session`, `delete_schedule`, `create_user`, `delete_playbook_collection`, `validate_connector`, `set_playbook_log_config`, `share_to_soarshelf`, `delete_dashboard`, `run_read_command`, `run_csadm_command`, `run_any_command`, `soarshelf_login`
+`bulk_update_records`, `find_pyfsr_method`, `list_agent_sessions`, `list_ai_config`, `create_user`, `delete_playbook_collection`, `set_playbook_log_config`, `share_to_soarshelf`, `delete_dashboard`, `run_read_command`, `run_csadm_command`, `run_any_command`
 
 ## Tool-like names in a skill that are not tools
 

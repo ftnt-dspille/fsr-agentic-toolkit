@@ -267,10 +267,10 @@ def test_provision_spec_lists_timeout():
 def test_cli_setup_failure_is_the_tool_error_shape(monkeypatch, capsys):
     monkeypatch.delenv("FSR_BASE_URL", raising=False)
     monkeypatch.setenv("PYFSR_INSTANCES", "/nonexistent/instances.toml")
-    rc = cli.main(["call", "whoami", "{}", "--json"])
+    rc = cli.main(["call", "list_modules", "{}", "--json"])
     out = json.loads(capsys.readouterr().out)
     assert rc == 1
-    assert "error" in out and out["error"]["tool"] == "whoami"
+    assert "error" in out and out["error"]["tool"] == "list_modules"
 
 
 def test_cli_call_json_is_not_capped(monkeypatch, capsys):
@@ -283,10 +283,10 @@ def test_cli_call_json_is_not_capped(monkeypatch, capsys):
     assert tools.dispatch(_Client(), "probe_big_output", {}, full=True) == big
 
 
-def test_cli_surface_lists_search_records_arguments(capsys):
+def test_cli_surface_lists_find_records_arguments(capsys):
     cli.main(["tools"])
     text = capsys.readouterr().out
-    line = next(ln for ln in text.splitlines() if ln.startswith("search_records"))
+    line = next(ln for ln in text.splitlines() if ln.startswith("find_records"))
     assert "args:" in text[text.index(line):text.index(line) + 300] or "module" in text
 
 

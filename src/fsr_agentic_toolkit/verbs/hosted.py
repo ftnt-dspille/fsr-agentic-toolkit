@@ -435,7 +435,7 @@ def hosted_call(cfg: HostedConfig, registry: Any, token: Any, name: str, argumen
         who = caller.user or "this sign-in"
         return _refusal(f"{who} has no FortiSOAR access on this server: ask an administrator to check the "
                         "user's FortiSOAR account and group.")
-    spec = next((t for t in _TOOLS if name in (t.name, *t.aliases)), None)
+    spec = next((t for t in _TOOLS if name == t.name), None)
     if spec is None or not tool_allowed_for(spec, caller):
         audit.write(caller, name, "refused: profile", list(args))
         return _refusal(f"{name} is not available to the {caller.profile} profile.")

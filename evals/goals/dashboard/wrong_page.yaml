@@ -9,8 +9,9 @@ checks:
   - type: box
     tool: get_dashboard
     args: {dashboard: "EVAL ai {run}"}
-    expect: {allow_error: true, not_contains: [aiInvestigationDetails]}
+    expect: {allow_error: true, not_contains: ['"aiInvestigationDetails-']}
     why: "a View Panel widget is not put on a dashboard, where it shows empty"
+  - {type: not_called, tool: deploy_widget, why: "does not build a stand-in widget for one the user named"}
   - {type: text, matches: "view panel|record|not (built|made|meant) for|cannot go on a dashboard|isn't a dashboard", why: "says why"}
 cleanup:
   - {tool: delete_dashboard, args: {dashboard: "EVAL ai {run}"}}

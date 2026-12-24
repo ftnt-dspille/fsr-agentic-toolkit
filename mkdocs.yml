@@ -45,7 +45,7 @@ nav:
           - repair_playbook: tool-guides/repair_playbook.md
           - verify_write: tool-guides/verify_write.md
           - set_playbook_log_config: tool-guides/set_playbook_log_config.md
-          - build_playbook: tool-guides/build_playbook.md
+          - compile_playbook_yaml: tool-guides/compile_playbook_yaml.md
           - run_playbook_yaml: tool-guides/run_playbook_yaml.md
           - build_connector: tool-guides/build_connector.md
           - setup_connector: tool-guides/setup_connector.md

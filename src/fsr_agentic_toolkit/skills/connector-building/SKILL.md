@@ -23,7 +23,7 @@ dispatch dict), and `connector.py` (a `Connector` subclass with `execute()` and
    because it writes files). Then `build_connector(directory)` checks it: it only reads, runs the
    gates and returns each blocking issue with the next call.
 2. Edit the files it flags and run `build_connector` again until it reports `answered`.
-3. `scan_connector_code(directory)` runs the code-safety scan on its own (no box, nothing
+3. `build_connector(directory, only="scan")` runs the code-safety scan on its own (no box, nothing
    executed). Use it when you want only that check, for example after a hand edit.
 4. Install with `install_connector(path=<the connector folder>)`: it packs the
    folder and uploads it in one call (no packaging command, no copy). Then `setup_connector` and
@@ -91,7 +91,7 @@ Do not assume an operation exists because the vendor has one.
 
 ## Where this lives
 
-The static gates are the domain layer (`fsr_playbooks.connectors`); `scan_connector_code` is the
+The static gates are the domain layer (`fsr_playbooks.connectors`); `build_connector(only="scan")` is the
 same code-safety scan on its own (reads the code only, no box, nothing executed) when you want
 just that check; scaffold,
 package and deploy are pyfsr (`pyfsr.connector_dev`); `build_connector` composes

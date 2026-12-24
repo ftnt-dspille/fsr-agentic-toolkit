@@ -39,7 +39,7 @@ class _Client:
 
 def test_term_search_finds_record_the_index_misses():
     c = _Client()
-    out = tools.dispatch(c, "search_records", {"module": "agentlab_assets", "term": "web"})
+    out = tools.dispatch(c, "find_records", {"module": "agentlab_assets", "text": "web"})
     assert out["total"] == 1
     assert out["members"][0]["uuid"] == "u1"
     body = c.store["query_body"]
@@ -53,13 +53,13 @@ def test_term_search_finds_record_the_index_misses():
 
 def test_zero_result_reports_the_queries_it_ran():
     c = _Client()
-    out = tools.dispatch(c, "search_records", {"module": "agentlab_assets", "term": "nomatch"})
+    out = tools.dispatch(c, "find_records", {"module": "agentlab_assets", "text": "nomatch"})
     assert out["total"] == 0
     assert out["search"]["field_match"]["searched_fields"] == ["name", "owner"]
 
 
 def test_no_text_fields_says_fallback_skipped():
     c = _Client(fields=[])
-    out = tools.dispatch(c, "search_records", {"module": "agentlab_assets", "term": "web"})
+    out = tools.dispatch(c, "find_records", {"module": "agentlab_assets", "text": "web"})
     assert out["total"] == 0
     assert "skipped" in out["search"]["field_match"]

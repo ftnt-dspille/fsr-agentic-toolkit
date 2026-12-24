@@ -9,7 +9,7 @@
 
 ## The loop
 
-1. Find a pattern before writing from a blank file. `find_recipe(query="<the goal in
+1. Find a pattern before writing from a blank file. `playbook_yaml_reference(recipe="<the goal in
    plain words>")` ranks the library's canonical playbooks (enrichment, containment,
    HITL approval, decision branch, parent-child, ingestion, ...), each with `when_to_use`
    and a worked example to copy. `plan_use_case(use_case="<what you want>")` classifies
@@ -17,7 +17,7 @@
 2. `survey_box(goal=..., modules=[...])`: the real field names, picklist values and
    your access. Never guess a field name. To find one field in a big module, filter instead of
    paging: `describe_module(module="alerts", match="ip", compact=true)` lists every IP-like field in one call.
-3. `get_step_type(name=<step type>)` for any step you have not written before: its
+3. `playbook_yaml_reference(step_type=<step type>)` for any step you have not written before: its
    accepted YAML keys, with examples. For a trigger or `manual_input` it returns the
    complete input-field catalog — every `kind:` value, the data-source key each needs,
    and the `visible_when:` operators — so you don't guess the shapes; an unknown name
@@ -118,7 +118,7 @@ playbooks:
 - `vars.input.records[0]` is the record that triggered the run; an earlier step's
   output is `vars.steps.<Step_Name>` (spaces become underscores).
 - Every step but the last names its `next`; a step with no path to it never runs.
-- Look up only what this example lacks: `get_step_type(name="<step type>")` for a step
+- Look up only what this example lacks: `playbook_yaml_reference(step_type="<step type>")` for a step
   you have not used (create_record, find_record, code_snippet, connector, decision,
   set_variable, manual_input...), and `playbook_yaml_reference(topic="Variables and
   Jinja")` for expressions and the broader topics. Do not read the whole reference first.

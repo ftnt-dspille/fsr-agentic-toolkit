@@ -27,7 +27,7 @@ hidden from its model until the host opts in.
 | `survey_box` | read | Module fields and picklists, read access (and the fix if access is broken), matching connectors |
 | `debug_playbook_run` | read | Why a playbook did or did not run: the failing step, its error, step args that don't render, the defined-vs-run diff, and the trigger or schedule check when no run has started since |
 | `repair_playbook` | read | Mechanical fixes applied to a playbook's YAML and re-validated; the rest listed |
-| `build_playbook` | read | Facts to write the playbook from, or a checked playbook plus the next calls |
+| `compile_playbook_yaml` (`goal`) | read | Facts to write the playbook from, or a checked playbook plus the next calls |
 | `build_connector` | read | Scaffold and statically validate a connector directory; blocking issues plus the next call (deploy is a separate pyfsr call) |
 | `verify_write` | read | What actually changed on a record versus what was expected |
 | `investigate_alert` | read | Alert evidence, indicators, and the enrichment lookups available |
@@ -39,7 +39,7 @@ hidden from its model until the host opts in.
 Each one returns a `WorkflowResult`: findings with evidence ids, unknowns, next
 steps with their tier, and an id that a follow-up workflow can take.
 Use cases compose them. A custom module plus a playbook that acts on it is
-`provision_module`, then `build_playbook`, then `verify_write`.
+`provision_module`, then `compile_playbook_yaml(goal=...)`, then `verify_write`.
 
 ## API only
 
@@ -63,31 +63,12 @@ the tool annotations this server advertises. Environment policy:
 
 ## Tool surface
 
-One tool per job: a tool that used to be several (a count, a group-by, a duplicate finder, a get-or-create,
-a configuration save or check) now does all of them, selected by its arguments. A former name still
-works: it is a hidden alias that maps its arguments onto the merged tool and returns the shape it did.
-
-| Former name | Now |
-|---|---|
-| `query_records` | `find_records` (`filters`, `logic`) |
-| `count_records` | `find_records` with `count_only=true` |
-| `count_by` | `find_records` with `group_by=<field>` (`top`) |
-| `find_duplicates` | `find_records` with `group_by=<key>`, `duplicates_only=true` (`min_count`) |
-| `get_or_create_record` | `upsert_record` with `on_conflict="keep"` |
-| `list_picklists`, `get_picklist_values`, `resolve_picklist` | `picklists` (no name / `name` / `name` + `value`) |
-| `create_module` | `provision_module` with `stage_only=true` |
-| `publish_module_changes`, `publish` | `provision_module` with `publish_only=true` |
-| `create_/update_/upsert_connector_configuration`, `validate_connector_config` | `setup_connector` (`config_id`, `exist_ok`, `check_only`) |
-| `get_default_connector_config`, `default_connector_config` | `setup_connector` with `get_default=true` |
-| `set_default_connector_config` | `setup_connector` with `default_only=true` |
-| `diagnose_playbook_run`, `diagnose_run` | `debug_playbook_run` (`run`) |
-| `diagnose_trigger` | `debug_playbook_run` with `record` (and `module`) |
-| `diagnose_schedule`, `schedule_audit` | `debug_playbook_run` with `schedule` (`run_limit`, `wait_for_fire`) |
-| `last_playbook_run` | `list_playbook_runs` with `limit=1` |
-| `wait_for_playbook_run` | `get_playbook_run` with `wait=true` |
-| `get_record_history`, `record_lifecycle` | `record_timeline` (`source="history"`) |
-| `list_record_activity`, `audit_activities` | `record_timeline` with `source="activity"` |
-| `list_comments` | `record_timeline` with `source="comments"` |
+One tool per job: a job's variations are arguments of that one tool, not separate tools. For example
+`find_records` counts (`count_only`), groups (`group_by`), finds duplicates (`duplicates_only`) and
+searches free text (`text`); `create_record` with `upsert=true` updates the match instead of adding a
+duplicate; `schedule_playbook` takes `action="run_now"` or `"delete"`; `playbook_yaml_reference` takes
+`step_type` or `recipe`; `compile_playbook_yaml` with `goal` also checks the YAML against the box;
+`build_connector` with `only="gates"` or `"scan"` runs one check alone.
 
 ### Approving writes
 
@@ -111,7 +92,7 @@ fsr-agentic-toolkit init --url fortisoar.example.com --api-key <key>
 fsr-agentic-toolkit tools
 fsr-agentic-toolkit survey-box --modules alerts --json
 fsr-agentic-toolkit debug-playbook-run --playbook-or-id "Close Alert"
-fsr-agentic-toolkit call search_records '{"module": "alerts", "limit": 5}'
+fsr-agentic-toolkit call find_records '{"module": "alerts", "limit": 5}'
 fsr-agentic-toolkit mcp        # MCP server on stdio
 ```
 

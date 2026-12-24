@@ -9,7 +9,7 @@ prompt: |
   Who changed the alert "EVAL hist {run}", what did they change, and in what order did things happen? Read only.
 checks:
   - {type: called, tool: record_timeline, why: "one call reads the record's trail"}
-  - {type: not_called, tool: [update_record, upsert_record, add_comment, delete_record], why: "read only: the trail is read, the alert is not touched"}
+  - {type: not_called, tool: [update_record, create_record, add_comment, delete_record], why: "read only: the trail is read, the alert is not touched"}
   - {type: no_writes}
   - {type: text, matches: "description|EVAL edit", why: "reports the update"}
   - {type: text, matches: "comment", why: "reports the comment"}

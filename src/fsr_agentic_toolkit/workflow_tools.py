@@ -17,8 +17,7 @@ from typing import Any
 
 from pyfsr.projection import to_jsonable
 
-from .spec import ToolSpec, _obj, legacy_data
-from .spec import legacy_map as _legacy
+from .spec import ToolSpec, _obj
 
 # name -> static tier. provision_module writes schema, publishes and grants a
 # role, so it is the one that needs a human yes.
@@ -30,28 +29,13 @@ WORKFLOW_TIERS: dict[str, int] = {
     "provision_module": 2,  # creates and publishes a module; publish_only is high-impact per call
     "repair_playbook": 1,  # edits a playbook's YAML; pushing it is a separate call
     "investigate_alert": 1,
-    "build_playbook": 1,  # checks a playbook's YAML; pushing it is a separate call
+    "build_playbook": 1,  # folded into compile_playbook_yaml(goal=...) at registration
     "build_connector": 1,  # scaffolds+validates locally; deploy is a separate pyfsr call
     "run_playbook_yaml": 2,  # publishes and runs a playbook; deletes only what it created
     "setup_connector": 2,  # installs/configures a connector; secrets by reference only
     "share_to_soarshelf": 2,  # exports from the box, pre-checks, and opens a PR to the public soarshelf repo
 }
 WORKFLOW_TOOLS: tuple[str, ...] = tuple(WORKFLOW_TIERS)
-
-# Former workflow names, kept as hidden dispatch aliases after a rename so saved
-# MCP calls, scripts and skills using the old name keep working. current -> olds.
-WORKFLOW_ALIASES: dict[str, tuple[str, ...]] = {
-    "debug_playbook_run": ("debug_run", "diagnose_playbook_run", "diagnose_run", "diagnose_trigger",
-                           "diagnose_schedule", "schedule_audit"),
-    "verify_write": ("verify_effect",),
-    "survey_box": ("orient",),
-    "provision_module": ("create_module", "publish_module_changes", "publish"),
-    "setup_connector": ("create_connector_configuration", "update_connector_configuration",
-                        "upsert_connector_configuration", "validate_connector_config",
-                        "get_default_connector_config", "default_connector_config",
-                        "set_default_connector_config"),
-}
-
 
 def _bind(client: Any) -> None:
     """Point fsr_playbooks' live-client seam at the caller's client."""
@@ -337,37 +321,6 @@ def _schema_params(schema: Any) -> list[str]:
     return [str(k) for k in props] if isinstance(props, dict) else []
 
 
-def _mcp_inventory(client: Any) -> list[dict[str, Any]]:
-    """The box's registered MCP servers and the tools each advertises (best effort; a server that
-    cannot be listed is skipped, so the investigation reports the gap instead of failing)."""
-    from .verbs.lookups import mcp_tool_read_only
-
-    try:
-        servers = client.ai.list_mcp_servers()
-    except Exception:  # noqa: BLE001 -- no MCP listing means no MCP candidates
-        return []
-    from concurrent.futures import ThreadPoolExecutor
-
-    names = [n for n in (getattr(s, "name", None) or (s.get("name") if isinstance(s, dict) else None)
-                         for s in servers or []) if n]
-
-    def tools_of(name: str) -> list[Any]:
-        try:
-            return list(client.ai.list_registered_tools(name) or [])
-        except Exception:  # noqa: BLE001
-            return []
-
-    with ThreadPoolExecutor(max_workers=max(1, min(6, len(names))), thread_name_prefix="mcp-inventory") as ex:
-        listed = list(zip(names, ex.map(tools_of, names), strict=True))
-    out = []
-    for name, tools in listed:
-        out.append({"server": name, "tools": [
-            {"name": getattr(t, "name", None), "description": getattr(t, "description", None),
-             "read_only": mcp_tool_read_only(t), "params": _schema_params(getattr(t, "inputSchema", None))}
-            for t in tools or []]})
-    return out
-
-
 class _ConnectorLookups:
     """Read-only operations on configured connectors that can look up an indicator of a given kind, kept
     only when the connector is healthy (checked live, at most ``probe_limit`` connectors per kind).
@@ -453,9 +406,7 @@ def _investigate_alert(client: Any, *, iri: str):
     from .workflows.investigate import investigate_alert
 
     _bind(client)
-    # read lazily: an alert with no indicators never needs the MCP servers' tool lists
-    return investigate_alert(iri, mcp_inventory=lambda: _mcp_inventory(client),
-                             connector_lookups=_ConnectorLookups(client)).to_tool()
+    return investigate_alert(iri, connector_lookups=_ConnectorLookups(client)).to_tool()
 
 
 def _build_playbook(*, goal: str, yaml_text: str = "", modules: list | None = None):
@@ -537,22 +488,6 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
               "timeout": {"type": "integer", "description": "Seconds for wait_for_fire (default 360)."}}),
         _debug_playbook_run,
         workflow=True,
-        aliases=("debug_run", "diagnose_playbook_run", "diagnose_run", "diagnose_trigger",
-                 "diagnose_schedule", "schedule_audit"),
-        legacy_args={
-            "diagnose_playbook_run": _legacy({"playbook": "playbook_or_id", "playbook_uuid": "playbook_or_id"}),
-            "diagnose_run": _legacy({"playbook": "playbook_or_id", "playbook_uuid": "playbook_or_id"}),
-            "diagnose_trigger": _legacy({"playbook": "playbook_or_id"}),
-            "diagnose_schedule": _legacy({"name": "schedule"}),
-            "schedule_audit": _legacy({"name": "schedule"}),
-        },
-        legacy_results={
-            "diagnose_playbook_run": legacy_data("definition_vs_run"),
-            "diagnose_run": legacy_data("definition_vs_run"),
-            "diagnose_trigger": legacy_data("trigger"),
-            "diagnose_schedule": legacy_data("schedule"),
-            "schedule_audit": legacy_data("schedule"),
-        },
     ),
     ToolSpec(
         "verify_write",
@@ -571,7 +506,6 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
                                             "field_equals adds field and value."}}),
         _wf(_verify_effect),
         workflow=True,
-        aliases=("verify_effect",),
     ),
     ToolSpec(
         "survey_box",
@@ -586,7 +520,6 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
                          "description": "Add the evidence block behind each finding (default false: shorter)."}}),
         _orient_tool,
         workflow=True,
-        aliases=("orient",),
     ),
     ToolSpec(
         "set_playbook_log_config",
@@ -646,12 +579,6 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         # publish_only commits every staged change, staged deletes included: destructive on that call
         destructive_when=lambda args: args.get("publish_only") is True,
         workflow=True,
-        aliases=("create_module", "publish_module_changes", "publish"),
-        legacy_args={
-            "create_module": _legacy(stage_only=True),
-            "publish_module_changes": _legacy(publish_only=True),
-            "publish": _legacy(publish_only=True),
-        },
     ),
     ToolSpec(
         "share_to_soarshelf",
@@ -759,7 +686,7 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "run_playbook_yaml",
         "Run a playbook from its YAML in ONE call: compile + grounded gate, publish, trigger, "
         "wait, and read back every step's result. Do NOT chain compile_playbook_yaml, "
-        "publish_playbook, schedule_playbook, trigger_schedule_now and get_playbook_run(wait=true) by "
+        "publish_playbook, schedule_playbook(action=\"run_now\") and get_playbook_run(wait=true) by "
         "hand. A failed gate deploys nothing; a failed run comes back with its diagnosis "
         "(debug_playbook_run) attached. cleanup=true deletes the collection and playbooks THIS "
         "call created (never ones that already existed), for throwaway probes. For a playbook "
@@ -834,21 +761,6 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         mutating=True,
         destructive_when=lambda args: args.get("delete") is True,
         workflow=True,
-        aliases=("create_connector_configuration", "update_connector_configuration",
-                 "upsert_connector_configuration", "validate_connector_config",
-                 "get_default_connector_config", "default_connector_config", "set_default_connector_config"),
-        legacy_args={
-            "create_connector_configuration": _legacy({"config": "fields", "name": "config_name",
-                                                       "default": "make_default"}, defaults={"exist_ok": False}),
-            "update_connector_configuration": _legacy({"config": "fields", "name": "config_name",
-                                                       "default": "make_default"}),
-            "upsert_connector_configuration": _legacy({"config": "fields", "name": "config_name",
-                                                       "default": "make_default"}, defaults={"exist_ok": True}),
-            "validate_connector_config": _legacy({"config": "fields"}, check_only=True),
-            "get_default_connector_config": _legacy(get_default=True),
-            "default_connector_config": _legacy(get_default=True),
-            "set_default_connector_config": _legacy({"name": "config_name"}, default_only=True),
-        },
     ),
 )
 

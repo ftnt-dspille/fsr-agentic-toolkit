@@ -125,31 +125,10 @@ def _rank(kind: str, name: str, title: str = "") -> int:
     return 0 if _KIND_WORDS.get(kind, frozenset()) & (_words(name) | _words(title)) else 1
 
 
-def _mcp_candidates(kind: str, inventory: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Registered MCP tools that can look up this kind: the tool takes an indicator parameter, or its name or
-    description says it is about this kind. Both first, then parameter-only, then name-only."""
-    scored = []
-    for srv in inventory or []:
-        for t in srv.get("tools") or []:
-            params = list(t.get("params") or [])
-            by_param = _has_param(kind, params)
-            by_name = _rank(kind, str(t.get("name") or "").replace("_", " "), str(t.get("description") or "")) == 0
-            if not (by_param or by_name):
-                continue
-            order = 0 if (by_param and by_name) else 1 if by_param else 2
-            scored.append((order, {"server": srv.get("server"), "tool": t.get("name"),
-                                   "read_only": t.get("read_only"), "params": params}))
-    return [c for _, c in sorted(scored, key=lambda x: x[0])]
-
-
 def investigate_alert(iri: str,
-                      mcp_inventory: list[dict[str, Any]] | Callable[[], list[dict[str, Any]]] | None = None,
                       connector_lookups: Callable[[str], list[dict[str, Any]]] | None = None) -> WorkflowResult:
-    """``mcp_inventory``: the registered MCP servers and their tools (``[{server, tools:[{name,
-    description, read_only}]}]``), or a callable returning it: it is then read only when the alert has an
-    indicator to look up (one request per registered server, about 1.5s each on an 8.0.1 box). ``connector_lookups(kind)``: the configured, read-only, healthy connector
-    operations that can look up an indicator of that kind (``[{connector, operation, title, params}]``).
-    Both are read by the caller from the box."""
+    """``connector_lookups(kind)``: the configured, read-only, healthy connector operations that can look up an
+    indicator of that kind (``[{connector, operation, title, params}]``), read by the caller from the box."""
     run = WorkflowRun("investigate_alert")
     if not _IRI.fullmatch(iri or ""):
         run.unknown(f"{iri!r} is not a record IRI (/api/3/<module>/<uuid>)")
@@ -182,9 +161,6 @@ def investigate_alert(iri: str,
         run.finding("indicators on the record: " + "; ".join(
             f"{k}: {', '.join(v)}" for k, v in field_inds.items()), [rev], "high")
 
-    if callable(mcp_inventory):
-        mcp_inventory = mcp_inventory()
-    candidates: dict[str, list[dict[str, Any]]] = {}
     pending = 0
     for kind, values in inds.items():
         rows = connector_lookups(kind) if connector_lookups else []
@@ -199,21 +175,6 @@ def investigate_alert(iri: str,
             run.next(f"lookup_connector_operation(connector='{row['connector']}', "
                      f"operation='{row['operation']}', params={{'{first}': '{values[0]}'}})",
                      f"enrich {values[0]} ({row.get('title') or row['operation']})", 1)
-        found = _mcp_candidates(kind, mcp_inventory or [])
-        if found:
-            candidates[kind] = found
-            for c in found[:3]:
-                ro = c.get("read_only")
-                how = ("server marks it read-only" if ro else "a write" if ro is False
-                       else "the server does not say whether it only reads: check its description")
-                run.next(f"call_registered_mcp_tool(server='{c['server']}', tool='{c['tool']}')",
-                         f"registered MCP tool that can look up {kind} {values[0]} ({how})", 1)
-        elif mcp_inventory is not None and not mcp_inventory:
-            run.unknown(f"no registered MCP servers on this box to search for {kind}")
-        else:
-            run.unknown(f"no registered MCP tool mentions {kind} lookups")
-    if candidates:
-        run.data["mcp_candidates"] = candidates
     run.data["pending_lookups"] = pending
     if pending:
         run.unknown(f"{pending} connector lookup(s) listed above have not run: run every one before you judge; "

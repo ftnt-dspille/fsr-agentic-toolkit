@@ -155,3 +155,71 @@ def test_aggregate_and_compare_report_pass_and_stuck_rates_per_case():
     assert agg["cases"]["g"]["pass_rate"] == 0.5 and agg["cases"]["g"]["stuck_rate"] == 0.5
     md = h.compare_md(old, new)
     assert "| g | 50% -> 100% | 50% -> 0%" in md and "| h | added" in md and "2 cases better, 0 worse" in md
+
+
+def test_execute_bracket_access_counts_as_a_call():
+    code = 'await tools["fortisoar"].find_records({module: "alerts", duplicates_only: true});\n' \
+           "await tools['fortisoar']['list_connectors']({});"
+    names = [c.tool for c in h.parse_opencode([oc_tool("execute", {"code": code})]).calls]
+    assert names == ["find_records", "list_connectors"]
+
+
+def test_retry_with_a_changed_variable_is_not_a_repeat():
+    code = "await tools.fortisoar.compile_playbook_yaml({yaml_text: yaml});"
+    lines = [oc_tool("execute", {"code": code}, output=f"finding {i}") for i in range(5)]
+    assert h.stuck_signals(h.parse_opencode(lines), h.DEFAULT_LIMITS, timed_out=False, report={})["max_repeat"] == 1
+    same = [oc_tool("execute", {"code": code}, output="same") for _ in range(5)]
+    assert h.stuck_signals(h.parse_opencode(same), h.DEFAULT_LIMITS, timed_out=False, report={})["max_repeat"] == 5
+
+
+def _round(tmp_path, state, cases):
+    import os
+    (tmp_path / "run.json").write_text(json.dumps({"planned": list(cases), "state": state, "pid": 999999,
+                                                    "host": os.uname().nodename, "started": 0, "jobs": 1}))
+    for name, calls in cases.items():
+        if calls is None:
+            continue
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "result.json").write_text(json.dumps({"signals": {"calls": calls}, "seconds": 60}))
+
+
+def test_status_reads_the_rounds_own_record(tmp_path):
+    _round(tmp_path, "running", {"a": 3, "b": 0, "c": None})
+    st = h.round_status(tmp_path)
+    # pid 999999 is gone and the round never wrote done: it died, whatever the process list says
+    assert (st["state"], st["done"], st["left"], st["never_started"]) == ("died", 2, 1, ["b"])
+    assert "run --resume" in h.status_text(st)
+
+
+def test_status_of_a_finished_round(tmp_path):
+    _round(tmp_path, "done", {"a": 3})
+    assert h.round_status(tmp_path)["state"] == "done"
+    assert h.round_status(tmp_path / "nope")["state"] == "missing"
+
+
+def test_resume_keeps_only_cases_that_really_ran(tmp_path):
+    _round(tmp_path, "done", {"a": 3, "b": 0})
+    assert h._started(tmp_path / "a") and not h._started(tmp_path / "b") and not h._started(tmp_path / "c")
+
+
+def test_before_looks_for_then_after_first():
+    g = h.Goal.__new__(h.Goal)
+    code = ("await tools.fortisoar.get_dashboard({dashboard: 'x'});"
+            "await tools.fortisoar.create_dashboard({replace: true, dry_run: true});"
+            "await tools.fortisoar.create_dashboard({replace: true});"
+            "await tools.fortisoar.get_dashboard({dashboard: 'x'});")
+    tr = h.parse_opencode([oc_tool("execute", {"code": code})])
+    chk = {"type": "before", "first": "create_dashboard", "first_args": {"dry_run": True},
+           "then": "create_dashboard", "then_args": {"replace": True}}
+    g.checks = [chk, {**chk, "then": ["get_dashboard"], "then_args": None}]
+    assert [c.passed for c in h.score(g, tr, {}, None, "r")] == [True, True]
+
+
+def test_agents_md_tool_map_names_real_tools():
+    import re
+
+    from fsr_agentic_toolkit.skills_cmd import _TOOL_MAP
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY
+
+    named = {m for _job, tools in _TOOL_MAP for m in re.findall(r"`(\w+)(?:\(|`)", tools)}
+    assert named and not sorted(n for n in named if n not in REGISTRY)

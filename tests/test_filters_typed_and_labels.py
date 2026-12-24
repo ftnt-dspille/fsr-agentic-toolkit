@@ -250,7 +250,7 @@ def test_find_records_posts_typed_filters_for_a_label_and_a_raw_filter_list():
 
 def test_count_records_posts_a_typed_body():
     c = FakeClient()
-    tools.dispatch(c, "count_records", {"module": "alerts", "where": "status=Open"})
+    tools.dispatch(c, "find_records", {"count_only": True, "module": "alerts", "where": "status=Open"})
     _, _, body = c.bodies[-1]
     assert body["logic"] == "AND" and body["filters"][0]["type"] == "primitive"
 

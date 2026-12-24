@@ -38,7 +38,9 @@ top to bottom.
    only some tiles change.
 2. **Ask each widget what it needs.** `widget_config_fields(widget=...)` for every widget you plan
    to use. `fits_here: false` means it is built for another page (for example a record's View
-   Panel): pick another widget. `required` lists the settings it must have; `configured_on` names
+   Panel): leave it off and tell the user why. Do not write or deploy a look-alike widget to stand
+   in for one the user named: say the named one belongs on a record's page and offer the dashboard
+   without it. `required` lists the settings it must have; `configured_on` names
    dashboards where it is already set up, and `example_config` shows real values.
 3. **Dry run.** `create_dashboard(name, widgets or sections, layout, dry_run=true)`. It writes
    nothing and returns the `wireframe` and `needs`: each tile that would show empty, what it is

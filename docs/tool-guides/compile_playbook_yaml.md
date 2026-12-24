@@ -1,14 +1,15 @@
-# `build_playbook`
+# `compile_playbook_yaml`
 
 ## In one minute
 
-`build_playbook` is the check an agent runs on a playbook's YAML before it publishes anything. It looks at the modules the playbook touches (their real fields, whether the caller can reach them, which connectors are configured), then runs the toolkit's pre-submit check on the YAML against this box's own connector and module catalog. If the YAML is sound it says so and hands back the next two calls: publish, then prove it ran on a test record. If not, it lists what must be fixed.
+`compile_playbook_yaml` is the check an agent runs on a playbook's YAML before it publishes anything. With only
+`yaml_text` it compiles the YAML offline and runs the grounded checks. With a `goal` (and `modules`) it also looks at the modules the playbook touches (their real fields, whether the caller can reach them, which connectors are configured), then runs the toolkit's pre-submit check on the YAML against this box's own connector and module catalog. If the YAML is sound it says so and hands back the next two calls: publish, then prove it ran on a test record. If not, it lists what must be fixed.
 
 It does not write the playbook and it does not publish it. Writing the YAML stays with the agent; publishing is a separate, approved call.
 
 ```
-build_playbook(goal="comment on an alert when a ServiceNow incident exists",
-               modules=["alerts"], yaml_text="<the playbook YAML>")
+compile_playbook_yaml(goal="comment on an alert when a ServiceNow incident exists",
+                      modules=["alerts"], yaml_text="<the playbook YAML>")
 ```
 
 ## In detail
@@ -17,11 +18,11 @@ build_playbook(goal="comment on an alert when a ServiceNow incident exists",
 
 | Argument | What it does |
 |---|---|
-| `goal` | Plain words for what the playbook should do. Used to pick the fields to look at and the connectors that match. Required. |
+| `goal` | Plain words for what the playbook should do. Used to pick the fields to look at and the connectors that match. Without it the call is the offline compile alone. |
 | `modules` | API names of the modules the playbook reads or writes (`alerts`, `incidents`). Each is surveyed the way [`survey_box`](survey_box.md) does. |
-| `yaml_text` | The playbook collection YAML. Leave it out to get the "write it first" answer. |
+| `yaml_text` | The playbook collection YAML. With `goal`, leave it out to get the "write it first" answer. |
 
-### What it does
+### What it does with a goal
 
 1. **Surveys the box** for the goal and modules, exactly like `survey_box`: field names and types, picklist values, the caller's read and write access, the configured connectors that match the goal. A survey that could not read something shows up in this answer's `unknowns`, prefixed `survey_box:`.
 2. **Flags unusable modules.** A module the caller cannot read adds a `provision_module(...)` call to `next`, because a playbook writing to it would fail.
@@ -36,7 +37,7 @@ A passing playbook:
 
 ```json
 {
-  "id": "build_playbook-…",
+  "id": "<result id>",
   "status": "answered",
   "findings": [
     {"claim": "the playbook passes the pre-submit check", "evidence": ["e7"], "confidence": "high"}
@@ -52,7 +53,7 @@ A passing playbook:
 }
 ```
 
-When the YAML needs work, `data.verify.required_fixes` holds up to ten entries with a `message`, and `next` offers `playbook_yaml_reference(topic=<step type>)` for the accepted keys of the step to fix, then `build_playbook` again.
+When the YAML needs work, `data.verify.required_fixes` holds up to ten entries with a `message`, and `next` offers `playbook_yaml_reference(topic=<step type>)` for the accepted keys of the step to fix, then `compile_playbook_yaml(goal=...)` again.
 
 ### Reading the answer
 
@@ -62,11 +63,11 @@ When the YAML needs work, `data.verify.required_fixes` holds up to ten entries w
 
 ### What it does not do
 
-- It does not run, compile to JSON, or publish the playbook. For a one-call gate, publish, run and read-back use [`run_playbook_yaml`](run_playbook_yaml.md); to compile only, `compile_playbook_yaml`.
+- It does not run or publish the playbook. For a one-call gate, publish, run and read-back use [`run_playbook_yaml`](run_playbook_yaml.md).
 - It does not write YAML. Without `yaml_text` the answer carries no module facts of its own; call [`survey_box`](survey_box.md) (or pass `modules` and read `describe_module`) for the field names to write from.
 
 ### When to use it
 
 After drafting a playbook and before `publish_playbook`, and again after each fix. It is cheap and read-only.
 
-See also: [`build_playbook` in the tool reference](../reference/tools.md#build_playbook), [`run_playbook_yaml`](run_playbook_yaml.md), [`survey_box`](survey_box.md), and the [playbook-authoring skill](../reference/skills/playbook-authoring.md).
+See also: [`compile_playbook_yaml` in the tool reference](../reference/tools.md#compile_playbook_yaml), [`run_playbook_yaml`](run_playbook_yaml.md), [`survey_box`](survey_box.md), and the [playbook-authoring skill](../reference/skills/playbook-authoring.md).

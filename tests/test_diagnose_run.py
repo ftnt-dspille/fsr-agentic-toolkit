@@ -14,6 +14,14 @@ from pyfsr.api.playbooks import PlaybooksAPI
 from fsr_agentic_toolkit.verbs import tools
 
 
+def _debug(client, args, key):
+    """debug_playbook_run's handler, one check of its data (the raw diagnosis, before dispatch's lean trim)."""
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY, to_jsonable
+
+    out = to_jsonable(REGISTRY["debug_playbook_run"].handler(client, **args))
+    return out.get("data", {}).get(key, out) if "error" not in out else out
+
+
 def _definition(uuid: str, name: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
     """A /api/3/workflows/<uuid> definition payload with inlined steps."""
     return {"uuid": uuid, "name": name, "steps": steps}
@@ -123,7 +131,7 @@ def test_dispatch_diagnose_run():
             )
         },
     )
-    out = tools.dispatch(client, "diagnose_playbook_run", {"playbook_uuid": "5f0e2b1c-3d4a-4e6f-8a9b-0c1d2e3f4a5b"})
+    out = _debug(client, {"playbook_or_id": "5f0e2b1c-3d4a-4e6f-8a9b-0c1d2e3f4a5b"}, "definition_vs_run")
     assert out["verdict"] == "failed"
     assert out["failing_step"] == "Block"
     assert out["error_message"] == "boom"

@@ -201,21 +201,6 @@ def test_the_investigation_skill_ships_its_reference_file():
     assert (bundled()["investigation"] / "reference.md").is_file()
 
 
-def test_skills_name_merged_tools_not_their_retired_aliases():
-    """A skill that calls a retired alias teaches the agent a name the merged tool no longer advertises."""
-    import re
-
-    from fsr_agentic_toolkit.verbs.tools import REGISTRY
-
-    retired = {alias for name, spec in REGISTRY.items() for alias in spec.aliases if alias != spec.name}
-    for name, src in S.bundled().items():
-        for doc in (src / "SKILL.md", *src.glob("*.md")):
-            calls = set(re.findall(r"`([a-z_]+)\(", doc.read_text()))
-            calls |= set(re.findall(r"(?<![\w.])([a-z_]+)\(", doc.read_text()))
-            stale = calls & retired
-            assert not stale, f"{name}/{doc.name} calls retired alias(es) {sorted(stale)}"
-
-
 def test_fortiagent_import_ships_the_whole_skill_folder_as_an_archive_with_its_references(monkeypatch, tmp_path):
     import base64
     import io
