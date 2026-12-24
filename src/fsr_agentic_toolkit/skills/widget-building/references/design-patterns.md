@@ -7,6 +7,23 @@ marked soarshelf.
 
 Reference root: `<devkit>/widgets-src/ (the fsr-widget-devkit repo)`
 
+## Contents
+
+- 0. Which widgets to copy from, and why
+- A. Tokens (the house token block)
+- B. Header and actions
+- C. KPI tiles
+- D. Segmented tabs
+- E. Buttons
+- F. Tables
+- G. Status badges and pills
+- H. Forms (edit.html) and help text
+- I. Icons (CSS mask on currentColor)
+- J. Loading, empty and error states
+- K. Relative time
+- L. Scoping and CSS delivery
+- M. Style decisions
+
 ## 0. Which widgets to copy from, and why
 
 | Widget | Where | Copy it for |
@@ -360,7 +377,7 @@ If your source is an ISO string, convert once: `Date.parse(iso) / 1000`. Record 
 
 ## M. Style decisions
 
-Decided (see SKILL.md "Decided house rules"): 1 theme tokens everywhere, 2 one status palette (monitor values), 3 tinted primary in panels / solid in modal footers; retrofitting older widgets is a separate later pass. Items 4-13 below remain open.
+Decided (see design.md "Decided house rules"): 1 theme tokens everywhere, 2 one status palette (monitor values), 3 tinted primary in panels / solid in modal footers; retrofitting older widgets is a separate later pass. Items 4-13 below remain open.
 
 ### Original list
 

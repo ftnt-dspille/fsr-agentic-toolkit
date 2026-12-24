@@ -4,6 +4,17 @@
 the scaffold's view controller does. Every name below is injected into a controller by its registered name. Add it to `$inject` in parameter
 order (rule `inject-array`, `inject-param-mismatch`).
 
+## Contents
+
+- Injection groups
+- Adding a service without breaking tests
+- Probing for a service you are unsure of
+- Queries: Query, PagedCollection, Entity, Modules
+- Current record (View Panel)
+- Websocket subscriptions
+- Events
+- Playbooks and connectors
+
 ## Injection groups
 
 | Group | Typical for | Names |

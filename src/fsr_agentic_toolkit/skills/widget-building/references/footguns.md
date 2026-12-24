@@ -4,6 +4,20 @@ Grouped by what the user sees. Each entry names the rule id the lint reports (se
 exists, and the knowledgebase section (`§`). Entries marked **skill-only** have no file check: read the
 code against them.
 
+## Contents
+
+- A. Blank widget or blank modal, no error
+- B. The edit modal loses settings or saves nothing
+- C. The number is wrong, with no error
+- D. Leaks and re-entry
+- E. Minification and dependency injection
+- F. Rendering that looks right and is wrong
+- G. Theme and CSS
+- H. Packaging and Content Hub
+- I. Context and the open record
+- J. Connectors and playbooks
+- K. URLs, text and hygiene
+
 ## A. Blank widget or blank modal, no error
 
 - **Symptom:** the tile or the edit modal is empty, and the console shows nothing useful.
