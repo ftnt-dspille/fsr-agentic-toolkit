@@ -72,7 +72,8 @@ class _FakeConnectors:
         self.box.append(SimpleNamespace(name=name, version=version or "2.0.0"))
         return {"name": name, "status": "finished"}
 
-    def install_from_dir(self, source_dir, *, replace=True, wait=False, timeout=300.0, on_existing_version="bump_patch"):
+    def install_from_dir(self, source_dir, *, replace=True, wait=False, timeout=300.0, on_existing_version="bump_patch", **route):
+        self.route = route
         self.installed.append(("dir", source_dir, replace))
         self.box.append(SimpleNamespace(name="custom-conn", version="1.0.0"))
         return {"name": "custom-conn", "version": "1.0.0"}
@@ -588,3 +589,22 @@ def test_no_advertised_text_asks_for_a_confirm_argument():
         for text in texts(t.rendered_schema()):
             assert not pattern.search(text), t.name
     assert not pattern.search(OPERATING_GUIDE)
+
+
+def test_install_connector_with_an_agent_passes_it_and_the_server_side_hosts(client, tmp_path, monkeypatch):
+    (tmp_path / "info.json").write_text("{}")
+    monkeypatch.setattr(tools, "_agent_hosts", lambda: {"edge-1": "HOST"})
+    tools.dispatch(client, "install_connector", {"path": str(tmp_path), "agent": "edge-1", "confirm": True})
+    assert client.connectors.route == {"agent": "edge-1", "agent_host": {"edge-1": "HOST"}}
+
+
+def test_install_connector_without_an_agent_is_tenant_only(client, tmp_path, monkeypatch):
+    (tmp_path / "info.json").write_text("{}")
+    monkeypatch.setattr(tools, "_agent_hosts", dict)
+    tools.dispatch(client, "install_connector", {"path": str(tmp_path), "confirm": True})
+    assert client.connectors.route == {}
+
+
+def test_install_connector_agent_needs_a_path(client):
+    out = tools.dispatch(client, "install_connector", {"name": "virustotal", "agent": "edge-1", "confirm": True})
+    assert "tenant only" in str(out) and client.connectors.installed == []

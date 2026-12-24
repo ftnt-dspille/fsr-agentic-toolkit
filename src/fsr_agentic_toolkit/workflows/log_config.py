@@ -196,6 +196,29 @@ def set_log_config(
     return run.result("answered")
 
 
+def forced_debug_note(run: WorkflowRun, client: Any) -> None:
+    """Say, on a run this tool started with force_debug=true, that its step logs do not show the box's setting.
+
+    The run keeps its step logs at DEBUG whatever the box logs, so a clean run (or a failed run with step text)
+    proves nothing about whether the box keeps logs of failed runs. The box's own settings are read and named
+    beside it, and ``run.data["logging"]`` carries them for the caller.
+    """
+    cfg, err = read_settings(client)
+    if cfg is None:
+        box = f"the box's playbook log settings could not be read ({err})"
+        run.data["logging"] = {"forced_debug": True, "box": None, "unreadable": err}
+    else:
+        box = settings_text(cfg)
+        run.data["logging"] = {"forced_debug": True, "box": {
+            "debug": bool(cfg.debug), "failed_workflow": bool(cfg.failed_workflow),
+            "allow_pb_to_override": bool(cfg.allow_pb_to_override)}}
+    ev = run.evidence("op", "workflow_log_config", box)
+    run.finding(
+        "this run was forced to DEBUG (force_debug=true on its trigger), so its step logs are kept whatever the "
+        f"box logs and say nothing about the box's own log setting; {box}",
+        [ev], "high")
+
+
 # -- runs whose step outputs are empty --------------------------------------------------------------------------
 #: The setting that keeps a FINISHED run's step outputs (failed_workflow keeps only failed runs).
 DEBUG_CALL = "set_playbook_log_config(debug=True)"
