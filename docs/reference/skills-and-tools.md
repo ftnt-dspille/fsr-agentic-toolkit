@@ -19,9 +19,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | [playbook-authoring](skills/playbook-authoring.md) | `create_record` (7), `playbook_yaml_reference` (7), `list_connector_operations` (5), `render_jinja` (5), `run_playbook` (5), `run_playbook_yaml` (5), `compile_playbook_yaml` (3), `get_playbook_run` (3), `get_record` (3), `lookup_connector_operation` (3), `answer_input` (2), `install_connector` (2), `list_connectors` (2), `list_pending_inputs` (2), `picklists` (2), `update_record` (2), `debug_playbook_run` (1), `describe_module` (1), `find_records` (1), `get_playbook_yaml` (1), `list_playbook_runs` (1), `list_playbooks` (1), `list_related_records` (1), `plan_use_case` (1), `publish_playbook` (1), `record_timeline` (1), `run_connector_operation` (1), `schedule_playbook` (1), `search_content_hub` (1), `setup_connector` (1), `survey_box` (1), `terminate_playbook_run` (1) |
 | [prove-the-work](skills/prove-the-work.md) | `verify_write` (3), `get_record` (2), `add_comment` (1), `create_record` (1), `debug_playbook_run` (1), `delete_record` (1), `get_playbook_run` (1), `healthcheck_connector` (1), `install_connector` (1), `investigate_alert` (1), `lookup_connector_operation` (1), `provision_module` (1), `publish_playbook` (1), `run_playbook_yaml` (1), `setup_connector` (1) |
 | [use-case-building](skills/use-case-building.md) | `get_playbook_run` (2), `schedule_playbook` (2), `survey_box` (2), `verify_write` (2), `compile_playbook_yaml` (1), `list_connectors` (1), `picklists` (1), `plan_use_case` (1), `provision_module` (1), `publish_playbook` (1) |
-| [widget-angularjs](skills/widget-angularjs.md) | `lint_widget` (9), `verify_widget` (6), `bump_widget` (5), `picklists` (4), `read_dashboard_widget` (4), `deploy_widget` (3), `find_records` (1), `place_widget` (1), `scaffold_widget` (1) |
-| [widget-building](skills/widget-building.md) | `verify_widget` (12), `deploy_widget` (6), `lint_widget` (5), `picklists` (5), `find_widgets` (4), `read_dashboard_widget` (4), `scaffold_widget` (4), `survey_box` (4), `update_dashboard` (4), `bump_widget` (3), `find_records` (3), `place_widget` (3), `describe_module` (2), `create_dashboard` (1), `update_view_layout` (1), `widget_config_fields` (1) |
-| [widget-design](skills/widget-design.md) | (none) |
+| [widget-building](skills/widget-building.md) | `verify_widget` (17), `lint_widget` (13), `picklists` (9), `bump_widget` (8), `deploy_widget` (8), `read_dashboard_widget` (7), `find_records` (4), `find_widgets` (4), `place_widget` (4), `scaffold_widget` (4), `survey_box` (4), `update_dashboard` (4), `describe_module` (2), `create_dashboard` (1), `update_view_layout` (1), `widget_config_fields` (1) |
 
 ## By tool
 
@@ -31,7 +29,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | `list_roles` | [module-building](skills/module-building.md) |
 | `describe_module` | [debug-and-repair](skills/debug-and-repair.md), [investigation](skills/investigation.md), [module-building](skills/module-building.md), [playbook-authoring](skills/playbook-authoring.md), [widget-building](skills/widget-building.md) |
 | `get_record` | [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
-| `find_records` | [debug-and-repair](skills/debug-and-repair.md), [investigation](skills/investigation.md), [playbook-authoring](skills/playbook-authoring.md), [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
+| `find_records` | [debug-and-repair](skills/debug-and-repair.md), [investigation](skills/investigation.md), [playbook-authoring](skills/playbook-authoring.md), [widget-building](skills/widget-building.md) |
 | `create_record` | [module-building](skills/module-building.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
 | `update_record` | [debug-and-repair](skills/debug-and-repair.md), [investigation](skills/investigation.md), [playbook-authoring](skills/playbook-authoring.md) |
 | `delete_record` | [prove-the-work](skills/prove-the-work.md) |
@@ -69,13 +67,13 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | `run_playbook_yaml` | [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
 | `setup_connector` | [connector-building](skills/connector-building.md), [connector-secrets](skills/connector-secrets.md), [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md), [prove-the-work](skills/prove-the-work.md) |
 | `find_widgets` | [dashboard-building](skills/dashboard-building.md), [widget-building](skills/widget-building.md) |
-| `scaffold_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
-| `lint_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
-| `bump_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
-| `deploy_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
-| `place_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
-| `read_dashboard_widget` | [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
-| `verify_widget` | [dashboard-building](skills/dashboard-building.md), [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
+| `scaffold_widget` | [widget-building](skills/widget-building.md) |
+| `lint_widget` | [widget-building](skills/widget-building.md) |
+| `bump_widget` | [widget-building](skills/widget-building.md) |
+| `deploy_widget` | [widget-building](skills/widget-building.md) |
+| `place_widget` | [widget-building](skills/widget-building.md) |
+| `read_dashboard_widget` | [widget-building](skills/widget-building.md) |
+| `verify_widget` | [dashboard-building](skills/dashboard-building.md), [widget-building](skills/widget-building.md) |
 | `widget_config_fields` | [dashboard-building](skills/dashboard-building.md), [widget-building](skills/widget-building.md) |
 | `list_dashboards` | [dashboard-building](skills/dashboard-building.md) |
 | `get_dashboard` | [dashboard-building](skills/dashboard-building.md) |
@@ -86,7 +84,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | `list_pending_inputs` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md) |
 | `terminate_playbook_run` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md) |
 | `answer_input` | [debug-and-repair](skills/debug-and-repair.md), [playbook-authoring](skills/playbook-authoring.md) |
-| `picklists` | [debug-and-repair](skills/debug-and-repair.md), [module-building](skills/module-building.md), [playbook-authoring](skills/playbook-authoring.md), [use-case-building](skills/use-case-building.md), [widget-angularjs](skills/widget-angularjs.md), [widget-building](skills/widget-building.md) |
+| `picklists` | [debug-and-repair](skills/debug-and-repair.md), [module-building](skills/module-building.md), [playbook-authoring](skills/playbook-authoring.md), [use-case-building](skills/use-case-building.md), [widget-building](skills/widget-building.md) |
 | `record_timeline` | [box-onboarding](skills/box-onboarding.md), [investigation](skills/investigation.md), [playbook-authoring](skills/playbook-authoring.md) |
 
 ## Tools no skill names

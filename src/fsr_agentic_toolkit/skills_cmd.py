@@ -42,6 +42,16 @@ def _description(skill_md: Path) -> str:
     return " ".join(str((head or {}).get("description") or "").split())
 
 
+#: Skills that were folded into another one: an old copy left beside it would compete for the same requests.
+RETIRED = {"widget-angularjs": "widget-building", "widget-design": "widget-building",
+           "fsr-widget-design": "widget-building"}  # its name before 0.4.37
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*")
+            if p.is_file() and not any(x.startswith(".") or x == "__pycache__" for x in p.relative_to(folder).parts)}
+
+
 def install(dest: Path, *, force: bool = False) -> list[str]:
     """Copy every bundled skill into ``dest``; returns one status line per skill.
 
@@ -52,10 +62,8 @@ def install(dest: Path, *, force: bool = False) -> list[str]:
     dest.mkdir(parents=True, exist_ok=True)
     for name, src in bundled().items():
         target = dest / name
-        new = (src / "SKILL.md").read_text(encoding="utf-8")
         if target.exists():
-            current = (target / "SKILL.md").read_text(encoding="utf-8") if (target / "SKILL.md").exists() else ""
-            if current == new:
+            if _files(target) == _files(src):
                 out.append(f"unchanged  {name}")
                 continue
             if not force:
@@ -64,6 +72,14 @@ def install(dest: Path, *, force: bool = False) -> list[str]:
             shutil.rmtree(target)
         shutil.copytree(src, target)
         out.append(f"installed  {name}")
+    for old, now in RETIRED.items():
+        if not (dest / old / "SKILL.md").is_file():
+            continue
+        if force:
+            shutil.rmtree(dest / old)
+            out.append(f"removed    {old} (now part of {now})")
+        else:
+            out.append(f"retired    {old} is now part of {now}: delete the folder, or --force to remove it")
     return out
 
 
@@ -229,6 +245,8 @@ def install_fortiagent(*, force: bool = False) -> list[str]:
             out.append(f"{'updated' if cur else 'installed':10} {name}")
         except Exception as exc:  # noqa: BLE001 - report each skill, keep going
             out.append(f"failed     {name}: {str(exc)[:160]}")
+    out += [f"retired    {old} is now part of {now}: delete it in FortiAgent's skill list"
+            for old, now in RETIRED.items() if old in have]
     return out
 
 

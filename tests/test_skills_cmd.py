@@ -7,7 +7,7 @@ from fsr_agentic_toolkit import skills_cmd as S
 
 EXPECTED = {"investigation", "box-onboarding", "connector-building", "connector-secrets",
             "debug-and-repair", "module-building", "playbook-authoring", "prove-the-work", "use-case-building",
-            "widget-building", "widget-angularjs", "widget-design", "dashboard-building"}
+            "widget-building", "dashboard-building"}
 
 
 def test_every_skill_ships_with_a_description():
@@ -57,6 +57,34 @@ def test_install_copies_and_keeps_local_edits(tmp_path):
     assert edited.read_text() == "team notes"
     S.install(tmp_path, force=True)
     assert edited.read_text() != "team notes"
+
+
+def test_a_changed_reference_file_is_not_reported_as_unchanged(tmp_path):
+    S.install(tmp_path)
+    ref = tmp_path / "widget-building" / "references" / "footguns.md"
+    ref.write_text("old")
+    assert any(line.startswith("kept       widget-building") for line in S.install(tmp_path))
+    S.install(tmp_path, force=True)
+    assert ref.read_text() != "old"
+
+
+def test_fortiagent_names_a_retired_skill_it_still_has(tmp_path, monkeypatch):
+    rt = tmp_path / "runtime.json"
+    rt.write_text('{"host": "127.0.0.1", "port": 1, "token": "t"}')
+    monkeypatch.setattr(S, "_fortiagent_runtime", lambda: rt)
+    monkeypatch.setattr(S, "_engine", lambda _rt, method, path, body=None: (
+        {"skills": [{"id": "widget-design", "tags": []}]} if method == "GET" else {"proposalId": "p"}))
+    assert any(line.startswith("retired    widget-design") for line in S.install_fortiagent())
+
+
+def test_a_retired_skill_is_named_and_only_force_removes_it(tmp_path):
+    old = tmp_path / "widget-design"
+    old.mkdir()
+    (old / "SKILL.md").write_text("mine")
+    assert any(line.startswith("retired    widget-design") for line in S.install(tmp_path))
+    assert old.exists()
+    S.install(tmp_path, force=True)
+    assert not old.exists()
 
 
 def test_agents_md_block_is_added_once_and_refreshed(tmp_path):
@@ -229,14 +257,14 @@ def test_fortiagent_import_ships_the_whole_skill_folder_as_an_archive_with_its_r
     for b64 in bodies:
         with tarfile.open(fileobj=io.BytesIO(base64.b64decode(b64)), mode="r:gz") as tar:
             archives[b64] = tar.getnames()
-    mine = next(n for n in archives.values() if any(x.startswith("widget-angularjs/") for x in n))
-    assert "widget-angularjs/SKILL.md" in mine
-    assert "widget-angularjs/references/footguns.md" in mine
-    assert "widget-angularjs/references/rules.md" in mine
+    mine = next(n for n in archives.values() if any(x.startswith("widget-building/") for x in n))
+    assert "widget-building/SKILL.md" in mine
+    assert "widget-building/references/footguns.md" in mine
+    assert "widget-building/references/rules.md" in mine
     b64 = next(k for k, n in archives.items() if n is mine)
     with tarfile.open(fileobj=io.BytesIO(base64.b64decode(b64)), mode="r:gz") as tar:
-        manifest = tar.extractfile("widget-angularjs/SKILL.md").read().decode()
-    wa = skills_cmd.bundled()["widget-angularjs"]
+        manifest = tar.extractfile("widget-building/SKILL.md").read().decode()
+    wa = skills_cmd.bundled()["widget-building"]
     assert manifest.startswith("---\n") and "ftnt-ai-agent:" in manifest and "    - fortisoar" in manifest
     assert manifest.count("\n---\n") >= 1 and "autoLoad: true" in manifest
     assert (wa / "references" / "footguns.md").is_file()

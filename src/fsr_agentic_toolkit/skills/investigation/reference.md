@@ -3,6 +3,18 @@
 Companion to `SKILL.md`. Sources: NIST SP 800-61 Rev. 2 (incident handling),
 the SANS PICERL flow, the MITRE ATT&CK matrix, and David Bianco's Pyramid of Pain.
 
+## Contents
+
+- Dispositions
+- Confidence and severity
+- Pyramid of pain (indicator quality)
+- Analyst questions (who, what, when, where, how)
+- ATT&CK follow-up hints
+- Correlation and scoping checklist
+- Escalation criteria
+- Recommended next actions
+- Write-up template
+
 ## Dispositions
 
 | Disposition | Meaning | What the evidence must show |
