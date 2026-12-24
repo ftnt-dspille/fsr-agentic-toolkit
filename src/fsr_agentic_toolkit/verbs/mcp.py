@@ -303,6 +303,7 @@ only when no workflow fits.
   YAML), then repair_playbook with the debug result id and that YAML, then publish_playbook.
 - A failed run shows no step error -> debug_playbook_run says whether the box keeps step logs; set_playbook_log_config(failed_runs=true) keeps them (rerun the playbook after it).
 - Count, group or find duplicates -> find_records (where, count_only=true, group_by=<field>, duplicates_only=true).
+- Shift change, or someone's open work and approvals to a colleague -> hand_over_work (dry_run first); overdue SLAs -> sla_report.
 - A record's history -> record_timeline (source: history, activity or comments).
 - Picklist values or an item's IRI -> picklists (no name lists them; name lists values; name + value resolves).
 - Configure a connector -> setup_connector (get_default=true for the template; config_id to update;

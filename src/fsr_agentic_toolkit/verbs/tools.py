@@ -4943,6 +4943,7 @@ _TOOLS = _TOOLS + WORKFLOW_SPECS
 
 from ..appliance_tools import APPLIANCE_SPECS
 from ..dashboard_tools import DASHBOARD_SPECS
+from ..shift_tools import SHIFT_SPECS
 from ..soarshelf_tools import SOARSHELF_SPECS
 from ..widget_tools import WIDGET_SPECS
 from .admin_tools import caller_roles, permission_error
@@ -5001,7 +5002,7 @@ _MERGED_SPECS: tuple[ToolSpec, ...] = (
         _h_record_timeline,
     ),
 )
-_TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_SPECS + SOARSHELF_SPECS + _MERGED_SPECS
+_TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_SPECS + SOARSHELF_SPECS + SHIFT_SPECS + _MERGED_SPECS
 
 #: Removed: survey_box answers "which box and who am I"; run_connector_operation / lookup_connector_operation reach
 #: what a registered MCP server's tools would.

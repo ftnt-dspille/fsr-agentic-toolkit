@@ -3,12 +3,12 @@
 
 # Tools, in full
 
-Every tool the MCP server can serve: 73 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see [Tools at a glance](tools-at-a-glance.md).
+Every tool the MCP server can serve: 77 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see [Tools at a glance](tools-at-a-glance.md).
 
 | Section | Tools |
 |---|---|
 | [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `set_playbook_log_config`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
-| [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `delete_module`, `schedule_playbook`, `plan_use_case`, `create_user`, `list_connector_operations`, `install_connector`, `list_playbooks`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `picklists`, `record_timeline` |
+| [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `delete_module`, `schedule_playbook`, `plan_use_case`, `create_user`, `list_connector_operations`, `install_connector`, `list_playbooks`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `shift_status`, `hand_over_work`, `sla_report`, `set_sla`, `picklists`, `record_timeline` |
 | [Building blocks](#building-blocks) | `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
 
@@ -1186,6 +1186,70 @@ Answer a waiting manual input or approval by its input id and an option (its lab
 | `input_id` (required) | integer | The input id from list_pending_inputs. |
 | `option` (required) | string | The option label (e.g. Approve) or its index (0-based). |
 | `inputs` | object | Values for the prompt's form fields, keyed by field name (list_pending_inputs lists them under fields, e.g. {"comment": "..."}). Unknown names are refused; a required field must be given. |
+
+
+### `shift_status`
+
+**read**
+
+
+Who is on shift now, who is next and who just left: people, leader, who is on leave, and how many approvals wait on each shift. Read it before hand_over_work for the shift names.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `upcoming` | integer | How many coming shifts to list (default 3). |
+
+
+### `hand_over_work`
+
+**write**
+
+
+Hand open work over at a shift change, or from one person to another (leave, a leaver): reassigns alerts, incidents, tasks and pending approvals, and can leave one note on everything that moved. Closed records stay. Run it with dry_run=true first and show the user the counts. To move only approvals, pass what=["approvals"].
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `what` (required) | array of string | What moves: any of alerts, incidents, tasks, approvals (pending ones assigned to a person). |
+| `from_shift` | string | The outgoing shift: name or uuid. Use with to_shift. |
+| `to_shift` | string | The incoming shift: name or uuid. |
+| `from_person` | string | Instead of shifts: whose work moves (email, login or uuid). |
+| `to_person` | string | Instead of shifts: who takes it (email, login or uuid). |
+| `assign` | `lead` or `round_robin` or `nobody` | Shifts only. lead (default): the incoming leader takes all. round_robin: shared over the incoming people who are not on leave. nobody: left unassigned. |
+| `where` | string | Move only the alerts, incidents or tasks that match, as in find_records, e.g. "severity=Critical". It does not apply to approvals. |
+| `comment` | string | A handover note, saved once and linked to every record that moved. |
+| `dry_run` | boolean | Change nothing: return the counts and who would get what. |
+
+
+### `sla_report`
+
+**read**
+
+
+SLA targets per severity and the records that are past due: not acknowledged or not responded to in time, oldest first, with who has them. Needs the SLA Management pack and says so when it is missing.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `module` | string | alerts (default), incidents, or a custom module that has SLA fields. |
+| `limit` | integer | Records to list per kind (default 20); the totals count all. |
+
+
+### `set_sla`
+
+**write**
+
+
+Change the SLA target of one severity: minutes to acknowledge and to respond. Returns the values before and after, read back from the box. Read sla_report first.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `severity` (required) | `Minimal` or `Low` or `Medium` or `High` or `Critical` | The severity whose target changes. |
+| `module` | string | alerts (default), incidents, or a custom module that has SLA fields. |
+| `acknowledge_minutes` | integer | Minutes until someone must have picked it up. |
+| `respond_minutes` | integer | Minutes until it must be resolved. |
 
 
 ### `picklists`

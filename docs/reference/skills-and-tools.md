@@ -91,7 +91,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 
 These are served to the agent but no skill tells it when to use them. Each is either self-explanatory from its description, or a gap in a skill.
 
-`bulk_update_records`, `find_pyfsr_method`, `list_agent_sessions`, `list_ai_config`, `create_user`, `delete_playbook_collection`, `set_playbook_log_config`, `share_to_soarshelf`, `delete_dashboard`, `run_read_command`, `run_csadm_command`, `run_any_command`
+`bulk_update_records`, `find_pyfsr_method`, `list_agent_sessions`, `list_ai_config`, `create_user`, `delete_playbook_collection`, `set_playbook_log_config`, `share_to_soarshelf`, `delete_dashboard`, `run_read_command`, `run_csadm_command`, `run_any_command`, `shift_status`, `hand_over_work`, `sla_report`, `set_sla`
 
 ## Tool-like names in a skill that are not tools
 
