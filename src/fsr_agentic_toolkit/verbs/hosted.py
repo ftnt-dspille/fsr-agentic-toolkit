@@ -424,6 +424,7 @@ def hosted_list_tools(cfg: HostedConfig, token: Any, broker: Any = None) -> list
 def hosted_call(cfg: HostedConfig, registry: Any, token: Any, name: str, arguments: dict[str, Any] | None,
                 audit: AuditLog, broker: Any = None) -> list[Any]:
     from .hosted_broker import BrokerRefusal
+    from .lanes import sign_in
     from .mcp import _call
     from .tools import _TOOLS
 
@@ -446,7 +447,7 @@ def hosted_call(cfg: HostedConfig, registry: Any, token: Any, name: str, argumen
                 raise BrokerRefusal("the key broker is not running")
             client, login = broker.client_for(caller.user, caller.match_value)
         else:
-            client = registry.client(caller.alias)
+            client = sign_in(registry, caller.alias)
     except BrokerRefusal as exc:
         audit.write(caller, name, "refused: no FortiSOAR user", list(args))
         return _refusal(str(exc))
@@ -460,30 +461,20 @@ def hosted_call(cfg: HostedConfig, registry: Any, token: Any, name: str, argumen
 
 
 def build_hosted_server(cfg: HostedConfig, registry: Any, audit: AuditLog, broker: Any = None) -> Any:
-    import asyncio
-
     from mcp import types
     from mcp.server.auth.middleware.auth_context import get_access_token
     from mcp.server.lowlevel import Server
 
-    from .mcp import _CALL_LOCK, OPERATING_GUIDE, SERVER_NAME, call_result
+    from .lanes import in_thread
+    from .mcp import OPERATING_GUIDE, SERVER_NAME, call_result
 
     async def on_list_tools(ctx: Any, params: Any) -> Any:
         token = get_access_token()
-        with_lock = await asyncio.to_thread(_locked, hosted_list_tools, cfg, token, broker)
-        return types.ListToolsResult(tools=with_lock)
-
-    def _locked(fn: Any, *a: Any) -> Any:
-        with _CALL_LOCK:
-            return fn(*a)
-
-    def _serialized(token: Any, name: str, arguments: Any) -> list[Any]:
-        with _CALL_LOCK:
-            return hosted_call(cfg, registry, token, name, arguments, audit, broker)
+        return types.ListToolsResult(tools=await in_thread(hosted_list_tools, cfg, token, broker))
 
     async def on_call_tool(ctx: Any, params: Any) -> Any:
         token = get_access_token()      # read on the request's own context, before the worker thread
-        content = await asyncio.to_thread(_serialized, token, params.name, params.arguments)
+        content = await in_thread(hosted_call, cfg, registry, token, params.name, params.arguments, audit, broker)
         return call_result(content)
 
     guide = OPERATING_GUIDE + ("\nThis server is shared: every call runs as the signed-in person, with their own "

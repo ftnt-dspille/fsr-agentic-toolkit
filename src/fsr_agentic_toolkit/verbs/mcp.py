@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
 from typing import TYPE_CHECKING, Any
 
 from pyfsr.client import FortiSOAR
@@ -55,6 +54,7 @@ from pyfsr.config import EnvConfig
 from pyfsr.instances import InstanceRegistry
 
 from .hints import tool_hints
+from .lanes import in_thread, lane, sign_in
 from .tools import dispatch, tool_schemas, wire_dumps
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -256,19 +256,12 @@ def _call(client: FortiSOAR, name: str, arguments: dict[str, Any] | None, *, mul
     With several boxes configured (``multi``), the answer names the box it came from: a probe once read the wrong
     box's counts for ten calls with nothing in the results to show it.
     """
-    result = dispatch(client, name, arguments or {})
+    with lane(client, name):
+        result = dispatch(client, name, arguments or {})
     alias = getattr(client, "_instance_alias", None)
     if multi and alias and isinstance(result, dict):
         result = {"instance": alias, **result}
     return _text_content(result, tool=name)
-
-
-_CALL_LOCK = threading.Lock()
-
-
-def _route_call_serialized(registry: Any, name: str, arguments: dict[str, Any] | None) -> list[Any]:
-    with _CALL_LOCK:
-        return _route_call(registry, name, arguments)
 
 
 def _route_call(registry: Any, name: str, arguments: dict[str, Any] | None) -> list[Any]:
@@ -284,7 +277,7 @@ def _route_call(registry: Any, name: str, arguments: dict[str, Any] | None) -> l
     args = dict(arguments or {})
     instance = args.pop("instance", None)
     try:
-        client = registry.client(instance)
+        client = sign_in(registry, instance)
     except Exception as exc:  # noqa: BLE001 - surface bad target as data, not a crash
         return _text_content({"error": {"type": type(exc).__name__, "message": str(exc), "instance": instance}})
     names = registry.names() if hasattr(registry, "names") else []
@@ -368,10 +361,9 @@ def build_server(target: Any) -> Server:
     async def on_call_tool(ctx: Any, params: Any) -> Any:
         # Approval is left to the client, which decides from the tool annotations (verbs/hints.py).
         # Handlers are synchronous and some run their own event loop (pyfsr's MCP client calls
-        # asyncio.run), which fails on this server's loop, so they run in a worker thread. The
-        # lock keeps them one at a time, as they were on the loop: workflows bind a process-wide
-        # live client, so two concurrent calls to different instances must not interleave.
-        content = await asyncio.to_thread(_route_call_serialized, registry, params.name, params.arguments)
+        # asyncio.run), which fails on this server's loop, so they run in a worker thread. lanes.py
+        # decides which of them may run at the same time.
+        content = await in_thread(_route_call, registry, params.name, params.arguments)
         return call_result(content)
 
     try:

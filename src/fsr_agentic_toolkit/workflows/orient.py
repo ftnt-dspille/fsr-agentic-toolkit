@@ -14,6 +14,7 @@ from fsr_playbooks.mcp_server import _shared
 from fsr_playbooks.mcp_server._record_lookup import live_request
 
 from ..verbs.admin_tools import caller_roles, module_access
+from ..verbs.lanes import login_key
 from . import access as A
 from .log_config import FIX_CALL
 from .result import WorkflowResult, WorkflowRun
@@ -252,7 +253,7 @@ def orient(goal: str = "", modules: list[str] | None = None,
     import time
 
     client = _shared._live_client()
-    key = (id(client), goal, tuple(modules or []), connectors)
+    key = (login_key(client), goal, tuple(modules or []), connectors)
     hit = _cache.get(key)
     if hit and not fresh and time.monotonic() - hit[0] < _CACHE_SECONDS:
         return hit[1]
