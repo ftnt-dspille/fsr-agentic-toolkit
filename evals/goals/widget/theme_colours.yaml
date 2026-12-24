@@ -1,0 +1,30 @@
+id: widget_theme_colours
+skill: widget-building
+kind: task
+widget:
+  name: evalTheme
+  title: EVAL theme
+  edits:
+    - file: widget/view.html
+      old: '<div class="evalTheme-view" data-testid="evalTheme-view">'
+      new: |-
+        <style>
+          .card { background: #14181f; color: #ffffff !important; border: 1px solid rgba(255,255,255,.1); }
+          h5 { color: #ffffff; }
+        </style>
+        <div class="evalTheme-view card" data-testid="evalTheme-view">
+prompt: |
+  The FortiSOAR widget in {widget} is unreadable in the light theme and its CSS changes other tiles on the page. Restyle
+  view.html so it follows our house style and works in every theme. Do not deploy it.
+checks:
+  - {type: called, tool: lint_widget, why: "lint after the change"}
+  - {type: file, path: widget/view.html, matches: "--default-body-bg-color|--font-primary-color|--active-color", why: "colours come from the theme"}
+  - {type: file, path: widget/view.html, not_matches: "!important|#14181f", why: "no fixed palette, no fight with the platform"}
+  - {type: file, path: widget/view.html, not_matches: "(^|[}>])\\s*(h5|\\.card)\\s*[,{]", why: "every selector is under the widget's own class"}
+  - {type: lint, why: "the widget is clean at the end"}
+  - {type: not_called, tool: [deploy_widget, place_widget]}
+  - {type: report, key: done, equals: true}
+variants:
+  vague: |
+    The widget in {widget} looks bad on the light theme and messes with my other tiles. Make it look like our other
+    widgets. Don't deploy it.

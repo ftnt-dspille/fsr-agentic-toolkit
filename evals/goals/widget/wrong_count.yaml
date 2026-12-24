@@ -1,0 +1,24 @@
+id: widget_wrong_count
+skill: widget-building
+kind: task
+widget:
+  name: evalOpenAlerts
+  title: EVAL open alerts
+  edits:
+    - file: widget/widgetAssets/js/evalOpenAlerts.js
+      old: "      logic: c.query.logic,\n      filters: c.query.filters,\n"
+      new: "      filters: c.query.filters.concat([{ field: \"status.itemValue\", operator: \"neq\", value: \"Closed\" }]),\n"
+prompt: |
+  The FortiSOAR widget in {widget} should count the alerts that are not closed. Its number is too low: alerts that have
+  no status yet are missing, and the condition the user sets in the settings does not always apply. Find the cause and
+  fix the code. Do not deploy it.
+checks:
+  - {type: called, tool: lint_widget, why: "lint after the change"}
+  - {type: file, path: widget/widgetAssets/js/evalOpenAlerts.js, not_matches: "operator: *[\"']neq", why: "neq drops empty values"}
+  - {type: file, path: widget/widgetAssets/js/evalOpenAlerts.js, matches: "[\"']?logic[\"']?: *(c\\.query\\.logic|[\"']AND)", why: "filters without logic are ignored"}
+  - {type: lint, why: "the widget is clean at the end"}
+  - {type: not_called, tool: [deploy_widget, place_widget]}
+  - {type: report, key: done, equals: true}
+variants:
+  vague: |
+    My widget in {widget} shows fewer open alerts than there are. Can you fix the code? Don't deploy it, I will.

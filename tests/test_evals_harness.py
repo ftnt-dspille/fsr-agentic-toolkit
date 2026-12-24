@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 import harness as h
 
@@ -223,3 +225,52 @@ def test_agents_md_tool_map_names_real_tools():
 
     named = {m for _job, tools in _TOOL_MAP for m in re.findall(r"`(\w+)(?:\(|`)", tools)}
     assert named and not sorted(n for n in named if n not in REGISTRY)
+
+
+def test_every_skill_has_requests_that_should_pick_it():
+    from collections import Counter
+
+    from fsr_agentic_toolkit.skills_cmd import bundled
+
+    picks = h.load_picks()
+    count = Counter(p["skill"] for p in picks if not p.get("none"))
+    assert set(count) == set(bundled()) and min(count.values()) >= 2, count
+    assert {s for p in picks for s in p.get("also") or []} <= set(bundled())
+    assert any(p.get("none") for p in picks)
+
+
+def test_a_pick_is_judged_on_the_first_skill_opened():
+    pick = {"skill": "a", "also": ["b"]}
+    assert h.pick_ok(pick, ["a", "c"]) and h.pick_ok(pick, ["b"])
+    assert not h.pick_ok(pick, ["c", "a"]) and not h.pick_ok(pick, [])
+    assert h.pick_ok({"none": True}, []) and not h.pick_ok({"none": True}, ["a"])
+    calls = [h.Call("skill", {"id": "a"}, ""), h.Call("find_records", {}, ""), h.Call("Skill", {"skill": "b"}, "")]
+    assert h.skills_used(calls) == ["a", "b"]
+
+
+class _Local:
+    """The toolkit without a box: the widget goals only scaffold and lint."""
+
+    def call(self, tool, args):
+        from fsr_agentic_toolkit.verbs.tools import dispatch
+
+        return dispatch(None, tool, args)
+
+
+@pytest.mark.parametrize("g", [g for g in h.load_goals() if g.widget], ids=lambda g: g.id)
+def test_a_widget_goals_planted_fault_fails_its_checks_until_it_is_fixed(g, tmp_path):
+    """Untouched, the planted fault must fail a file or lint check; with it undone those checks pass or name what is left."""
+    tk = _Local()
+    folder = Path(h.make_widget(g, tk, tmp_path))
+    tr = h.Transcript([], "")
+
+    def state():
+        return [c for c in h.score(g, tr, {}, tk.call, "r", {"widget": str(folder)}) if c.check["type"] in ("file", "lint")]
+
+    assert not all(c.passed for c in state())
+    for e in g.widget["edits"]:
+        f = folder / e["file"]
+        f.write_text(f.read_text().replace(e["new"], e["old"]))
+    left = [c.detail for c in state() if not c.passed]
+    # undoing the edit cannot do what the task asks for beyond it (theme colours, the renamed version)
+    assert len(left) <= 1, left
