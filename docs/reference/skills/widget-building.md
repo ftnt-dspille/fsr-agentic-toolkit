@@ -48,7 +48,7 @@ commands (`npm install`, `npm test`, `npx jest`), run from inside the widget fol
    name and a title. Commit on a branch: each widget is its own git repo (workflow 3).
 4. **Keep the patterns the scaffold has.** The edit modal returns the config it was given, so
    close with `$scope.config`; controller names and versions move only through `bump_widget`;
-   pure logic lives in `widgetAssets/js/`; filters come from the platform builder (workflow 4).
+   pure logic lives in `widgetAssets/js/` with the time passed in as an argument, so jest can test it; filters come from the platform builder (workflow 4).
    A View Panel widget reads `$state.params` (workflow 4b).
 5. **Lint after every change.** `lint_widget` on the folder, offline. Fix every error and read
    every warning. For logic, `npx jest` in the widget folder, and a test for a fix must fail
