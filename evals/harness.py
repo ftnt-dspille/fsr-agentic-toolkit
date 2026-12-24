@@ -37,7 +37,8 @@ import yaml
 HERE = Path(__file__).resolve().parent
 GOALS_DIR = HERE / "goals"
 BRIEF = (HERE / "brief.md").read_text() if (HERE / "brief.md").exists() else "{goal}"
-CHECK_TYPES = {"called", "not_called", "before", "no_writes", "box", "report", "text"}
+CHECK_TYPES = {"called", "not_called", "before", "no_writes", "box", "report", "text", "file", "lint"}
+PICKS_FILE = HERE / "skill_picks.yaml"
 #: When a run counts as stuck (a goal's ``limits`` overrides any of them). Each limit broken is a failed
 #: ``not_stuck`` check, so a run that loops scores below 100% even when it ends with the right answer.
 DEFAULT_LIMITS = {"max_calls": 40, "max_repeat": 3, "max_error_streak": 4}
@@ -76,6 +77,7 @@ class Goal:
     timeout: int = 1200
     path: str = ""
     variants: dict[str, str] = field(default_factory=dict)  # other phrasings of the same task, same checks
+    widget: dict[str, Any] = field(default_factory=dict)  # a scaffolded widget folder to work on: name, title, edits
     limits: dict[str, int] = field(default_factory=dict)  # stuck limits, over DEFAULT_LIMITS
 
 
@@ -122,6 +124,13 @@ def validate(goal: Goal) -> list[str]:
             errs.append(f"{where}: the brief's report has no key {c['key']!r} (it has {sorted(REPORT_KEYS)})")
         if t == "text" and not ({"matches", "not_matches"} & set(c)):
             errs.append(f"{where}: text check needs matches or not_matches")
+        if t == "file" and not (c.get("path") and {"matches", "not_matches"} & set(c)):
+            errs.append(f"{where}: file check needs path and matches or not_matches")
+        if t in ("file", "lint") and not goal.widget:
+            errs.append(f"{where}: needs the goal's widget")
+    if goal.widget and ({"name", "title"} - set(goal.widget)
+                        or any({"file", "old", "new"} - set(e) for e in goal.widget.get("edits") or [])):
+        errs.append("widget needs name and title, and each edit file, old and new")
     for i, s in enumerate(goal.setup + goal.cleanup):
         tool_ok(s.get("tool"), f"setup/cleanup {i}")
     for name, text in (goal.variants or {}).items():
@@ -477,8 +486,30 @@ def score(goal: Goal, tr: Transcript, report: dict[str, Any], box_call, run: str
             if "not_matches" in c and (ok or "matches" not in c):
                 bad = re.search(c["not_matches"], body, flags=re.IGNORECASE | re.DOTALL)
                 ok, detail = (not bad), ("" if not bad else f"final text matches {c['not_matches']!r}")
+        elif t == "lint":
+            res = box_call("lint_widget", {"path": (saved or {}).get("widget")})
+            ok = isinstance(res, dict) and bool(res.get("ok"))
+            detail = "" if ok else json.dumps(res)[:300]
+        elif t == "file":
+            f = Path((saved or {}).get("widget") or "") / c["path"]
+            body = f.read_text(encoding="utf-8") if f.is_file() else None
+            ok = body is not None
+            detail = "" if ok else f"no file {c['path']}"
+            if ok and "matches" in c and not re.search(c["matches"], body, flags=re.MULTILINE):
+                ok, detail = False, f"{c['path']} does not match {c['matches']!r}"
+            if ok and "not_matches" in c and (bad := re.search(c["not_matches"], body, flags=re.MULTILINE)):
+                ok, detail = False, f"{c['path']} still has {bad.group(0)!r}"
         out.append(CheckResult(raw, ok, detail))
     return out
+
+
+def skills_used(calls: list[Call]) -> list[str]:
+    """The skills the agent opened, in order (opencode: ``skill`` with id or name; Claude Code: ``Skill``)."""
+    used = []
+    for c in calls:
+        if c.tool.lower() == "skill":
+            used.append(str(c.args.get("id") or c.args.get("name") or c.args.get("skill") or "?"))
+    return used
 
 
 # -- the toolkit as a shell command (setup, cleanup, box checks) ---------------------------------------------
@@ -498,6 +529,22 @@ class Toolkit:
 
 
 # -- running an agent ----------------------------------------------------------------------------------------
+def make_widget(goal: Goal, tk: Toolkit, work: Path) -> str:
+    """Scaffold the goal's widget in the agent's folder and plant its faults. Returns the widget's folder."""
+    w = goal.widget
+    folder = work / w["name"]
+    res = tk.call("scaffold_widget", {"directory": str(folder), "name": w["name"], "title": w["title"]})
+    if not isinstance(res, dict) or "error" in res:
+        raise RuntimeError(f"scaffold_widget failed: {res}")
+    for e in w.get("edits") or []:
+        f = folder / e["file"]
+        body = f.read_text(encoding="utf-8")
+        if body.count(e["old"]) != 1:
+            raise RuntimeError(f"{e['file']}: the text to replace is there {body.count(e['old'])} times, not once")
+        f.write_text(body.replace(e["old"], e["new"]), encoding="utf-8")
+    return str(folder)
+
+
 def _jsonc(path: Path) -> dict[str, Any]:
     s = re.sub(r"^\s*//.*$", "", path.read_text(), flags=re.MULTILINE)
     return json.loads(re.sub(r",\s*([}\]])", r"\1", s))
@@ -520,7 +567,7 @@ def _env_file(path: str | None) -> dict[str, str]:
     return env
 
 
-def prepare_workspace(args, tk: Toolkit, root: Path) -> tuple[Path, dict[str, str]]:
+def prepare_workspace(args, tk: Toolkit, root: Path, *, server: bool = True) -> tuple[Path, dict[str, str]]:
     """A folder holding only the toolkit skills (and AGENTS.md), plus a private agent config: nothing from the
     operator's own setup reaches the agent."""
     work = root / "work"
@@ -540,12 +587,14 @@ def prepare_workspace(args, tk: Toolkit, root: Path) -> tuple[Path, dict[str, st
                                   "environment": dict(kv.split("=", 1) for kv in args.toolkit_env)}},
             "permission": {"bash": "deny", "webfetch": "deny", "edit": "allow"},
         }
+        if not server:
+            del conf["mcp"]
         (cfg / "opencode.json").write_text(json.dumps(conf, indent=1))
         env.update(XDG_CONFIG_HOME=str(root / "cfg"), OPENCODE_DISABLE_CLAUDE_CODE="1")
     else:
         subprocess.run([*tk.argv, "skills", "--install", "--client", "claude", "--dir", str(work / ".claude/skills")],
                        env=tk.env, check=True, capture_output=True)
-        (root / "mcp.json").write_text(json.dumps({"mcpServers": {"fortisoar": {
+        (root / "mcp.json").write_text(json.dumps({"mcpServers": {} if not server else {"fortisoar": {
             "command": tk.argv[0], "args": [*tk.argv[1:], "mcp"],
             "env": dict(kv.split("=", 1) for kv in args.toolkit_env)}}}))
     return work, env
@@ -593,6 +642,8 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path, variant: str = "defau
             for name, path in (s.get("save") or {}).items():
                 saved[name] = _dig(res, path)
         work, env = prepare_workspace(args, tk, root)
+        if goal.widget:
+            saved["widget"] = make_widget(goal, tk, work)
         prompt = BRIEF.replace("{goal}", fill(prompt_text or goal.prompt, run, saved).strip())
         t0 = time.time()
         lines = run_agent(args, goal, prompt, work, env, root)
@@ -601,6 +652,9 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path, variant: str = "defau
         tr = (parse_opencode if args.runner == "opencode" else parse_claude)(lines)
         report = extract_report(tr.text)
         checks = score(goal, tr, report, tk.call, run, saved)
+        if goal.widget:  # what the agent left, to read after the round
+            shutil.copytree(saved["widget"], gdir / "widget", dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("node_modules", ".git"))
         signals = stuck_signals(tr, {**DEFAULT_LIMITS, **(goal.limits or {})},
                                 timed_out=f"timeout {goal.timeout}s" in (tr.error or ""), report=report)
         checks.append(CheckResult({"type": "not_stuck"}, not signals["stuck"], "; ".join(signals["stuck"])))
@@ -616,7 +670,7 @@ def run_goal(args, goal: Goal, tk: Toolkit, out_dir: Path, variant: str = "defau
         "model": args.model, "isolated": args.runner == "opencode", "seconds": took,
         "score": round(sum(c.passed for c in checks) / len(checks), 3),
         "checks": [asdict(c) for c in checks], "tools": [c.tool for c in tr.calls],
-        "cost": tr.cost, "tokens": tr.tokens, "agent_error": tr.error, "report": report,
+        "skills_used": skills_used(tr.calls), "cost": tr.cost, "tokens": tr.tokens, "agent_error": tr.error, "report": report,
         "final_text": tr.text[-3000:], "setup": setup_log, "cleanup": cleanup_log,
     }
     (gdir / "result.json").write_text(json.dumps(result, indent=1, default=str))
@@ -817,30 +871,85 @@ def compare_md(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> str:
 
 
 # -- cli -----------------------------------------------------------------------------------------------------
+def _agent_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--runner", choices=RUNNERS, default="opencode")
+    p.add_argument("--model", default="", help="opencode provider/model or claude model")
+    p.add_argument("--toolkit", default="fsr-agentic-toolkit",
+                   help="command that runs the toolkit CLI against the eval box (its `mcp`, `call`, `skills`)")
+    p.add_argument("--toolkit-env", action="append", default=[], help="KEY=VALUE for the toolkit command")
+    p.add_argument("--provider-config", default="~/.config/opencode/opencode.jsonc",
+                   help="opencode config to copy the provider block from")
+    p.add_argument("--env-file", default=None, help="KEY=VALUE file the agent needs (e.g. the provider key)")
+    p.add_argument("--opencode", default=shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode"))
+    p.add_argument("--claude", default=shutil.which("claude") or "claude")
+    p.add_argument("--out", default="", help="results folder (default evals/results/<time>)")
+    p.add_argument("--jobs", type=int, default=1,
+                   help="goals run side by side (each goal's own cases stay in order); mind the box and model load")
+    p.add_argument("--repeat", type=int, default=1, help="runs per case (agents vary; 3+ to see a pass rate)")
+
+
+def load_picks(path: Path = PICKS_FILE) -> list[dict[str, Any]]:
+    return yaml.safe_load(path.read_text())
+
+
+def pick_ok(pick: dict[str, Any], used: list[str]) -> bool:
+    """The first skill opened is the right one (or another that fits); for ``none``, no skill was opened."""
+    if pick.get("none"):
+        return not used
+    return bool(used) and used[0] in {pick["skill"], *(pick.get("also") or [])}
+
+
+PICK_PROMPT = ("Open the skill you would start with for the request below, if one of your skills fits it, then stop. Do not "
+               "do the work and do not ask anything. If no skill fits, open none and answer: none.\n\nREQUEST:\n")
+
+
+def run_picks(a: argparse.Namespace, tk: Toolkit, out: Path) -> int:
+    """Ask the agent which skill it would open for each request. No box and no toolkit server: only the skills."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = Path(tempfile.mkdtemp(prefix="eval-picks-"))
+    try:
+        work, env = prepare_workspace(a, tk, root, server=False)
+
+        def one(job: tuple[int, dict[str, Any]]) -> dict[str, Any]:
+            i, p = job
+            g = Goal(id=f"pick {i}", skill=p.get("skill", ""), kind="task", prompt=p["ask"], checks=[], timeout=180)
+            tr = (parse_opencode if a.runner == "opencode" else parse_claude)(
+                run_agent(a, g, PICK_PROMPT + p["ask"], work, env, root))
+            used = skills_used(tr.calls)
+            # an agent that never answered says nothing about the skills: do not count it as "opened none"
+            ran = bool(used or tr.text.strip())
+            row = {**p, "used": used, "ran": ran, "ok": ran and pick_ok(p, used), "error": tr.error}
+            print(f"{'ok  ' if row['ok'] else 'MISS' if ran else 'none'} {p.get('skill') or '(none)'} <- {p['ask']}"
+                  + ("" if row["ok"] else f"\n     opened {used or 'nothing'} {tr.error[:160]}"), flush=True)
+            return row
+
+        jobs = [x for x in enumerate(load_picks()) for _ in range(max(1, a.repeat))]
+        with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
+            rows = list(ex.map(one, jobs))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    ran = [r for r in rows if r["ran"]]
+    good = sum(r["ok"] for r in ran)
+    (out / "picks.json").write_text(json.dumps({"model": a.model, "runner": a.runner, "rows": rows}, indent=1))
+    print(f"\n{good} of {len(ran)} right" + (f", {len(rows) - len(ran)} did not run" if len(ran) < len(rows) else "")
+          + f"\nresults: {out / 'picks.json'}")
+    return 0 if ran and good == len(rows) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="validate every goal file")
     r = sub.add_parser("run", help="run goals with an agent and score them")
+    pk = sub.add_parser("pick", help="which skill does the agent open for each request in skill_picks.yaml (no box needed)")
+    for x in (r, pk):
+        _agent_options(x)
     r.add_argument("--only", default="", help="comma-separated goal ids (default: all)")
     r.add_argument("--skill", default="", help="only goals for this skill")
-    r.add_argument("--runner", choices=RUNNERS, default="opencode")
-    r.add_argument("--model", default="", help="opencode provider/model or claude model")
-    r.add_argument("--toolkit", default="fsr-agentic-toolkit",
-                   help="command that runs the toolkit CLI against the eval box (its `mcp`, `call`, `skills`)")
-    r.add_argument("--toolkit-env", action="append", default=[], help="KEY=VALUE for the toolkit command")
-    r.add_argument("--provider-config", default="~/.config/opencode/opencode.jsonc",
-                   help="opencode config to copy the provider block from")
-    r.add_argument("--env-file", default=None, help="KEY=VALUE file the agent needs (e.g. the provider key)")
-    r.add_argument("--opencode", default=shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode"))
-    r.add_argument("--claude", default=shutil.which("claude") or "claude")
-    r.add_argument("--out", default="", help="results folder (default evals/results/<time>)")
     r.add_argument("--keep", action="store_true", help="skip cleanup (to look at what the agent made)")
     r.add_argument("--variants", default="default",
                    help="phrasings to run: default (the goal's prompt), all, or a comma list of variant names")
-    r.add_argument("--jobs", type=int, default=1,
-                   help="goals run side by side (each goal's own cases stay in order); mind the box and model load")
-    r.add_argument("--repeat", type=int, default=1, help="runs per case (agents vary; 3+ to see a pass rate)")
     r.add_argument("--min-free-gb", type=float, default=6.0,
                    help="a case starts only when the host has this much memory free (0 turns the guard off)")
     r.add_argument("--detach", action="store_true",
@@ -910,6 +1019,11 @@ def main(argv: list[str] | None = None) -> int:
             print("PASS" if c.passed else "FAIL", c.check["type"], c.check.get("tool") or c.check.get("key") or "",
                   c.detail)
         return 0
+
+    if a.cmd == "pick":
+        out = Path(a.out or HERE / "results" / time.strftime("picks-%Y%m%d-%H%M%S")).resolve()
+        out.mkdir(parents=True, exist_ok=True)
+        return run_picks(a, tk, out)
 
     only = {x for x in a.only.split(",") if x}
     chosen = [g for g in goals if (not only or g.id in only) and (not a.skill or g.skill == a.skill)]

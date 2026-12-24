@@ -78,6 +78,15 @@ Check types (each may carry `why`):
 | `box` `{tool, args, expect}` | the toolkit call on the box afterwards meets `expect`: `ok`, `error`, or `{path, equals, contains, json_contains, not_contains, matches, min, max, absent, allow_error}` |
 | `report` `{key, equals?}` | the agent's JSON report has that value (or any truthy value) |
 | `text` `{matches?, not_matches?}` | its final answer matches the regex (case-insensitive) |
+| `file` `{path, matches?, not_matches?}` | the file in the goal's widget folder matches the regex (or does not) |
+| `lint` | `lint_widget` finds no error in the goal's widget at the end |
+
+A goal with a `widget:` block (`name`, `title`, `edits: [{file, old, new}]`) gets a scaffolded widget folder with those
+faults planted; `{widget}` in the prompt is its path, and the folder the agent left is kept in the results.
+
+**Does the right skill get picked?** `python evals/harness.py pick` gives an agent only the skills and each request in
+`skill_picks.yaml`, and checks which skill it opens first. It needs no box. `result.json` of a normal run lists
+`skills_used` too: that shows whether an agent opens a skill when nobody tells it to.
 
 Arguments match on the values given; a call made from opencode's code tool is matched on its source text.
 Name everything a goal creates with `EVAL` and `{run}`, and delete it in `cleanup`.

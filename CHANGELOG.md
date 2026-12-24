@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Evals: `harness.py pick` checks which skill an agent opens first for a request (no box needed), three goals work on a widget with a planted fault (a wrong count, fixed colours, a blank tile), and each result lists the skills the agent opened.
+
 - One widget skill instead of three: `widget-angularjs` and `widget-design` are now part of `widget-building`, with their detail in `references/`. All three matched any widget request. `skills --install` names an old copy of a retired skill, and removes it with `--force`; it also notices a changed reference file now, not only a changed SKILL.md. Long reference files start with a contents list.
 
 - Several logins in one server (the hosted team server, or several boxes): each call keeps its own FortiSOAR login to the end. A call that hit its deadline kept running in the background and could finish on the login of the next call. A refused key is never retried on the server's own login, and the read caches are kept per login.
