@@ -607,7 +607,7 @@ def prepare_workspace(args, tk: Toolkit, root: Path, *, server: bool = True) -> 
         base = _jsonc(Path(args.provider_config).expanduser())
         conf = {
             "$schema": "https://opencode.ai/config.json",
-            "provider": base["provider"],
+            **{k: base[k] for k in ("provider", "providers") if k in base},  # newer opencode says providers
             "model": args.model or base.get("model"),
             "mcp": {"fortisoar": {"type": "local", "command": [*tk.argv, "mcp"],
                                   "environment": dict(kv.split("=", 1) for kv in args.toolkit_env)}},

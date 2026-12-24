@@ -63,10 +63,16 @@ class _Box:
         self.workload = SimpleNamespace(
             list_shifts=lambda: self.shifts, get_shift=lambda n: next(s for s in self.shifts if n in (s["name"], s["uuid"])),
             list_leave=lambda: self.leave, list_approvals=lambda: self.rows["approvals"], person_iri=lambda p: P + p)
-        self.comments = SimpleNamespace(create=lambda text, record: self.notes.append((text, record)) or {"uuid": "c1"})
+        self.comments = SimpleNamespace(create=self._note)
         self.template = {"incSeverity": {"itemValue": "High"}, "alertAckTime": "30", "alertResTime": "120"}
         self.sla = SimpleNamespace(installed=lambda: True, list_templates=lambda: [self.template],
                                    get_template=lambda s: dict(self.template), set_template=self._set)
+
+    def _note(self, text, record):
+        if len({r.split("/")[3] for r in record}) != 1:  # as pyfsr does
+            raise ValueError("All linked records must share one module")
+        self.notes.append((text, record))
+        return {"uuid": f"c{len(self.notes)}"}
 
     def _set(self, severity, *, module, ack_minutes, resp_minutes):
         self.template |= {k: str(v) for k, v in (("alertAckTime", ack_minutes), ("alertResTime", resp_minutes)) if v}
@@ -97,13 +103,14 @@ def test_a_dry_run_changes_nothing_and_says_who_gets_what():
     assert all(r["assignedTo"] == P + "ann" for r in box.rows["alerts"])
 
 
-def test_a_handover_moves_open_work_and_approvals_and_leaves_one_note():
+def test_a_handover_moves_open_work_and_approvals_and_leaves_a_note():
     box = _Box()
     out = dispatch(box, "hand_over_work", {"what": ALL, "from_shift": "Day", "to_shift": "Night", "comment": "3 open"})
     assert out["ok"] and out["moved"] == {"alerts": 3, "incidents": 1, "approvals": 1}
     assert box.rows["incidents"][0]["incidentLead"] == P + "bob" and box.rows["approvals"][0]["assignedTo"] == P + "bob"
     assert box.rows["alerts"][3]["assignedTo"] == P + "ann", "a closed alert stays"
-    assert len(box.notes) == 1 and len(box.notes[0][1]) == 4, "one note, on the records and not on the approval"
+    assert out["comments"] == {"alerts": "c1", "incidents": "c2"}
+    assert [len(links) for _, links in box.notes] == [3, 1], "a note per kind, and none on the approval"
 
 
 def test_round_robin_skips_people_on_leave():

@@ -1218,7 +1218,7 @@ Hand open work over at a shift change, or from one person to another (leave, a l
 | `to_person` | string | Instead of shifts: who takes it (email, login or uuid). |
 | `assign` | `lead` or `round_robin` or `nobody` | Shifts only. lead (default): the incoming leader takes all. round_robin: shared over the incoming people who are not on leave. nobody: left unassigned. |
 | `where` | string | Move only the alerts, incidents or tasks that match, as in find_records, e.g. "severity=Critical". It does not apply to approvals. |
-| `comment` | string | A handover note, saved once and linked to every record that moved. |
+| `comment` | string | A handover note, linked to every record that moved (one note per kind of record). |
 | `dry_run` | boolean | Change nothing: return the counts and who would get what. |
 
 

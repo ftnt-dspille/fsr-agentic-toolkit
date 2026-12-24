@@ -201,12 +201,15 @@ def _h_hand_over_work(client: Any, *, what: list[str], from_shift: str = "", to_
         except Exception as exc:  # noqa: BLE001 - one refused record must not hide what did move
             failed.append({"kind": kind, "uuid": r.get("uuid"), "error": str(exc)[:200]})
     out |= {"moved": {k: len(v) for k, v in moved.items()}, "records": sample, "failed": failed}
-    links = [f"/api/3/{k}/{u}" for k, v in moved.items() if k != "approvals" for u in v]
-    if comment and links:
-        try:
-            out["comment"] = client.comments.create(comment, record=links)["uuid"]
-        except Exception as exc:  # noqa: BLE001
-            out["comment_error"] = f"the work moved, the comment was not saved: {str(exc)[:200]}"
+    noted = [k for k in moved if k != "approvals"]
+    if comment and noted:
+        out["comments"] = {}
+        for kind in noted:  # one comment can link records of one module only
+            try:
+                links = [f"/api/3/{kind}/{u}" for u in moved[kind]]
+                out["comments"][kind] = client.comments.create(comment, record=links)["uuid"]
+            except Exception as exc:  # noqa: BLE001
+                out["comment_error"] = f"the {kind} moved, their comment was not saved: {str(exc)[:200]}"
     elif comment:
         out["comment_error"] = "no alert, incident or task moved, so the comment was not saved"
     if len(plan) > len(sample):
@@ -296,7 +299,7 @@ SHIFT_SPECS: tuple[ToolSpec, ...] = (
                                       "incoming people who are not on leave. nobody: left unassigned."},
             "where": {**_S, "description": "Move only the alerts, incidents or tasks that match, as in find_records, e.g. "
                                            "\"severity=Critical\". It does not apply to approvals."},
-            "comment": {**_S, "description": "A handover note, saved once and linked to every record that moved."},
+            "comment": {**_S, "description": "A handover note, linked to every record that moved (one note per kind of record)."},
             "dry_run": {"type": "boolean", "description": "Change nothing: return the counts and who would get what."},
         }, ["what"]),
         _h_hand_over_work,
