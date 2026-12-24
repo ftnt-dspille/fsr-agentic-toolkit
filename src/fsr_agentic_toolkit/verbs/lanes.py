@@ -128,6 +128,11 @@ INDEPENDENT_TOOLS = frozenset({
     "terminate_playbook_run", "update_record",
 })
 
+#: Tools that work on local files or the installed packages: they run with no box configured, or while it is down.
+OFFLINE_TOOLS = frozenset({
+    "bump_widget", "find_pyfsr_method", "lint_widget", "playbook_yaml_reference", "scaffold_connector", "scaffold_widget",
+})
+
 #: Held by calls that use fsr_playbooks' process-wide state.
 SHARED_STATE = threading.RLock()
 

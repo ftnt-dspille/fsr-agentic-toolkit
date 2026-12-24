@@ -54,7 +54,7 @@ from pyfsr.config import EnvConfig
 from pyfsr.instances import InstanceRegistry
 
 from .hints import tool_hints
-from .lanes import in_thread, lane, sign_in
+from .lanes import OFFLINE_TOOLS, in_thread, lane, sign_in
 from .tools import dispatch, tool_schemas, wire_dumps
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -283,7 +283,7 @@ def _route_call(registry: Any, name: str, arguments: dict[str, Any] | None) -> l
     args = dict(arguments or {})
     instance = args.pop("instance", None)
     try:
-        client = sign_in(registry, instance)
+        client = None if name in OFFLINE_TOOLS else sign_in(registry, instance)
     except Exception as exc:  # noqa: BLE001 - surface bad target as data, not a crash
         return _text_content({"error": {"type": type(exc).__name__, "message": str(exc), "instance": instance}})
     names = registry.names() if hasattr(registry, "names") else []

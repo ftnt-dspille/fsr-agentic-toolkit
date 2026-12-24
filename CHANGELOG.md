@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `lint_widget`, `scaffold_widget`, `bump_widget`, `scaffold_connector`, `find_pyfsr_method` and `playbook_yaml_reference` run with no box configured, as the widget skill always said, and while the box is down.
+
 - `survey_box`, `find_records`, `get_record` and `debug_playbook_run` ask the client to stay loaded (`anthropic/alwaysLoad`), so a client that loads tools on demand starts without a search. Other clients ignore the mark.
 
 - New tools for the shift lead: `shift_status` (who is on, next, on leave, approvals waiting), `hand_over_work` (open alerts, incidents, tasks and pending approvals, from shift to shift or person to person, with a dry run), `sla_report` (targets and overdue records) and `set_sla`.
