@@ -310,7 +310,9 @@ WIDGET_SPECS: tuple[ToolSpec, ...] = (
         "widget breaks on the box. deploy_widget does this by itself when the box already has the version; "
         "call this to choose a minor or major bump or to bump before a release.",
         _obj({"path": {"type": "string", "description": "Widget folder (or the repo holding widget/)."},
-              "part": {"type": "string", "enum": ["patch", "minor", "major"], "description": "Default patch."}},
+              "part": {"type": "string", "enum": ["patch", "minor", "major", "repair"],
+                       "description": "Which part to raise (default patch). repair keeps the version and renames the "
+                                      "controllers to match it, after someone edited the version by hand."}},
              ["path"]),
         _h_bump_widget,
         mutating=True,

@@ -119,12 +119,18 @@ def same_box(key: str, client: Any) -> bool:
 INDEPENDENT_TOOLS = frozenset({
     "add_comment", "answer_input", "bulk_update_records", "create_record", "create_user", "delete_record",
     "describe_module", "find_pyfsr_method", "find_records", "get_dashboard",
-    "get_investigation_result", "get_playbook_run", "get_record", "healthcheck_connector", "link_records",
+    "get_investigation_result", "get_playbook_run", "get_record", "hand_over_work", "healthcheck_connector", "link_records",
     "list_agent_sessions", "list_ai_config", "list_connector_operations", "list_connectors", "list_dashboards",
     "list_modules", "list_pending_inputs", "list_playbook_runs", "list_playbooks", "list_related_records",
     "list_roles", "lookup_connector_operation", "picklists", "read_dashboard_widget", "record_timeline",
-    "run_connector_operation", "run_fortiai_investigation", "schedule_playbook", "search_content_hub",
+    "run_connector_operation", "run_fortiai_investigation", "schedule_playbook", "search_content_hub", "set_sla", "shift_status",
+    "sla_report",
     "terminate_playbook_run", "update_record",
+})
+
+#: Tools that work on local files or the installed packages: they run with no box configured, or while it is down.
+OFFLINE_TOOLS = frozenset({
+    "bump_widget", "find_pyfsr_method", "lint_widget", "playbook_yaml_reference", "scaffold_connector", "scaffold_widget",
 })
 
 #: Held by calls that use fsr_playbooks' process-wide state.

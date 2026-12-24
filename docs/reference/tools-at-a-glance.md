@@ -85,6 +85,10 @@ Direct reads and writes the workflows do not cover.
 | [`list_pending_inputs`](tools.md#list_pending_inputs) | List the playbook inputs and approvals waiting for a person (manual input and approval steps), with the run, the input id, the assignee and the... | read |
 | [`terminate_playbook_run`](tools.md#terminate_playbook_run) | Cancel a playbook run that is awaiting a person (or running) and will never resume, for example one whose playbook was deleted. | destructive |
 | [`answer_input`](tools.md#answer_input) | Answer a waiting manual input or approval by its input id and an option (its label or its index), which resumes the playbook. | write |
+| [`shift_status`](tools.md#shift_status) | Who is on shift now, who is next and who just left: people, leader, who is on leave, and how many approvals wait on each shift. | read |
+| [`hand_over_work`](tools.md#hand_over_work) | Hand open work over at a shift change, or from one person to another (leave, a leaver): reassigns alerts, incidents, tasks and pending approvals, and... | write |
+| [`sla_report`](tools.md#sla_report) | SLA targets per severity and the records that are past due: not acknowledged or not responded to in time, oldest first, with who has them. | read |
+| [`set_sla`](tools.md#set_sla) | Change the SLA target of one severity: minutes to acknowledge and to respond. | write |
 | [`picklists`](tools.md#picklists) | Picklists on the box. | read |
 | [`record_timeline`](tools.md#record_timeline) | A record's trail in one tool. | read |
 

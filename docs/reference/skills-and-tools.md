@@ -19,7 +19,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 | [playbook-authoring](skills/playbook-authoring.md) | `create_record` (7), `playbook_yaml_reference` (7), `list_connector_operations` (5), `render_jinja` (5), `run_playbook` (5), `run_playbook_yaml` (5), `compile_playbook_yaml` (3), `get_playbook_run` (3), `get_record` (3), `lookup_connector_operation` (3), `answer_input` (2), `install_connector` (2), `list_connectors` (2), `list_pending_inputs` (2), `picklists` (2), `update_record` (2), `debug_playbook_run` (1), `describe_module` (1), `find_records` (1), `get_playbook_yaml` (1), `list_playbook_runs` (1), `list_playbooks` (1), `list_related_records` (1), `plan_use_case` (1), `publish_playbook` (1), `record_timeline` (1), `run_connector_operation` (1), `schedule_playbook` (1), `search_content_hub` (1), `setup_connector` (1), `survey_box` (1), `terminate_playbook_run` (1) |
 | [prove-the-work](skills/prove-the-work.md) | `verify_write` (3), `get_record` (2), `add_comment` (1), `create_record` (1), `debug_playbook_run` (1), `delete_record` (1), `get_playbook_run` (1), `healthcheck_connector` (1), `install_connector` (1), `investigate_alert` (1), `lookup_connector_operation` (1), `provision_module` (1), `publish_playbook` (1), `run_playbook_yaml` (1), `setup_connector` (1) |
 | [use-case-building](skills/use-case-building.md) | `get_playbook_run` (2), `schedule_playbook` (2), `survey_box` (2), `verify_write` (2), `compile_playbook_yaml` (1), `list_connectors` (1), `picklists` (1), `plan_use_case` (1), `provision_module` (1), `publish_playbook` (1) |
-| [widget-building](skills/widget-building.md) | `verify_widget` (17), `lint_widget` (13), `picklists` (9), `bump_widget` (8), `deploy_widget` (8), `read_dashboard_widget` (7), `find_records` (4), `find_widgets` (4), `place_widget` (4), `scaffold_widget` (4), `survey_box` (4), `update_dashboard` (4), `describe_module` (2), `create_dashboard` (1), `update_view_layout` (1), `widget_config_fields` (1) |
+| [widget-building](skills/widget-building.md) | `verify_widget` (17), `lint_widget` (13), `bump_widget` (9), `picklists` (9), `deploy_widget` (8), `read_dashboard_widget` (7), `find_records` (4), `find_widgets` (4), `place_widget` (4), `scaffold_widget` (4), `survey_box` (4), `update_dashboard` (4), `describe_module` (2), `create_dashboard` (1), `update_view_layout` (1), `widget_config_fields` (1) |
 
 ## By tool
 
@@ -91,7 +91,7 @@ Which tools each skill points the agent at, counted from the skill's own text (i
 
 These are served to the agent but no skill tells it when to use them. Each is either self-explanatory from its description, or a gap in a skill.
 
-`bulk_update_records`, `find_pyfsr_method`, `list_agent_sessions`, `list_ai_config`, `create_user`, `delete_playbook_collection`, `set_playbook_log_config`, `share_to_soarshelf`, `delete_dashboard`, `run_read_command`, `run_csadm_command`, `run_any_command`
+`bulk_update_records`, `find_pyfsr_method`, `list_agent_sessions`, `list_ai_config`, `create_user`, `delete_playbook_collection`, `set_playbook_log_config`, `share_to_soarshelf`, `delete_dashboard`, `run_read_command`, `run_csadm_command`, `run_any_command`, `shift_status`, `hand_over_work`, `sla_report`, `set_sla`
 
 ## Tool-like names in a skill that are not tools
 

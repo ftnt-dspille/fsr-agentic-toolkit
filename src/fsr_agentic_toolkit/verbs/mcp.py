@@ -54,7 +54,7 @@ from pyfsr.config import EnvConfig
 from pyfsr.instances import InstanceRegistry
 
 from .hints import tool_hints
-from .lanes import in_thread, lane, sign_in
+from .lanes import OFFLINE_TOOLS, in_thread, lane, sign_in
 from .tools import dispatch, tool_schemas, wire_dumps
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -168,6 +168,11 @@ def _instance_property(registry: Any) -> dict[str, Any]:
     return prop
 
 
+#: Tools most tasks start with. A client that loads tool definitions on demand (Claude Code) is asked to keep these
+#: loaded, so the first step needs no search. Few on purpose: each one costs context in every conversation.
+ALWAYS_LOADED = frozenset({"survey_box", "find_records", "get_record", "debug_playbook_run"})
+
+
 def _mcp_tools(registry: Any | None = None) -> list[Any]:
     """Render the tool registry as MCP ``Tool`` objects.
 
@@ -190,7 +195,8 @@ def _mcp_tools(registry: Any | None = None) -> list[Any]:
             props["instance"] = instance_prop
             schema["properties"] = props
         tools.append(types.Tool(name=t["name"], description=t["description"], input_schema=schema,
-                                annotations=types.ToolAnnotations(**tool_hints(t["name"]))))
+                                annotations=types.ToolAnnotations(**tool_hints(t["name"])),
+                                **({"_meta": {"anthropic/alwaysLoad": True}} if t["name"] in ALWAYS_LOADED else {})))
     if registry is not None and not one_box:
         tools.append(
             types.Tool(
@@ -277,7 +283,7 @@ def _route_call(registry: Any, name: str, arguments: dict[str, Any] | None) -> l
     args = dict(arguments or {})
     instance = args.pop("instance", None)
     try:
-        client = sign_in(registry, instance)
+        client = None if name in OFFLINE_TOOLS else sign_in(registry, instance)
     except Exception as exc:  # noqa: BLE001 - surface bad target as data, not a crash
         return _text_content({"error": {"type": type(exc).__name__, "message": str(exc), "instance": instance}})
     names = registry.names() if hasattr(registry, "names") else []
@@ -303,6 +309,7 @@ only when no workflow fits.
   YAML), then repair_playbook with the debug result id and that YAML, then publish_playbook.
 - A failed run shows no step error -> debug_playbook_run says whether the box keeps step logs; set_playbook_log_config(failed_runs=true) keeps them (rerun the playbook after it).
 - Count, group or find duplicates -> find_records (where, count_only=true, group_by=<field>, duplicates_only=true).
+- Shift change, or someone's open work and approvals to a colleague -> hand_over_work (dry_run first); overdue SLAs -> sla_report.
 - A record's history -> record_timeline (source: history, activity or comments).
 - Picklist values or an item's IRI -> picklists (no name lists them; name lists values; name + value resolves).
 - Configure a connector -> setup_connector (get_default=true for the template; config_id to update;

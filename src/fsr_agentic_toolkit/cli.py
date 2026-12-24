@@ -106,10 +106,13 @@ def _run_tool(args: argparse.Namespace) -> int:
 def _call(args: argparse.Namespace) -> int:
     from pyfsr.instances import InstanceRegistry
 
+    from .verbs.lanes import OFFLINE_TOOLS
     from .verbs.tools import dispatch
 
     try:
         arguments = json.loads(args.arguments) if args.arguments else {}
+        if args.tool in OFFLINE_TOOLS:  # local files only: no box, no login
+            return _print_result(dispatch(None, args.tool, arguments, full=args.json or args.full), args.json)
         registry = InstanceRegistry.load()
         if args.tool == "list_instances":
             return _print_result({"instances": registry.describe()}, args.json)

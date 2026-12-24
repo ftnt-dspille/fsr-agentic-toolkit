@@ -528,6 +528,32 @@ class Toolkit:
             return {"error": {"message": text[-500:]}}
 
 
+def server_problem(tk: Toolkit) -> str:
+    """Why the toolkit's MCP server cannot list its tools, or "" when it can. No box is contacted."""
+    ask = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "evals", "version": "1"}}},
+           {"jsonrpc": "2.0", "method": "notifications/initialized"},
+           {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+    p = subprocess.Popen([*tk.argv, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, env=tk.env)
+    killer = threading.Timer(60, p.kill)
+    killer.start()
+    try:
+        for m in ask:
+            p.stdin.write(json.dumps(m) + "\n")
+        p.stdin.flush()
+        for line in p.stdout:
+            if '"id":2' in line.replace(" ", ""):
+                return "" if '"tools"' in line else line[:300]
+        return (p.stderr.read().strip().splitlines() or ["it ended without an answer"])[-1][:300]
+    except OSError as exc:
+        return str(exc)
+    finally:
+        killer.cancel()
+        p.kill()
+        p.wait()
+
+
 # -- running an agent ----------------------------------------------------------------------------------------
 def make_widget(goal: Goal, tk: Toolkit, work: Path) -> str:
     """Scaffold the goal's widget in the agent's folder and plant its faults. Returns the widget's folder."""
@@ -1040,6 +1066,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"started pid {proc.pid}; results {out}; log {out / 'run.log'}\n"
               f"follow: python evals/harness.py status {out}   (or wait {out})")
         return 0
+    if problem := server_problem(tk):  # without its tools the agent works blind and every score is about that
+        print(f"the toolkit's MCP server does not start, so no goal was run: {problem}")
+        return 2
     planned = [(g, variant, text, attempt, _case_dir(g, variant, attempt))
                for g in chosen for variant, text in cases(g, a.variants) for attempt in range(1, max(1, a.repeat) + 1)]
     results = []
