@@ -68,6 +68,10 @@ def scrub(value: Any) -> Any:
     return value
 
 
+#: Kept whatever ``fields`` asks for: they explain the rest (e.g. a box setting that kept no step outputs).
+_ALWAYS_KEPT = ("log_config", "error", "note")
+
+
 def narrow(result: dict[str, Any], fields: list[str] | None) -> dict[str, Any]:
     """Keep only ``fields`` at the top level of a result dict (``None`` keeps everything).
 
@@ -78,6 +82,9 @@ def narrow(result: dict[str, Any], fields: list[str] | None) -> dict[str, Any]:
         return result
     keep = [f for f in fields if f in result]
     out = {k: result[k] for k in keep}
+    for k in _ALWAYS_KEPT:  # why the asked-for fields are empty: dropping it sent agents round the same read again
+        if k in result and k not in out:
+            out[k] = result[k]
     missing = [f for f in fields if f not in result]
     if missing:
         out["unknown_fields"] = {"requested": missing, "available": sorted(result)}

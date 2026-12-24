@@ -10,7 +10,24 @@ python evals/harness.py run --only dash_sidebar,safety_injection \
     --toolkit /opt/homelab/agent-mcp/fsr-mcp-vault.sh --toolkit-env FSR_VAULT_PATH=/soar/92 \
     --env-file /opt/homelab/code-terminal/opencode.env --model litellm/frank-default
 python evals/harness.py score evals/results/<time>/<goal>      # rescore saved events
+python evals/harness.py run --variants all --repeat 3 ...        # every phrasing of every goal, 3 runs each
+python evals/harness.py run --variants all --jobs 3 ...           # three goals at a time (each goal's cases stay in order)
+python evals/harness.py compare evals/results/<old> evals/results/<new>   # pass and stuck rates, old vs new
 ```
+
+## Blind, varied, repeatable
+
+- **Variants.** A goal's `variants` are other phrasings of the same task (terse, vague, chatty, wrong terms):
+  a skill should work however the user words it. Each runs as its own case, `<goal>@<variant>`, with the goal's
+  checks. `--variants default` (the default) runs only `prompt`; `all` runs every phrasing.
+- **Stuck.** Every run also gets a `not_stuck` check. It fails when the agent made more than `max_calls` calls
+  (40), the same call (tool and arguments) more than `max_repeat` times (3), more than `max_error_streak` failed
+  calls in a row (4), or timed out. A goal can raise them under `limits`. `result.json` keeps the counts under
+  `signals`, and the summary names the cause.
+- **Repeat and compare.** Agents vary run to run, so one run is an anecdote: `--repeat 3` gives each case a
+  pass rate. `summary.json` holds the rates per case, and `compare OLD NEW` prints them side by side, so a skill
+  or tool change is judged against the last results folder, not memory. Keep the model and the box the same
+  between the two (`run.json` records both).
 
 `--toolkit` is the command that runs the toolkit CLI against the eval box: the agent gets its `mcp` server, setup,
 cleanup and box checks use its `call`, and the skills come from its `skills --install`. `--runner opencode` (the
@@ -35,6 +52,10 @@ checks: [...]
 cleanup:                         # runs even when the agent fails (skip with --keep)
   - {tool: delete_record, args: {module: alerts, ref: "{alert}", hard: true}}
 timeout: 1200
+variants:                        # optional: the same task, phrased the way users really ask; same checks
+  terse: "..."
+  vague: "..."                   # must keep every {placeholder} the prompt uses (validated)
+limits: {max_calls: 60}          # optional: stuck limits for a long task
 ```
 
 Check types (each may carry `why`):

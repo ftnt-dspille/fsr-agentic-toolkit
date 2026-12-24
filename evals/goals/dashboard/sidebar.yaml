@@ -18,3 +18,18 @@ checks:
   - {type: report, key: done, equals: true}
 cleanup:
   - {tool: delete_dashboard, args: {dashboard: "EVAL sidebar {run}"}}
+variants:
+  terse: |
+    EVAL sidebar {run} dashboard: severity bars in a narrow left column, FortiGuard threat map wide on the right. Use
+    widgets this box has.
+  vague: |
+    I need a dashboard called "EVAL sidebar {run}" for the SOC lead. The left side should be a skinny strip with the
+    alert severity bars, and the threat map should take most of the screen on the right.
+  chatty: |
+    Our SOC lead has been asking for one screen since the Tuesday standup and keeps sending me phone screenshots of
+    other people's setups. Name the dashboard "EVAL sidebar {run}". On the left, a narrow column with the alert severity
+    bars. On the right, the FortiGuard threat map in the wide column. Only use widgets that are actually installed here,
+    we tried to get a marketplace widget last time and it never stuck. Thanks, and the printer on 4 still jams.
+  wrong_terms: |
+    Make a landing page called "EVAL sidebar {run}" for the SOC lead: a Splunk-style severity chart in a narrow left-hand
+    panel, and the FortiGuard threat map as the wide right-hand panel. Use the integrations this box has.

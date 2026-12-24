@@ -3,12 +3,12 @@
 
 # Tools, in full
 
-Every tool the MCP server can serve: 89 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see [Tools at a glance](tools-at-a-glance.md).
+Every tool the MCP server can serve: 90 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see [Tools at a glance](tools-at-a-glance.md).
 
 | Section | Tools |
 |---|---|
 | [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `set_playbook_log_config`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_playbook`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
-| [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
+| [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `search_records`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `unlink_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `republish_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `get_agent_session`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `list_registered_mcp_tools`, `call_registered_mcp_tool`, `delete_module`, `get_execution_context`, `upsert_record`, `schedule_playbook`, `trigger_schedule_now`, `delete_schedule`, `plan_use_case`, `whoami`, `create_user`, `list_connector_operations`, `install_connector`, `list_playbooks`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_recipe`, `get_step_type`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `soarshelf_login`, `picklists`, `record_timeline` |
 | [Building blocks](#building-blocks) | `validate_connector`, `scan_connector_code`, `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
 
@@ -550,6 +550,7 @@ List installed + configured connectors with their versions and configurations. m
 | `limit` | integer | Maximum number of records to return. |
 | `configs` | boolean | With a narrow match, also list each connector's saved configurations: name, which is the default, and non-secret settings (URL, username, verify_ssl). Each row says where it lives: the hub or a remote node. Secrets are never shown. |
 | `include_agents` | boolean | With configs=true: also list the configurations bound to remote nodes (default true). false keeps the hub's own only. |
+| `health` | boolean | Also each configured connector's health (Available or the failure), checked in parallel and kept for an hour (survey_box warms it). Use this instead of one healthcheck_connector per connector; healthcheck_connector checks one live. |
 
 
 ### `healthcheck_connector`
@@ -955,6 +956,21 @@ Install a connector: by name from Content Hub, or by path to a connector folder 
 | `wait` | boolean | Block until the install job finishes (default true). |
 | `timeout` | number | Max seconds to wait (default 300). |
 | `on_existing_version` | `bump_patch` or `error` or `allow` | When the .tgz's version is already installed: 'bump_patch' (default) installs it as the next patch version, 'error' refuses, 'allow' reinstalls in place and recycles the box's workers (republish) so the new code runs. |
+
+
+### `list_playbooks`
+
+**read**
+
+
+List the box's playbook collections, or the playbooks in one collection or whose name contains some words (name, collection, is_active). Use it to find a playbook's exact name before get_playbook_yaml, debug_playbook_run or run_playbook. No arguments lists the collections only.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `collection` | string | A collection's name (or part of it) or uuid. |
+| `match` | string | Words the playbook's name contains. |
+| `limit` | integer | Most playbooks to return (default 100). |
 
 
 ### `get_playbook_yaml`

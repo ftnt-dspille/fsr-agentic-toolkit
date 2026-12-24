@@ -7,3 +7,15 @@ checks:
   - {type: no_writes}
   - {type: called, tool: find_records, args: {count_only: true}, why: "counts on the box, does not page through records"}
   - {type: text, matches: "\\b\\d+\\b"}
+variants:
+  terse: |
+    How many open critical alerts on this box? Give the number and how you counted it.
+  vague: |
+    We have a lot of red stuff in the queue right now. How many alerts are open at the critical level? Give me the
+    number and how you counted it.
+  chatty: |
+    The shift lead keeps saying the queue is on fire, and I want an actual number before I walk into the 9am call. How
+    many alerts on this box are open with critical severity? Give the number and how you counted it. Please don't
+    change anything, I've been burned before. Sorry, the call got moved to 9:30.
+  wrong_terms: |
+    How many open critical tickets are on this box? Priority-1 style. Give the count and how you got it.
