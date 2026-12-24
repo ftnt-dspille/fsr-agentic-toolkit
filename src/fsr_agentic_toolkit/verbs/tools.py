@@ -3708,7 +3708,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "List the box's roles (name, description). Use before granting a module to roles: grant only roles that "
         "exist, and ask when the one the user named does not. match= filters by name; module= adds each role's "
         "rights (create/read/update/delete) on that module.",
-        _obj({"match": {"type": "string"}, "module": {"type": "string"}}),
+        _obj({"match": {"type": "string", "description": "Keep roles whose name contains this text."},
+              "module": {"type": "string", "description": "Add each role's rights on this module, e.g. alerts."}}),
         _h_list_roles,
     ),
     ToolSpec(

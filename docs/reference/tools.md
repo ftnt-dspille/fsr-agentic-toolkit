@@ -55,10 +55,10 @@ Read the box back after a write and report what actually changed. Name a record 
 
 | Argument | Type | Description |
 |---|---|---|
-| `module` | string |  |
-| `uuid` | string |  |
+| `module` | string | Module of the record to read back, e.g. alerts. |
+| `uuid` | string | The record's uuid (the bare id, not the IRI). |
 | `fields` | object | field -> expected value. A picklist value may be its label, or {'@id': <item IRI>, 'itemValue': <label it had>} to compare by item: a same item under a new label is reported as 'value renamed'. |
-| `assertions` | array of object |  |
+| `assertions` | array of object | Checks across records instead of one record's fields: {kind: record_exists \| record_count \| field_equals, module, filters: {field: value}}. record_count adds op (eq, ne, gt, gte, lt, lte) and value; field_equals adds field and value. |
 
 
 ### `survey_box`
@@ -74,8 +74,8 @@ What this box has for a goal, in one call: each named module's real field names 
 
 | Argument | Type | Description |
 |---|---|---|
-| `goal` | string |  |
-| `modules` | array of string |  |
+| `goal` | string | What you want to do, in plain words; matched against the box's connectors. |
+| `modules` | array of string | Modules to describe, by type name, e.g. ["alerts", "incidents"]. |
 | `fresh` | boolean | Skip the 2-minute cache (after you changed the box). |
 | `detail` | boolean | Add the evidence block behind each finding (default false: shorter). |
 
@@ -112,12 +112,12 @@ Create a usable custom module in ONE call. Do NOT hand-roll a create + publish +
 | Argument | Type | Description |
 |---|---|---|
 | `module` | string | Module type, lowercase_with_underscores (not for publish_only). |
-| `label` | string |  |
-| `plural` | string |  |
+| `label` | string | Display name of one record, e.g. Lost Laptop. |
+| `plural` | string | Display name of the list, e.g. Lost Laptops. |
 | `fields` | array of object | [{name, type[, picklist][, required][, label]}]; picklist is a list of values (created) or the name of an existing picklist |
-| `roles` | array of string |  |
-| `probe_record` | object |  |
-| `check_only` | boolean |  |
+| `roles` | array of string | Names of existing roles that get access to the module (list_roles shows them; default: Full App Permissions). |
+| `probe_record` | object | Field values for the test record that proves create works (default: built from the fields). |
+| `check_only` | boolean | Write nothing: say whether the caller can use the module and what is missing. |
 | `stage_only` | boolean | Stage the schema only: no publish, no role grant, no probe. |
 | `publish_only` | boolean | Publish the staged schema changes (no module needed). |
 | `grant_to` | any | stage_only: role name(s) granted full CRUD on the staged module. |
@@ -149,7 +149,7 @@ Share one item from a FortiSOAR box to soarshelf, the public community site, in 
 | `summary` | string | One line, up to 160 characters. |
 | `description` | string | Markdown: what it does, what to tune, where to get its connectors. |
 | `use_cases` | array of string | soarshelf use-case ids (triage, enrichment, phishing, containment, vulnerability, identity, case-management, ingestion, notification, reporting, utility). |
-| `tags` | array of string |  |
+| `tags` | array of string | Search words shown on the item's soarshelf page. |
 | `version` | string | Version to publish; a re-upload of an item you own must go up. |
 | `min_version` | string | Minimum FortiSOAR version, e.g. 7.6.0. |
 | `changes` | string | What changed (for an update). |
@@ -179,8 +179,8 @@ Fix a playbook from a debug_playbook_run diagnosis: pass the debug_playbook_run 
 
 | Argument | Type | Description |
 |---|---|---|
-| `follow_up` (required) | string |  |
-| `yaml_text` (required) | string |  |
+| `follow_up` (required) | string | The id of the debug_playbook_run result to fix from. |
+| `yaml_text` (required) | string | The playbook's current YAML (get_playbook_yaml returns it). |
 
 
 ### `investigate_alert`
@@ -233,12 +233,12 @@ Publishes YAML and runs it in one call; for a playbook already on the box use ru
 | `playbook` | string | Which playbook to run when the YAML holds several. |
 | `inputs` | object | Values for the playbook's declared inputs. Each one is sent both as vars.inputs.<name> and as a trigger value, so read it as vars.input.params.<name> (the form the Execute dialog and a parent playbook's call also fill). |
 | `env` | object | Top-level trigger values; fills vars.input.params for a start step that declares inputVariables. |
-| `record_uuid` | string |  |
-| `module` | string |  |
-| `answers` | object |  |
+| `record_uuid` | string | The record to run on, for a playbook with a record trigger. |
+| `module` | string | Module of record_uuid, e.g. alerts. |
+| `answers` | object | Replies for manual input or approval steps: {prompt title or variable: value}. |
 | `timeout` | number | Seconds to wait for the run (default 120). |
 | `overwrite_changed` | boolean | Discard live UI-edited steps the YAML lacks. |
-| `cleanup` | boolean |  |
+| `cleanup` | boolean | Afterwards delete the collection and playbooks this call created (default false). |
 
 
 ### `setup_connector`
@@ -259,8 +259,8 @@ Configure a connector in ONE call: (install it), save a named configuration, and
 | `config_id` | string | The existing configuration to update or promote, by id. |
 | `fields` | object | Plain, NON-secret values by field name. |
 | `secrets` | object | Secret fields by name, each a reference: {'env': 'FSR_SECRET_<CONNECTOR>__<FIELD>'} or {'file': '<name>'}. Never a value. |
-| `version` | string |  |
-| `make_default` | boolean |  |
+| `version` | string | Connector version to configure or install (leave out for the installed one). |
+| `make_default` | boolean | Make this configuration the connector's default. |
 | `agent` | string | Save on a remote agent (its uuid); omit for the hub. |
 | `exist_ok` | boolean | A configuration with this name exists: overwrite it (default true); false refuses. |
 | `autofill` | boolean | Fill schema-defaulted fields the save omits (default true). |
@@ -295,8 +295,8 @@ List the box's roles (name, description). Use before granting a module to roles:
 
 | Argument | Type | Description |
 |---|---|---|
-| `match` | string |  |
-| `module` | string |  |
+| `match` | string | Keep roles whose name contains this text. |
+| `module` | string | Add each role's rights on this module, e.g. alerts. |
 
 
 ### `describe_module`
@@ -841,7 +841,7 @@ Check a playbook's YAML OFFLINE (no appliance I/O): compile fsr_playbooks-format
 |---|---|---|
 | `yaml_text` | string | The playbook collection YAML source. |
 | `goal` | string | The playbook's goal: also orients on the modules it touches and checks the YAML against them (pass modules too). |
-| `modules` | array of string | (with goal) |
+| `modules` | array of string | (with goal) Modules the playbook reads or writes, e.g. ["alerts"]. |
 
 
 ### `delete_playbook_collection`
@@ -1068,17 +1068,17 @@ Create a dashboard (or report) from widget names and a layout: widgets + layout 
 
 | Argument | Type | Description |
 |---|---|---|
-| `name` (required) | string |  |
+| `name` (required) | string | Name of the dashboard or report. |
 | `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
-| `widgets` | array |  |
+| `widgets` | array | The widgets in reading order, placed by layout. |
 | `layout` | `one-column` or `two-columns` or `three-columns` or `four-columns` or `narrow-left` or `narrow-right` or `split-left` or `split-right` | Row layout, as the layout editor's Structure buttons: equal columns (one to four), narrow-left 25/75, narrow-right 75/25, split-left/split-right (25/75, 75/25, narrow pane collapsible). Widgets fill columns left to right; extra widgets start a new row. |
 | `sections` | array of object | Rows with different layouts, top to bottom: [{layout, widgets}]. |
 | `dry_run` | boolean | Return the wireframe and needs; write nothing. |
 | `replace` | boolean | Rewrite the rows of an existing dashboard with this name. On a dashboard this session did not create, needs expect_wireframe (from a dry run). |
 | `expect_wireframe` | string | With replace: the current_wireframe a dry_run returned. The replace is refused when it does not match the dashboard as it is now. |
 | `allow_unconfigured` | boolean | Save even with tiles missing required settings (they show empty until someone configures them). Never covers a widget built for another page (a View Panel widget): that is always refused. |
-| `tiles` | array of object |  |
-| `rows` | array of object |  |
+| `tiles` | array of object | Low-level form: copy the first tile of other dashboards. Prefer widgets. |
+| `rows` | array of object | Low-level form: exact rows, columns and tile configs. Prefer widgets or sections. |
 
 
 ### `update_dashboard`
@@ -1093,7 +1093,7 @@ Change a dashboard or report by actions applied to the stored record, so nothing
 |---|---|---|
 | `dashboard` (required) | string | Name or uuid. |
 | `kind` | `dashboard` or `report` | dashboard (default) or report: both are rows of columns of tiles. |
-| `actions` (required) | array of object |  |
+| `actions` (required) | array of object | Changes to apply in order; the tool's description lists them. |
 
 
 ### `delete_dashboard`
@@ -1122,8 +1122,8 @@ Change the layout of a module's detail or list template (the page an analyst see
 |---|---|---|
 | `template` (required) | string | Template name or uuid. |
 | `module` | string | e.g. alerts |
-| `view` | `detail` or `list` |  |
-| `actions` (required) | array of object |  |
+| `view` | `detail` or `list` | Which page of the module: one record, or the list. |
+| `actions` (required) | array of object | Changes to apply in order; the tool's description lists them. |
 
 
 ### `run_playbook`

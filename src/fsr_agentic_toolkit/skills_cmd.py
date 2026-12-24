@@ -34,12 +34,12 @@ def bundled() -> dict[str, Path]:
 
 
 def _description(skill_md: Path) -> str:
+    """The ``description`` in the skill's YAML header, on one line."""
+    import yaml
+
     text = skill_md.read_text(encoding="utf-8")
-    m = re.search(r"^description:\s*>?-?\s*\n((?:\s+.+\n)+)", text, re.MULTILINE)
-    if m:
-        return " ".join(line.strip() for line in m.group(1).splitlines())
-    m = re.search(r"^description:\s*(.+)$", text, re.MULTILINE)
-    return m.group(1).strip() if m else ""
+    head = yaml.safe_load(text.split("\n---", 1)[0].removeprefix("---")) if text.startswith("---") else None
+    return " ".join(str((head or {}).get("description") or "").split())
 
 
 def install(dest: Path, *, force: bool = False) -> list[str]:
