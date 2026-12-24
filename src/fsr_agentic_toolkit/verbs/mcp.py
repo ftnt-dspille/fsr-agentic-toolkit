@@ -168,6 +168,11 @@ def _instance_property(registry: Any) -> dict[str, Any]:
     return prop
 
 
+#: Tools most tasks start with. A client that loads tool definitions on demand (Claude Code) is asked to keep these
+#: loaded, so the first step needs no search. Few on purpose: each one costs context in every conversation.
+ALWAYS_LOADED = frozenset({"survey_box", "find_records", "get_record", "debug_playbook_run"})
+
+
 def _mcp_tools(registry: Any | None = None) -> list[Any]:
     """Render the tool registry as MCP ``Tool`` objects.
 
@@ -190,7 +195,8 @@ def _mcp_tools(registry: Any | None = None) -> list[Any]:
             props["instance"] = instance_prop
             schema["properties"] = props
         tools.append(types.Tool(name=t["name"], description=t["description"], input_schema=schema,
-                                annotations=types.ToolAnnotations(**tool_hints(t["name"]))))
+                                annotations=types.ToolAnnotations(**tool_hints(t["name"])),
+                                **({"_meta": {"anthropic/alwaysLoad": True}} if t["name"] in ALWAYS_LOADED else {})))
     if registry is not None and not one_box:
         tools.append(
             types.Tool(

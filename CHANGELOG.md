@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `survey_box`, `find_records`, `get_record` and `debug_playbook_run` ask the client to stay loaded (`anthropic/alwaysLoad`), so a client that loads tools on demand starts without a search. Other clients ignore the mark.
+
 - New tools for the shift lead: `shift_status` (who is on, next, on leave, approvals waiting), `hand_over_work` (open alerts, incidents, tasks and pending approvals, from shift to shift or person to person, with a dry run), `sla_report` (targets and overdue records) and `set_sla`.
 
 - Evals: `harness.py pick` checks which skill an agent opens first for a request (no box needed), three goals work on a widget with a planted fault (a wrong count, fixed colours, a blank tile), and each result lists the skills the agent opened.
