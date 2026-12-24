@@ -919,9 +919,9 @@ def run_picks(a: argparse.Namespace, tk: Toolkit, out: Path) -> int:
             used = skills_used(tr.calls)
             # an agent that never answered says nothing about the skills: do not count it as "opened none"
             ran = bool(used or tr.text.strip())
-            row = {**p, "used": used, "ran": ran, "ok": ran and pick_ok(p, used), "error": tr.error}
+            row = {**p, "used": used, "ran": ran, "ok": ran and pick_ok(p, used), "said": tr.text[-300:], "error": tr.error}
             print(f"{'ok  ' if row['ok'] else 'MISS' if ran else 'none'} {p.get('skill') or '(none)'} <- {p['ask']}"
-                  + ("" if row["ok"] else f"\n     opened {used or 'nothing'} {tr.error[:160]}"), flush=True)
+                  + ("" if row["ok"] else f"\n     opened {used or 'nothing'}; said: {tr.text.strip()[-160:]!r} {tr.error[:160]}"), flush=True)
             return row
 
         jobs = [x for x in enumerate(load_picks()) for _ in range(max(1, a.repeat))]
