@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ KEEP_ITEMS = 5
 _MAX_STR = 2000
 _ENVELOPE = ("operation", "status", "message", "data")
 _loaded = False
+_FILE = threading.Lock()  # calls of different logins record at the same time
 
 
 def cache_dir() -> Path:
@@ -87,13 +89,14 @@ def record(connector: str, operation: str, result: Any, params: dict | None = No
         d = cache_dir()
         d.mkdir(parents=True, exist_ok=True)
         path = d / "samples.json"
-        store = _read(path)
-        store[_key(connector, operation)] = {
-            "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "params": _trim(params or {}),
-            "result": trimmed,
-        }
-        path.write_text(json.dumps(store, indent=1, default=str, sort_keys=True))
+        with _FILE:
+            store = _read(path)
+            store[_key(connector, operation)] = {
+                "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "params": _trim(params or {}),
+                "result": trimmed,
+            }
+            path.write_text(json.dumps(store, indent=1, default=str, sort_keys=True))
         _observe(connector, operation, trimmed)
         return True
     except Exception as exc:  # noqa: BLE001 -- recording must never break the call it follows
@@ -126,10 +129,18 @@ def _observe(connector: str, operation: str, envelope: dict[str, Any]) -> None:
     """Fold the sample's shape into the oracle ``verify_playbook`` reads, and persist the shapes."""
     from fsr_playbooks.mcp_server import tools_verify as tv  # type: ignore[import-not-found]
 
-    store = tv._grounded_store()
-    store.observe(connector, operation, envelope)
-    overlay = cache_dir() / "grounded_shapes.json"
-    overlay.write_text(json.dumps(store.as_dict(), indent=1, sort_keys=True))
+    from .verbs.lanes import SHARED_STATE
+
+    # A compile on another login may be reading the oracle: do not make this call wait for a long one.
+    if not SHARED_STATE.acquire(timeout=1):
+        return
+    try:
+        store = tv._grounded_store()
+        store.observe(connector, operation, envelope)
+        overlay = cache_dir() / "grounded_shapes.json"
+        overlay.write_text(json.dumps(store.as_dict(), indent=1, sort_keys=True))
+    finally:
+        SHARED_STATE.release()
 
 
 def load_into_verify() -> None:

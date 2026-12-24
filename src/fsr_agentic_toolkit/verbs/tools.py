@@ -31,6 +31,7 @@ message and self-correct.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import difflib
 import json
@@ -60,6 +61,7 @@ from pyfsr.schema import OwnershipNotSupported
 from ..filters import typed_body
 from ..spec import ToolSpec, _obj
 from .archetypes import map_use_case
+from .lanes import INDEPENDENT_TOOLS, bind, login_key, same_box
 
 # Reusable schema fragments -------------------------------------------------
 
@@ -1090,7 +1092,8 @@ def _read_ttl() -> float:
 
 
 def _cache_key(client) -> str:
-    return str(getattr(client, "base_url", None) or id(client))
+    """Per login, not per box: two people on one box may see different things."""
+    return login_key(client)
 
 
 def _clear(api) -> None:
@@ -1197,7 +1200,7 @@ def configured_connectors(client) -> list[Any]:
 def forget_health(client, name: str) -> None:
     """Drop every cached health answer for ``name`` (its call just failed: check it live next time)."""
     base = _cache_key(client)
-    for k in [k for k in _health if k[0] == base and k[1] == name]:
+    for k in [k for k in list(_health) if k[0] == base and k[1] == name]:
         _health.pop(k, None)
 
 
@@ -1225,8 +1228,9 @@ def warm_read_caches(client, modules: list[str] | None = None) -> None:
 
 def _expire_read_caches(client) -> None:
     """The next read tool clears the caches (a toolkit write changed what they hold)."""
-    _cleared_at.pop(_cache_key(client), None)
-    _publish_seen.pop(_cache_key(client), None)
+    for seen in (_cleared_at, _publish_seen):
+        for key in [k for k in list(seen) if same_box(k, client)]:  # every login's: the box changed for all of them
+            seen.pop(key, None)
 
 
 def _h_list_picklists(client) -> Any:
@@ -5935,6 +5939,14 @@ def _wait_box_back(client, budget: float | None = None) -> bool:
     return False
 
 
+def _run_as(client, spec: ToolSpec, args: dict[str, Any]) -> Any:
+    """Run the handler with ``client`` as the login fsr_playbooks sees, on the thread the call runs on."""
+    if spec.name not in INDEPENDENT_TOOLS:
+        with contextlib.suppress(ImportError):  # without fsr_playbooks there is no slot; the tool says what it lacks
+            bind(client)
+    return spec.handler(client, **args)
+
+
 def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full: bool = False) -> Any:
     """Execute a tool call against ``client`` and return a JSON-safe result.
 
@@ -6002,7 +6014,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
                 args["limit"] = base + int(offset)
     try:
         try:
-            result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
+            result = _call_with_deadline(lambda: _run_as(client, spec, args), _tool_deadline(args, name), tool=name)
         except Exception as exc:
             busy = _box_busy(exc)
             if busy is None:
@@ -6014,7 +6026,7 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
                                            "now: call this once more" if back else
                                            "the box is still refusing every request (" + busy + "); stop and "
                                            "report it, retrying will not help until it finishes")}}
-            result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
+            result = _call_with_deadline(lambda: _run_as(client, spec, args), _tool_deadline(args, name), tool=name)
         if offset:
             # A typed pyfsr return (describe_module's model) is not a dict yet, and _skip would pass it through
             # unchanged: the agent asked for offset=48 and got items 0-15 again (live, FortiAgent 1.0.2).

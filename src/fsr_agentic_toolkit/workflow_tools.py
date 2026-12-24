@@ -38,12 +38,10 @@ WORKFLOW_TIERS: dict[str, int] = {
 WORKFLOW_TOOLS: tuple[str, ...] = tuple(WORKFLOW_TIERS)
 
 def _bind(client: Any) -> None:
-    """Point fsr_playbooks' live-client seam at the caller's client."""
-    if client is None:
-        return
-    from fsr_playbooks.mcp_server import _shared
+    """Point fsr_playbooks' live-client seam at the caller's client, for this call only."""
+    from .verbs.lanes import bind
 
-    _shared.set_live_client(client)
+    bind(client)
 
 
 def _wf(run: Callable[..., Any]) -> Callable[..., dict[str, Any]]:
