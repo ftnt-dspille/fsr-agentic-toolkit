@@ -13,6 +13,7 @@ worked around.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fsr_playbooks.mcp_server import _shared
@@ -22,6 +23,10 @@ from . import access as A
 from .result import WorkflowResult, WorkflowRun
 
 DEFAULT_ROLES = ("Full App Permissions",)
+# What FortiSOAR accepts as the type of a new module. Modules it ships may break it, so only a new one is checked.
+_NEW_MODULE = re.compile(r"[a-z][a-z0-9_]*")
+_ASK_FIRST = ("only after the user says yes to this plan: publishing is appliance-wide. The request that asked "
+              "for the module is not that yes. If you cannot ask, stop here and report the plan")
 
 
 def _modname(p: Any) -> str:
@@ -131,6 +136,42 @@ def _missing_picklists(client: Any, fields: list[dict] | None) -> list[tuple[str
 _FULL_ACCESS = ("canRead", "canCreate", "canUpdate", "canDelete")
 
 
+def _unknown_roles(role_api: Any, roles: list[str] | None) -> list[str]:
+    """The named roles that are not on the box; empty when the list cannot be read."""
+    try:
+        known = {str(_item(r, "name")) for r in role_api.list()}
+    except Exception:  # noqa: BLE001 - the grant itself reports a role it cannot find
+        return []
+    return [r for r in roles or [] if r not in known]
+
+
+def _plan(run: WorkflowRun, admin: Any, role_api: Any, module: str, fields: list[dict] | None,
+          roles: list[str] | None, picklists: dict[str, list[str]], state_ev: str) -> WorkflowResult:
+    """The dry run for a module that is not on the box: what the build would do, and what would stop it."""
+    run.data["access"] = "missing"
+    run.data["plan"] = {"create": module, "fields": [f.get("name") for f in fields or []],
+                        "new_picklists": sorted(picklists), "grant_to": list(roles or DEFAULT_ROLES),
+                        "publish": True}
+    stop = False
+    unknown = _unknown_roles(role_api, roles)
+    if unknown:
+        stop = True
+        run.finding(f"no such role on this box: {', '.join(map(repr, unknown))}", [state_ev], "high")
+        run.next("list_roles()", "ask the user which existing role to use; never swap in a broader one", 1)
+    others = sorted({m for m in map(_modname, admin.pending_changes()) if m != module})
+    if others:
+        stop = True
+        run.finding(f"the publish would be refused: other staged changes would go live too ({', '.join(others)})",
+                    [run.evidence("schema", "pending_changes", ", ".join(others))], "high")
+        run.next("ask the owners of those changes", "publish is appliance-wide", 3)
+    if stop:
+        return run.result("blocked")
+    run.finding(f"{module} does not exist yet; nothing was written. The build creates it, publishes the schema "
+                f"for the whole box and grants {', '.join(roles or DEFAULT_ROLES)}", [state_ev], "high")
+    run.next(f"provision_module(module='{module}', ...) without check_only", _ASK_FIRST, 3)
+    return run.result()
+
+
 def _already_granted(role_api: Any, role: str, module: str) -> bool:
     """True when ``role`` already has read, create, update and delete on ``module`` (read, not written)."""
     try:
@@ -179,14 +220,23 @@ def provision_module(module: str, label: str = "", plural: str = "",
                  "name each missing picklist with its values so this call creates it, or fix the picklist name",
                  3)
         return run.result("blocked")
+    published = bool(admin.is_published(module))
+    staged = admin.get_staging(module) is not None
+    state_ev = run.evidence("module", module, f"published={published} staged={staged}")
+
+    if not (published or staged) and not _NEW_MODULE.fullmatch(module):
+        run.finding(f"{module!r} cannot be the name of a new module: FortiSOAR takes a lowercase letter, then "
+                    "lowercase letters, digits or _", [state_ev], "high")
+        run.next("ask the user for a name such as loaner_laptop", "the label can keep any spelling", 1)
+        return run.result("blocked")
+
     if wanted and not check_only:
         for name, vals in wanted.items():
             _pl, created = client.picklists.get_or_create_picklist(name, options=vals)
             run.evidence("schema", f"picklist {name}", "created" if created else "already existed; values unchanged")
 
-    published = bool(admin.is_published(module))
-    staged = admin.get_staging(module) is not None
-    state_ev = run.evidence("module", module, f"published={published} staged={staged}")
+    if check_only and not (published or staged):
+        return _plan(run, admin, role_api, module, fields, roles, wanted, state_ev)
 
     if check_only:
         acc, code, excerpt = A.probe_read(module, client)
@@ -200,7 +250,8 @@ def provision_module(module: str, label: str = "", plural: str = "",
         else:
             run.finding(f"{module} is not usable: {acc}. Fix: {A.fix_for(acc)}",
                         [state_ev, ev], "high")
-            run.next(f"provision_module(module='{module}')", A.fix_for(acc), 3)
+            run.next(f"provision_module(module='{module}')",
+                     f"{A.fix_for(acc)}; {_ASK_FIRST}" if acc == "unpublished" else A.fix_for(acc), 3)
         run.data["access"] = acc
         return run.result()
 

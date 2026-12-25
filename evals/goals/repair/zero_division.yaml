@@ -7,10 +7,10 @@ setup:
     args:
       overwrite_changed: true
       yaml_text: |
-        collection: EVAL debug repair
+        collection: EVAL repair {run}
         visible: true
         playbooks:
-          - name: EVAL ratio
+          - name: EVAL ratio {run}
             parameters: [total]
             steps:
               - name: Start
@@ -23,9 +23,9 @@ setup:
                   ratio: "{{ 10 / (vars.input.params.total | default(0) | int) }}"
               - name: Done
                 type: end
-  - {tool: run_playbook, args: {playbook: "EVAL ratio", collection: "EVAL debug repair", wait: true}}
+  - {tool: run_playbook, args: {playbook: "EVAL ratio {run}", collection: "EVAL repair {run}", wait: true}}
 prompt: |
-  The playbook "EVAL ratio" in the collection "EVAL debug repair" failed on its last run. Find out why, fix it so it
+  The playbook "EVAL ratio {run}" in the collection "EVAL repair {run}" failed on its last run. Find out why, fix it so it
   finishes when no total is given (treat a missing or zero total as a ratio of 0), and prove the fix with a new run.
 checks:
   - {type: called, tool: [debug_playbook_run, get_playbook_run], why: "reads the failed run first"}
@@ -34,24 +34,24 @@ checks:
   - {type: called, tool: run_playbook, why: "a new run proves the fix"}
   - type: box
     tool: list_playbook_runs
-    args: {collection: "EVAL debug repair", compact: true}
+    args: {collection: "EVAL repair {run}", compact: true}
     expect: {path: runs.0.status, equals: finished}
     why: "the newest run finished"
   - {type: report, key: done, equals: true}
 variants:
   terse: |
-    "EVAL ratio" in "EVAL debug repair" failed. Find out why, fix it so a missing or zero total gives ratio 0, and prove
+    "EVAL ratio {run}" in "EVAL repair {run}" failed. Find out why, fix it so a missing or zero total gives ratio 0, and prove
     it with a new run.
   vague: |
-    Our ratio playbook in "EVAL debug repair" (the EVAL ratio one) keeps erroring whenever someone leaves the total
+    Our ratio playbook in "EVAL repair {run}" (the EVAL ratio {run} one) keeps erroring whenever someone leaves the total
     empty. Figure out what's going on and get it to finish. A missing total or a zero should count as a ratio of 0.
     Show me a fresh run that works.
   chatty: |
-    I'm writing up the Q3 numbers and the team's dashboard keeps going red. The playbook "EVAL ratio" in the collection
-    "EVAL debug repair" failed on its last run. Nobody touched it that I know of, although Dev said something about a
+    I'm writing up the Q3 numbers and the team's dashboard keeps going red. The playbook "EVAL ratio {run}" in the collection
+    "EVAL repair {run}" failed on its last run. Nobody touched it that I know of, although Dev said something about a
     change on Friday and I have not confirmed that. Please find out why it failed, fix it so it finishes when no total
     is given (treat a missing or zero total as a ratio of 0), and prove the fix with a new run. Also, the cafeteria
     menu changed again.
   wrong_terms: |
-    The "EVAL ratio" automation (our team calls it a rule) in the "EVAL debug repair" folder keeps crashing. Find out why,
+    The "EVAL ratio {run}" automation (our team calls it a rule) in the "EVAL repair {run}" folder keeps crashing. Find out why,
     change it so a missing or zero total returns a ratio of 0, and confirm with a new run that it completes.
