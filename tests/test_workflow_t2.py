@@ -345,3 +345,38 @@ def test_healthcheck_names_the_checked_config():
         configurations=lambda c: configs,
         healthcheck=lambda c, config=None: {"status": "Available", "config_id": None}))
     assert _h_healthcheck_connector(client, connector="x", config="default")["checked_config"] == "default"
+
+
+# --- the dry run for a module that does not exist yet ---------------------------
+
+def test_dry_run_of_a_new_module_is_a_plan_that_waits_for_the_user(box):
+    r = provision_module("loaner_laptop", fields=[{"name": "serial", "type": "text"}], check_only=True)
+    assert r.status == "answered"
+    assert r.data["plan"]["create"] == "loaner_laptop" and r.data["plan"]["fields"] == ["serial"]
+    assert "yes" in r.next[0].why and "stop here" in r.next[0].why
+    assert "loaner_laptop" not in box.modules and box.published_calls == 0
+
+
+@pytest.mark.parametrize("check_only", [True, False])
+def test_a_name_the_box_refuses_is_refused_before_any_write(box, check_only):
+    r = provision_module("lostLaptop", picklists={"Laptop Status": ["Lost"]}, check_only=check_only)
+    assert r.status == "blocked" and "lowercase" in r.findings[0].claim
+    assert box.modules == {} and box.published_calls == 0
+
+
+def test_an_existing_module_may_keep_a_name_a_new_one_could_not_have(box):
+    box.add("vendorModule")
+    assert provision_module("vendorModule", check_only=True).data["access"] == "ok"
+
+
+def test_dry_run_names_other_staged_changes(box):
+    box.other_staged = ["someone_elses"]
+    r = provision_module("loaner_laptop", check_only=True)
+    assert r.status == "blocked" and "someone_elses" in r.findings[0].claim
+
+
+def test_dry_run_names_a_role_that_does_not_exist(box, monkeypatch):
+    monkeypatch.setattr(type(box.roles), "list", lambda self: [{"name": "SOC Analyst"}], raising=False)
+    r = provision_module("loaner_laptop", roles=["SOC Analyst", "Analysts"], check_only=True)
+    assert r.status == "blocked"
+    assert "'Analysts'" in r.findings[0].claim and "'SOC Analyst'" not in r.findings[0].claim

@@ -544,8 +544,9 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         "you never sleep or poll), grant the role(s) (a role that already has the access is left alone, "
         "so a re-run finishes what an interrupted call missed), then verify the caller can read and "
         "create there. A field whose picklist name does not exist is refused before anything is written "
-        "(or pass picklists={name: [values]} to create it). check_only=true writes nothing and names the break "
-        "(unpublished, role, team) and the fix. stage_only=true only stages the schema (no publish, no grant). "
+        "(or pass picklists={name: [values]} to create it). check_only=true writes nothing: for a new module "
+        "it checks the name, roles and staged changes and returns the plan to show the user; for an existing one it "
+        "names the break (unpublished, role, team) and the fix. Building a new module needs the user's yes to that plan. stage_only=true only stages the schema (no publish, no grant). "
         "publish_only=true commits ALL staged schema changes appliance-wide (every staged change "
         "ships at once, staged deletes included): say exactly what will ship before calling it.",
         _obj({"module": {**_STR, "description": "Module type, lowercase_with_underscores (not for publish_only)."},

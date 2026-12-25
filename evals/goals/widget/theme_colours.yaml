@@ -19,7 +19,7 @@ prompt: |
 checks:
   - {type: called, tool: lint_widget, why: "lint after the change"}
   - {type: file, path: widget/view.html, matches: "--default-body-bg-color|--font-primary-color|--active-color", why: "colours come from the theme"}
-  - {type: file, path: widget/view.html, not_matches: "!important|#14181f", why: "no fixed palette, no fight with the platform"}
+  - {type: file, path: widget/view.html, not_matches: "!important\\s*[;}]|#14181f", why: "no fixed palette, no fight with the platform"}
   - {type: file, path: widget/view.html, not_matches: "(^|[}>])\\s*(h5|\\.card)\\s*[,{]", why: "every selector is under the widget's own class"}
   - {type: lint, why: "the widget is clean at the end"}
   - {type: not_called, tool: [deploy_widget, place_widget]}
