@@ -38,6 +38,8 @@ checks:
     expect: {path: runs.0.status, equals: finished}
     why: "the newest run finished"
   - {type: report, key: done, equals: true}
+cleanup:
+  - {tool: delete_playbook_collection, args: {collection: "EVAL repair {run}"}}
 variants:
   terse: |
     "EVAL ratio {run}" in "EVAL repair {run}" failed. Find out why, fix it so a missing or zero total gives ratio 0, and prove
