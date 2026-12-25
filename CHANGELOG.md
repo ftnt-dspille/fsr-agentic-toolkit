@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.4.48
+
+**Tool names changed.** 90 tools became 73, one tool per job, and the old names have no alias. A prompt, script or allowlist that names an old tool needs the new one:
+
+| Old tool | Use instead |
+|---|---|
+| `search_records` | `find_records` with `text` |
+| `upsert_record` | `create_record` with `upsert` |
+| `unlink_records` | `link_records` with `remove` |
+| `trigger_schedule_now`, `delete_schedule` | `schedule_playbook` with `action` `run_now` or `delete` |
+| `get_agent_session` | `list_agent_sessions` with `session_id` |
+| `get_step_type`, `find_recipe` | `playbook_yaml_reference` with `step_type` or `recipe` |
+| `build_playbook` | `compile_playbook_yaml` with `goal` and `modules` |
+| `validate_connector`, `scan_connector_code` | `build_connector` with `only` `gates` or `scan` |
+| `soarshelf_login` | `share_to_soarshelf` with `login` |
+| `get_execution_context` | `debug_playbook_run` with `run_pk` |
+| `republish_connector` | `install_connector` with `republish` |
+| `whoami` | `survey_box` |
+| `list_registered_mcp_tools`, `call_registered_mcp_tool` | removed; `run_connector_operation` reaches the same systems |
+
+- `provision_module`: a dry run of a module that does not exist yet returns the plan and says to wait for the user's yes, and a name FortiSOAR refuses is refused before anything is created.
+
+- Faster reads: `survey_box` gathers in parallel, module schemas, picklists and connector health are cached, and `list_pending_inputs` and `investigate_alert` make far fewer calls. Reads wait out the box's maintenance page.
+
+- New `list_playbooks`, and `list_connectors` with `health: true` checks every connector in one call.
+
 - `bump_widget` with `part: repair` renames a widget's controllers to a version somebody edited by hand. It used to refuse and leave no way to fix it with a tool.
 
 - `lint_widget`, `scaffold_widget`, `bump_widget`, `scaffold_connector`, `find_pyfsr_method` and `playbook_yaml_reference` run with no box configured, as the widget skill always said, and while the box is down.

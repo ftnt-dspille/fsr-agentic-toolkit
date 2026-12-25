@@ -315,7 +315,7 @@ only when no workflow fits.
 - Configure a connector -> setup_connector (get_default=true for the template; config_id to update;
   default_only to promote; check_only to validate without writing).
 - Appliance command tools are off by default; FSR_MCP_TOOL_GROUPS=appliance turns them on.
-- Author a playbook -> build_playbook, then publish_playbook, then verify_write.
+- Author a playbook -> compile_playbook_yaml (goal and modules too), then publish_playbook, then verify_write.
 - Install a connector from Content Hub -> search_content_hub (name and version), then install_connector.
 - Confirm a write actually landed -> verify_write (reads the record back).
 - Gather an alert's evidence -> investigate_alert.
