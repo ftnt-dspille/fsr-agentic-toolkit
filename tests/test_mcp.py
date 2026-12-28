@@ -77,7 +77,7 @@ def test_call_dispatches_new_admin_tool_as_text_json():
             self.connectors = FakeConnectors()
             self.modules_admin = FakeModulesAdmin()
 
-    content = mcp_mod._call(Client(), "default_connector_config", {"connector": "code-snippet"})
+    content = mcp_mod._call(Client(), "setup_connector", {"connector": "code-snippet", "get_default": True})
     assert len(content) == 1
     assert content[0].type == "text"
     payload = json.loads(content[0].text)

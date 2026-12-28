@@ -34,23 +34,26 @@
 - **A green run that did nothing** -> read the run's `unknowns`. A connector step that finished
   with 0 rows from a time-window parameter is named as a suspect: check the window renders to the
   form the connector wants (the box has no now function; use `arrow.utcnow()...int_timestamp` or
-  `'%s' | strftime`). A changed record during the run: `get_execution_context(run_pk=<pk>,
+  `'%s' | strftime`). A changed record during the run: `debug_playbook_run(run_pk=<pk>,
   window_seconds=<n>)` lists the other actors' changes in the run's window.
-- **A scheduled run that should have fired** -> `trigger_schedule_now(name=<schedule>)` fires it
+- **A scheduled run that should have fired** -> `schedule_playbook(action="run_now", name=<schedule>)` fires it
   once to prove the steps (tier 2: the user must allow it), then read the run it created.
 
 ## The repair loop
 
 1. `debug_playbook_run(playbook_or_id=<name or run id>)`. A name means its latest
-   failed run. Read its findings: the failing step, the run's own error, and the
-   evidence. A **connector** failure (401/403, unreachable host, missing configuration)
+   failed run. Read its findings (each cites evidence ids: the run, the step) and `data`:
+   the failing step, the run's own error and the steps that ran. A **connector** failure (401/403, unreachable host, missing configuration)
    is answered with `healthcheck_connector` and `setup_connector` (with its `config_id`),
    not by editing the playbook: do not run `repair_playbook` for it.
-2. Get the playbook's YAML with `get_playbook_yaml(playbook=<name>)`. It works for
+2. Get the playbook's YAML with `get_playbook_yaml(playbook=<name>)` (not sure of the exact
+   name? `list_playbooks(match=<words>)` finds it). It works for
    a playbook built or edited in the designer, holds only that playbook (with its
    uuids), and publishing it updates it in place without touching the collection's
    other playbooks. Never rebuild the YAML from memory or from what you published
-   earlier: the box's copy is the one that broke.
+   earlier: the box's copy is the one that broke. A long YAML comes in parts (`part` and `parts`
+   in the answer): call again with `part=2`, `3`... and join every part's `yaml_text` in order
+   before you edit it.
 3. `repair_playbook(follow_up=<the debug result id>, yaml_text=<that YAML>)`. It
    applies the fixes it knows (a doubled IRI, an unclosed `{{ ...`) and re-validates.
    **Do not hand-edit** what it fixed. A finding it returns as a hand edit names the
@@ -59,7 +62,7 @@
 5. Prove it with a **new** run that finishes and has its effect:
    - triggered on a record: a fresh test record, then `get_playbook_run(playbook=..., wait=true)`;
    - scheduled: wait for the next fire (`debug_playbook_run(schedule=..., wait_for_fire=true)` or
-     `list_playbook_runs(limit=1)`), and only use `trigger_schedule_now` if the user allows a
+     `list_playbook_runs(limit=1)`), and only use `schedule_playbook(action="run_now")` if the user allows a
      manual run.
    A run that started before the publish still has the old definition: it can fail
    once more, so judge by a run created after it.
@@ -79,12 +82,12 @@ Rules:
 - Quote the run's own error; do not paraphrase a guess as the cause.
 - When the user says they changed the playbook in the designer, the change is the
   cause until the evidence says otherwise: do not suspect the publish path.
-- `debug_playbook_run` also diffs the defined steps against the run (`definition_vs_run`); use it when a run
+- `debug_playbook_run` also diffs the defined steps against the run (`data.definition_vs_run`: the failing step and the steps not reached); use it when a run
   "finished" but skipped steps.
 - A run whose effect is missing or that changed the wrong record may have raced a concurrent edit:
-  `get_execution_context(run_pk=<pk>, window_seconds=<n>)` lists the record changes made by other
+  `debug_playbook_run(run_pk=<pk>, window_seconds=<n>)` lists the record changes made by other
   actors while the run was going. Check it before you blame the steps.
-- To prove a scheduled playbook without waiting for its cron, `trigger_schedule_now(name=<schedule>)`
+- To prove a scheduled playbook without waiting for its cron, `schedule_playbook(action="run_now", name=<schedule>)`
   fires it once; it is a tier-2 action, so the user must allow it. Then read the run it created.
 - If `debug_playbook_run` names no cause, report what it ruled out and stop: do not
   invent one.

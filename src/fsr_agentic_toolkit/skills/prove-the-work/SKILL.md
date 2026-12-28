@@ -27,6 +27,11 @@ what you inferred, and say what you could not check. A gap is a finding.
 
 ## Rules that apply to every task
 
+- **What counts as a yes.** Deleting or overwriting what you did not create in this task needs the
+  user's yes. A request that names the exact items and the change ("delete the alerts named X and
+  Y", "make dashboard Z three columns") is that yes, for those items only: find them first, change
+  only them, then prove it. A vague or wide request ("clean out the old junk", "delete all closed
+  alerts") is not: say what you would change and stop.
 - **Partial is not an answer.** A result with `finished: false`, `pending: true`, `partial`
   or a non-terminal status is reported as partial. Wait with the tool's own option
   (`wait=true`, `wait_for_fire=true`), never with a shell sleep.

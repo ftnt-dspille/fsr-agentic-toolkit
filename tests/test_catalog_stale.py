@@ -42,12 +42,11 @@ def test_a_schema_change_clears_the_freshness_stamps(tmp_path, monkeypatch):
 def test_dispatch_marks_stale_only_after_a_schema_tool(monkeypatch):
     seen = []
     monkeypatch.setattr(T, "_mark_catalog_stale", lambda client: seen.append(client))
-    for name in ("create_module", "search_records"):
+    for name in ("provision_module", "find_records"):
         import dataclasses
         monkeypatch.setitem(T.REGISTRY, name, dataclasses.replace(T.REGISTRY[name], handler=lambda client, **kw: {"ok": True}))
-    T.dispatch(SimpleNamespace(base_url="x"), "search_records", {"module": "alerts"})
+    T.dispatch(SimpleNamespace(base_url="x"), "find_records", {"module": "alerts"})
     assert seen == []
-    T.dispatch(SimpleNamespace(base_url="x"), "create_module", {"module": "m", "confirm": True})
+    T.dispatch(SimpleNamespace(base_url="x"), "provision_module", {"stage_only": True, "module": "m", "confirm": True})
     assert len(seen) == 1
-    # the former create_module / publish_module_changes names dispatch to provision_module, which is in the set
     assert T._SCHEMA_CHANGING_TOOLS >= {"provision_module", "delete_module"}

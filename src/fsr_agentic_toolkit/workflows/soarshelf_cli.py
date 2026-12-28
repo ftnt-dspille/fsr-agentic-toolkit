@@ -135,7 +135,7 @@ def login_start() -> dict[str, Any]:
         "expiresIn": dev.get("expiresIn"),
         "tell_the_user": (f"Open {dev['verificationUriComplete']} and sign in with GitHub. Check that the code "
                           f"shows {dev['userCode']}, then approve."),
-        "next": "call soarshelf_login with action=finish and this user_code; it waits for the approval",
+        "next": "call share_to_soarshelf with login='finish' and this user_code; it waits for the approval",
     }
 
 
@@ -145,7 +145,7 @@ def login_finish(user_code: str | None = None, wait_s: float = 110.0) -> dict[st
         key = next(iter(_PENDING))
     st = _PENDING.get(key)
     if st is None:
-        raise CliError("no sign-in in progress: call soarshelf_login with action=start first")
+        raise CliError("no sign-in in progress: call share_to_soarshelf with login='start' first")
     give_up = min(st["deadline"], time.time() + max(0.0, wait_s))
     while True:
         status, body = _call("POST", f"{st['site']}/api/cli/token",
@@ -166,14 +166,14 @@ def login_finish(user_code: str | None = None, wait_s: float = 110.0) -> dict[st
             return {"status": "denied", "next": "the user clicked Deny; start again if that was a mistake"}
         elif err == "expired_token":
             _PENDING.pop(key, None)
-            return {"status": "expired", "next": "the code ran out; call soarshelf_login with action=start"}
+            return {"status": "expired", "next": "the code ran out; call share_to_soarshelf with login='start'"}
         else:
             _PENDING.pop(key, None)
             raise CliError(err or f"sign-in failed (HTTP {status})")
         now = time.time()
         if now >= give_up:
             return {"status": "pending", "userCode": key,
-                    "next": "still waiting for the approval: call soarshelf_login with action=finish again"}
+                    "next": "still waiting for the approval: call share_to_soarshelf with login='finish' again"}
         time.sleep(min(st["interval"], give_up - now))
 
 
@@ -186,14 +186,14 @@ def who(stored: Stored) -> dict[str, Any] | None:
 def status() -> dict[str, Any]:
     stored = load()
     if stored is None:
-        return {"signedIn": False, "next": "call soarshelf_login with action=start"}
+        return {"signedIn": False, "next": "call share_to_soarshelf with login='start'"}
     try:
         who = _call("GET", f"{stored.site}/api/cli/whoami", token=stored.token)
     except CliError as exc:
         return {"signedIn": None, "reason": str(exc)}
     if who[0] != 200:
         return {"signedIn": False, "reason": "the stored token is expired or was revoked",
-                "next": "call soarshelf_login with action=start"}
+                "next": "call share_to_soarshelf with login='start'"}
     return {"signedIn": True, **{k: who[1].get(k) for k in ("login", "trust", "canUpload", "reason",
                                                              "uploadsToday", "dailyLimit", "expiresAt")}}
 

@@ -81,7 +81,7 @@ class _Client:
 
 def test_count_lowers_predicate_and_returns_total():
     c = _Client(count=7)
-    out = tools.dispatch(c, "count_records", {"module": "alerts", "where": "status=Open and severity=Critical"})
+    out = tools.dispatch(c, "find_records", {"count_only": True, "module": "alerts", "where": "status=Open and severity=Critical"})
     body = c.store["count_body"]
     assert {"field": "status.itemValue", "operator": "eq", "value": "Open", "type": "primitive"} in body["filters"]
     assert out == {"module": "alerts", "query": {"where": "status=Open and severity=Critical"}, "count": 7}
@@ -89,7 +89,7 @@ def test_count_lowers_predicate_and_returns_total():
 
 def test_count_empty_where_counts_the_whole_module():
     c = _Client(count=42)
-    out = tools.dispatch(c, "count_records", {"module": "alerts"})
+    out = tools.dispatch(c, "find_records", {"count_only": True, "module": "alerts"})
     assert c.store["count_body"] is None  # no filter body -> count all
     assert out["count"] == 42 and out["query"] == {"where": None}
 
@@ -126,8 +126,7 @@ def test_link_refuses_a_bare_uuid_without_related_module():
 
 def test_unlink_passes_through():
     c = _Client()
-    tools.dispatch(c, "unlink_records", {
-        "module": "alerts", "ref": "a1", "field": "indicators",
+    tools.dispatch(c, "link_records", {"remove": True, "module": "alerts", "ref": "a1", "field": "indicators",
         "related": "i1", "related_module": "indicators",
     })
     assert c.store["unlink"] == ("a1", "indicators", ["indicators:i1"])
@@ -155,6 +154,6 @@ def test_add_comment_links_to_the_record_iri():
 def test_list_comments_compacts_each_to_text_by_at():
     comments = [{"comment": "Looks bad", "createUser": {"name": "CS Admin"}, "createDate": "2026-10-30"}]
     c = _Client(comments=comments)
-    out = tools.dispatch(c, "list_comments", {"module": "alerts", "ref": "a1"})
+    out = tools.dispatch(c, "record_timeline", {"source": "comments", "module": "alerts", "ref": "a1"})
     assert out["comments"] == [{"text": "Looks bad", "by": "CS Admin", "at": "2026-10-30"}]
     assert out["count"] == 1

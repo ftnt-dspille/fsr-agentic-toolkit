@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
 from typing import TYPE_CHECKING, Any
 
 from pyfsr.client import FortiSOAR
@@ -55,6 +54,7 @@ from pyfsr.config import EnvConfig
 from pyfsr.instances import InstanceRegistry
 
 from .hints import tool_hints
+from .lanes import OFFLINE_TOOLS, in_thread, lane, sign_in
 from .tools import dispatch, tool_schemas, wire_dumps
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -168,6 +168,11 @@ def _instance_property(registry: Any) -> dict[str, Any]:
     return prop
 
 
+#: Tools most tasks start with. A client that loads tool definitions on demand (Claude Code) is asked to keep these
+#: loaded, so the first step needs no search. Few on purpose: each one costs context in every conversation.
+ALWAYS_LOADED = frozenset({"survey_box", "find_records", "get_record", "debug_playbook_run"})
+
+
 def _mcp_tools(registry: Any | None = None) -> list[Any]:
     """Render the tool registry as MCP ``Tool`` objects.
 
@@ -190,7 +195,8 @@ def _mcp_tools(registry: Any | None = None) -> list[Any]:
             props["instance"] = instance_prop
             schema["properties"] = props
         tools.append(types.Tool(name=t["name"], description=t["description"], input_schema=schema,
-                                annotations=types.ToolAnnotations(**tool_hints(t["name"]))))
+                                annotations=types.ToolAnnotations(**tool_hints(t["name"])),
+                                **({"_meta": {"anthropic/alwaysLoad": True}} if t["name"] in ALWAYS_LOADED else {})))
     if registry is not None and not one_box:
         tools.append(
             types.Tool(
@@ -256,19 +262,12 @@ def _call(client: FortiSOAR, name: str, arguments: dict[str, Any] | None, *, mul
     With several boxes configured (``multi``), the answer names the box it came from: a probe once read the wrong
     box's counts for ten calls with nothing in the results to show it.
     """
-    result = dispatch(client, name, arguments or {})
+    with lane(client, name):
+        result = dispatch(client, name, arguments or {})
     alias = getattr(client, "_instance_alias", None)
     if multi and alias and isinstance(result, dict):
         result = {"instance": alias, **result}
     return _text_content(result, tool=name)
-
-
-_CALL_LOCK = threading.Lock()
-
-
-def _route_call_serialized(registry: Any, name: str, arguments: dict[str, Any] | None) -> list[Any]:
-    with _CALL_LOCK:
-        return _route_call(registry, name, arguments)
 
 
 def _route_call(registry: Any, name: str, arguments: dict[str, Any] | None) -> list[Any]:
@@ -284,7 +283,7 @@ def _route_call(registry: Any, name: str, arguments: dict[str, Any] | None) -> l
     args = dict(arguments or {})
     instance = args.pop("instance", None)
     try:
-        client = registry.client(instance)
+        client = None if name in OFFLINE_TOOLS else sign_in(registry, instance)
     except Exception as exc:  # noqa: BLE001 - surface bad target as data, not a crash
         return _text_content({"error": {"type": type(exc).__name__, "message": str(exc), "instance": instance}})
     names = registry.names() if hasattr(registry, "names") else []
@@ -310,12 +309,13 @@ only when no workflow fits.
   YAML), then repair_playbook with the debug result id and that YAML, then publish_playbook.
 - A failed run shows no step error -> debug_playbook_run says whether the box keeps step logs; set_playbook_log_config(failed_runs=true) keeps them (rerun the playbook after it).
 - Count, group or find duplicates -> find_records (where, count_only=true, group_by=<field>, duplicates_only=true).
+- Shift change, or someone's open work and approvals to a colleague -> hand_over_work (dry_run first); overdue SLAs -> sla_report.
 - A record's history -> record_timeline (source: history, activity or comments).
 - Picklist values or an item's IRI -> picklists (no name lists them; name lists values; name + value resolves).
 - Configure a connector -> setup_connector (get_default=true for the template; config_id to update;
   default_only to promote; check_only to validate without writing).
 - Appliance command tools are off by default; FSR_MCP_TOOL_GROUPS=appliance turns them on.
-- Author a playbook -> build_playbook, then publish_playbook, then verify_write.
+- Author a playbook -> compile_playbook_yaml (goal and modules too), then publish_playbook, then verify_write.
 - Install a connector from Content Hub -> search_content_hub (name and version), then install_connector.
 - Confirm a write actually landed -> verify_write (reads the record back).
 - Gather an alert's evidence -> investigate_alert.
@@ -368,10 +368,9 @@ def build_server(target: Any) -> Server:
     async def on_call_tool(ctx: Any, params: Any) -> Any:
         # Approval is left to the client, which decides from the tool annotations (verbs/hints.py).
         # Handlers are synchronous and some run their own event loop (pyfsr's MCP client calls
-        # asyncio.run), which fails on this server's loop, so they run in a worker thread. The
-        # lock keeps them one at a time, as they were on the loop: workflows bind a process-wide
-        # live client, so two concurrent calls to different instances must not interleave.
-        content = await asyncio.to_thread(_route_call_serialized, registry, params.name, params.arguments)
+        # asyncio.run), which fails on this server's loop, so they run in a worker thread. lanes.py
+        # decides which of them may run at the same time.
+        content = await in_thread(_route_call, registry, params.name, params.arguments)
         return call_result(content)
 
     try:

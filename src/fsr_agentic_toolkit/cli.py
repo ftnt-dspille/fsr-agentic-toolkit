@@ -7,7 +7,7 @@
     fsr-agentic-toolkit tools                       # what the gate lets through
     fsr-agentic-toolkit debug-playbook-run --playbook-or-id "Close Alert"
     fsr-agentic-toolkit survey-box --modules alerts,heists --json
-    fsr-agentic-toolkit call search_records '{"module": "alerts", "limit": 5}'
+    fsr-agentic-toolkit call find_records '{"module": "alerts", "limit": 5}'
 
 Every workflow is a subcommand; its flags are the tool's arguments (objects and
 lists as JSON, lists also comma-separated). Calls go through the one dispatch
@@ -68,9 +68,7 @@ def _print_result(out: Any, as_json: bool) -> int:
 
 def _add_workflow(sub: argparse._SubParsersAction, spec: Any) -> None:
     name = spec.name.replace("_", "-")
-    # former names stay as hidden argparse aliases after a rename
-    old = [a.replace("_", "-") for a in getattr(spec, "aliases", ())]
-    p = sub.add_parser(name, aliases=old, help=spec.description.split(". ")[0] + ".")
+    p = sub.add_parser(name, help=spec.description.split(". ")[0] + ".")
     props = spec.rendered_schema().get("properties") or {}
     required = set(spec.input_schema.get("required") or [])
     for arg, schema in props.items():
@@ -108,10 +106,13 @@ def _run_tool(args: argparse.Namespace) -> int:
 def _call(args: argparse.Namespace) -> int:
     from pyfsr.instances import InstanceRegistry
 
+    from .verbs.lanes import OFFLINE_TOOLS
     from .verbs.tools import dispatch
 
     try:
         arguments = json.loads(args.arguments) if args.arguments else {}
+        if args.tool in OFFLINE_TOOLS:  # local files only: no box, no login
+            return _print_result(dispatch(None, args.tool, arguments, full=args.json or args.full), args.json)
         registry = InstanceRegistry.load()
         if args.tool == "list_instances":
             return _print_result({"instances": registry.describe()}, args.json)

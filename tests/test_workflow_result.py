@@ -101,4 +101,7 @@ def test_text_render_shows_the_same_fields_as_the_tool_envelope():
     for part in ("debug_run [answered]", "Enrich IP failed", "[e1]", "repair_playbook", "tier 3"):
         assert part in text
     tool = r.to_tool()
-    assert tool["ok"] is True and tool["findings"][0]["claim"] == "Enrich IP failed"
+    assert tool["status"] == "answered" and tool["findings"][0]["claim"] == "Enrich IP failed"
+    assert "ok" not in tool and "workflow" not in tool and "unknowns" not in tool  # nothing said twice, nothing empty
+    assert tool["evidence"] == {"e1": "step Enrich IP"}  # where to open it; the excerpt restated the claim
+    assert r.to_tool(detail=True)["evidence"]["e1"]["excerpt"] == "status=failed"

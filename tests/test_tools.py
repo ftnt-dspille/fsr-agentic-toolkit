@@ -245,39 +245,10 @@ def client():
 def test_registry_covers_core_ops():
     names = {t.name for t in tools.list_tools()}
     for expected in (
-        "list_modules",
-        "describe_module",
-        "get_record",
-        "search_records",
-        "find_records",
-        "create_record",
-        "update_record",
-        "delete_record",
-        "picklists",
-        "picklists",
-        "picklists",
-        "list_connectors",
-        "healthcheck_connector",
-        "run_connector_operation",
-        "list_playbook_runs",
-        "get_playbook_run",
-        "provision_module",
-        "delete_module",
-        "provision_module",
-        "setup_connector",
-        "setup_connector",
-        "setup_connector",
-        "setup_connector",
-        "setup_connector",
-        "list_playbook_runs",
-        "debug_playbook_run",
-        "get_playbook_run",
-        "upsert_record",
-        "upsert_record",
-        "record_timeline",
-        "get_execution_context",
-        "record_timeline",
-        "plan_use_case",
+        "list_modules", "describe_module", "get_record", "find_records", "create_record", "update_record",
+        "delete_record", "picklists", "list_connectors", "healthcheck_connector", "run_connector_operation",
+        "list_playbook_runs", "get_playbook_run", "provision_module", "delete_module", "setup_connector",
+        "debug_playbook_run", "record_timeline", "plan_use_case", "list_playbooks", "schedule_playbook",
     ):
         assert expected in names
 
@@ -320,7 +291,7 @@ def test_dispatch_get_record_summary_trims(client):
 
 
 def test_dispatch_search_records_fields(client):
-    out = tools.dispatch(client, "search_records", {"module": "alerts", "fields": ["name"]})
+    out = tools.dispatch(client, "find_records", {"module": "alerts", "text": "x", "fields": ["name"]})
     assert out["total"] == 1
     assert out["members"] == [{"name": "x", "uuid": "a"}]
 
@@ -328,8 +299,7 @@ def test_dispatch_search_records_fields(client):
 def test_dispatch_query_builds_body(client):
     out = tools.dispatch(
         client,
-        "query_records",
-        {"module": "alerts", "filters": [{"field": "x", "operator": "eq", "value": 1}], "limit": 5},
+        "find_records", {"module": "alerts", "filters": [{"field": "x", "operator": "eq", "value": 1}], "limit": 5},
     )
     body = client.store["query_body"]
     assert body["logic"] == "AND"
@@ -357,7 +327,7 @@ def test_dispatch_delete_record(client):
 
 # -- dispatch: other surfaces ----------------------------------------------
 def test_dispatch_resolve_picklist(client):
-    out = tools.dispatch(client, "resolve_picklist", {"value": "High", "picklist": "Severity"})
+    out = tools.dispatch(client, "picklists", {"value": "High", "name": "Severity"})
     assert out == {"value": "High", "iri": "/api/3/picklists/h", "resolved": True}
 
 
@@ -380,8 +350,7 @@ def test_dispatch_list_playbook_runs(client):
 def test_dispatch_create_module_grant_to(client):
     out = tools.dispatch(
         client,
-        "create_module",
-        {"module": "crew", "fields": [{"name": "alias", "type": "text"}], "grant_to": ["Full App Permissions"]},
+        "provision_module", {"stage_only": True, "module": "crew", "fields": [{"name": "alias", "type": "text"}], "grant_to": ["Full App Permissions"]},
     )
     assert out["module"] == "crew"
     module, kwargs = client.store["create_module"]
@@ -396,7 +365,7 @@ def test_dispatch_create_module_grant_to(client):
 
 def test_dispatch_create_module_drops_none_defaults(client):
     # Omitted optional kwargs must not be passed as None (let create_module defaults apply).
-    tools.dispatch(client, "create_module", {"module": "crew"})
+    tools.dispatch(client, "provision_module", {"stage_only": True, "module": "crew"})
     _, kwargs = client.store["create_module"]
     assert "label" not in kwargs and "plural" not in kwargs and "grant_to" not in kwargs
 
@@ -413,7 +382,7 @@ def test_dispatch_delete_module(client):
 
 
 def test_dispatch_publish(client):
-    out = tools.dispatch(client, "publish", {"timeout": 30, "confirm": True})
+    out = tools.dispatch(client, "provision_module", {"publish_only": True, "timeout": 30, "confirm": True})
     assert out["ok"] is True and out["result"]["status"] == "Success"
     assert out["progress"] == []
     assert client.store["publish"]["timeout"] == 30
@@ -424,21 +393,21 @@ def test_dispatch_publish_reports_a_publish_in_flight_as_progress_not_an_error(c
     as errors; the agent then improvised sleeps. They are progress."""
     client.store["busy_states"] = ["Generating Models", "Clearing Cache",
                                    "Cleaning Up Old Backups", "Encrypt Database"]
-    out = tools.dispatch(client, "publish", {"confirm": True})
+    out = tools.dispatch(client, "provision_module", {"publish_only": True, "confirm": True})
     assert "error" not in out and out["ok"] is True
     assert out["progress"] == client.store["busy_states"]
 
 
 # -- dispatch: connector configuration --------------------------------------
 def test_dispatch_default_connector_config(client):
-    out = tools.dispatch(client, "default_connector_config", {"connector": "code-snippet"})
+    out = tools.dispatch(client, "setup_connector", {"get_default": True, "connector": "code-snippet"})
     assert out == {"server": "", "verify_ssl": True}
 
 
 # -- dispatch: playbook run debugging ---------------------------------------
 def test_dispatch_last_playbook_run(client):
-    out = tools.dispatch(client, "last_playbook_run", {"playbook": "Block IP"})
-    assert out["pk"] == "100" and out["status"] == "finished"
+    out = tools.dispatch(client, "list_playbook_runs", {"playbook": "Block IP", "limit": 1})
+    assert out["runs"][0]["pk"] == "100" and out["runs"][0]["status"] == "finished"
 
 
 def test_debug_run_reports_what_why_playbook_failed_did(client, monkeypatch):
@@ -448,20 +417,20 @@ def test_debug_run_reports_what_why_playbook_failed_did(client, monkeypatch):
     old = client.playbooks.why_failed(playbook="Block IP")  # what the old verb returned
     from fsr_agentic_toolkit.workflows import debug as D
     monkeypatch.setattr(D, "_diagnose", lambda ref, yaml_text: {"ok": True, "pb_execution": old["pk"]})
-    out = tools.dispatch(client, "debug_run", {"playbook_or_id": old["pk"]})
+    out = tools.dispatch(client, "debug_playbook_run", {"playbook_or_id": old["pk"]})
     claims = " ".join(f["claim"] for f in out["findings"])
     assert old["failing_step"] in claims and old["error_message"] in claims
     assert "why_playbook_failed" not in tools.REGISTRY
 
 
 def test_dispatch_wait_for_playbook_run(client):
-    out = tools.dispatch(client, "wait_for_playbook_run", {"playbook": "Block IP", "timeout": 5})
+    out = tools.dispatch(client, "get_playbook_run", {"wait": True, "playbook": "Block IP", "timeout": 5})
     assert out["status"] == "finished"
 
 
 # -- dispatch: audit / change history ---------------------------------------
 def test_dispatch_record_lifecycle(client):
-    out = tools.dispatch(client, "record_lifecycle", {"entity_uuid": "u1"})
+    out = tools.dispatch(client, "record_timeline", {"source": "history", "ref": "u1"})
     assert "summary" in out
     assert out["entity_uuid"] == "u1"
     assert len(out["entries"]) == 2
@@ -469,7 +438,7 @@ def test_dispatch_record_lifecycle(client):
 
 
 def test_dispatch_execution_context(client):
-    out = tools.dispatch(client, "execution_context", {"run_pk": "42"})
+    out = tools.dispatch(client, "debug_playbook_run", {"run_pk": "42"})
     assert "summary" in out
     assert out["context"]["run_pk"] == "42"
     assert out["context"]["run_name"] == "Enrich"
@@ -477,7 +446,7 @@ def test_dispatch_execution_context(client):
 
 
 def test_dispatch_audit_activities(client):
-    out = tools.dispatch(client, "audit_activities", {"entity_uuid": "u1", "limit": 10})
+    out = tools.dispatch(client, "record_timeline", {"source": "activity", "ref": "u1", "limit": 10})
     assert out["total"] == 2
     assert out["activities"][0]["operation"] == "Create"
     assert out["activities"][1]["playbook"] == "Enrich"
@@ -485,13 +454,13 @@ def test_dispatch_audit_activities(client):
 
 # -- dispatch: record upsert ------------------------------------------------
 def test_dispatch_upsert_record(client):
-    out = tools.dispatch(client, "upsert_record", {"module": "alerts", "data": {"name": "n"}, "key": "name"})
+    out = tools.dispatch(client, "create_record", {"upsert": True, "module": "alerts", "data": {"name": "n"}, "key": "name"})
     assert out["uuid"] == "ups"
     assert client.store["upserted"] == ({"name": "n"}, "name")
 
 
 def test_dispatch_get_or_create_record(client):
-    out = tools.dispatch(client, "get_or_create_record", {"module": "alerts", "data": {"name": "n"}, "key": "name"})
+    out = tools.dispatch(client, "create_record", {"upsert": True, "on_conflict": "keep", "module": "alerts", "data": {"name": "n"}, "key": "name"})
     assert out["created"] is True
     assert out["record"]["uuid"] == "goc"
     assert client.store["goc"] == ({"name": "n"}, "name")
@@ -618,8 +587,7 @@ def test_dispatch_map_use_case(client, monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     out = tools.dispatch(
         client,
-        "map_use_case",
-        {"use_case": "compare FortiCloud assets vs ServiceNow CMDB, email a CSV on mismatches"},
+        "plan_use_case", {"use_case": "compare FortiCloud assets vs ServiceNow CMDB, email a CSV on mismatches"},
     )
     assert out["archetype"] == "reconcile-and-report"
     assert out["parameters"]["source_a_label"]["value"] == "FortiCloud assets"

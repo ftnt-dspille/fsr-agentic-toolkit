@@ -1,4 +1,4 @@
-"""find_recipe and get_step_type: the fsr_playbooks library + step-shape discovery,
+"""playbook_yaml_reference(recipe=...) and (step_type=...): the fsr_playbooks library + step-shape discovery,
 exposed through the toolkit so installed-toolkit agents reach them without the raw
 fsrpb MCP. These tests own the WIRING (registered, read-only, delegates, right shape);
 the content richness (canonical rows, the input-field catalog) is owned by the
@@ -11,12 +11,10 @@ import json
 from fsr_agentic_toolkit.verbs import tools
 
 
-def test_both_tools_registered_read_only():
-    for name in ("find_recipe", "get_step_type"):
-        assert name in tools.REGISTRY, f"{name} is not registered in the toolkit"
-        spec = tools.REGISTRY[name]
-        assert not spec.mutating, f"{name} must be a read-only discovery tool"
-        assert not spec.destructive
+def test_reference_is_registered_read_only_with_recipe_and_step_type():
+    spec = tools.REGISTRY["playbook_yaml_reference"]
+    assert not spec.mutating and not spec.destructive
+    assert {"recipe", "step_type"} <= set(spec.input_schema["properties"])
 
 
 def _not_truncated(out):
@@ -26,7 +24,7 @@ def _not_truncated(out):
 
 
 def test_find_recipe_list_view_is_lean_and_not_truncated():
-    out = tools.dispatch(None, "find_recipe", {"query": "enrich ip reputation"})
+    out = tools.dispatch(None, "playbook_yaml_reference", {"recipe": "enrich ip reputation"})
     assert _not_truncated(out), out
     # List view returns summaries (a `recipes` list) or, when only one matched, a
     # single `recipe`. Either way the big yaml_template is never inlined per-row.
@@ -38,7 +36,7 @@ def test_find_recipe_list_view_is_lean_and_not_truncated():
 
 
 def test_find_recipe_single_returns_full_yaml_paged():
-    out = tools.dispatch(None, "find_recipe", {"query": "enrich ip reputation", "limit": 1})
+    out = tools.dispatch(None, "playbook_yaml_reference", {"recipe": "enrich ip reputation", "limit": 1})
     assert _not_truncated(out), out
     # One match: the full yaml_template comes back paged as `reference` (present only
     # once installed fsr_playbooks carries WS4's library, >= 0.14.7).
@@ -47,7 +45,7 @@ def test_find_recipe_single_returns_full_yaml_paged():
 
 
 def test_get_step_type_delegates_paged_and_not_truncated():
-    out = tools.dispatch(None, "get_step_type", {"name": "manual_input"})
+    out = tools.dispatch(None, "playbook_yaml_reference", {"step_type": "manual_input"})
     assert _not_truncated(out), out
     assert out.get("name") or out.get("label") or out.get("reference"), out
     # The complete input-field catalog (WS2) reaches toolkit users once installed
@@ -57,7 +55,7 @@ def test_get_step_type_delegates_paged_and_not_truncated():
 
 
 def test_get_step_type_unknown_name_is_taught_not_raised():
-    out = tools.dispatch(None, "get_step_type", {"name": "no_such_step_xyz"})
+    out = tools.dispatch(None, "playbook_yaml_reference", {"step_type": "no_such_step_xyz"})
     assert isinstance(out, dict)
     # fsr_playbooks returns a structured not-found with suggestions rather than raising.
     assert out.get("ok") is False or out.get("suggestions") or out.get("markdown")

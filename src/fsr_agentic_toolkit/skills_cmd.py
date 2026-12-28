@@ -34,12 +34,22 @@ def bundled() -> dict[str, Path]:
 
 
 def _description(skill_md: Path) -> str:
+    """The ``description`` in the skill's YAML header, on one line."""
+    import yaml
+
     text = skill_md.read_text(encoding="utf-8")
-    m = re.search(r"^description:\s*>?-?\s*\n((?:\s+.+\n)+)", text, re.MULTILINE)
-    if m:
-        return " ".join(line.strip() for line in m.group(1).splitlines())
-    m = re.search(r"^description:\s*(.+)$", text, re.MULTILINE)
-    return m.group(1).strip() if m else ""
+    head = yaml.safe_load(text.split("\n---", 1)[0].removeprefix("---")) if text.startswith("---") else None
+    return " ".join(str((head or {}).get("description") or "").split())
+
+
+#: Skills that were folded into another one: an old copy left beside it would compete for the same requests.
+RETIRED = {"widget-angularjs": "widget-building", "widget-design": "widget-building",
+           "fsr-widget-design": "widget-building"}  # its name before 0.4.37
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*")
+            if p.is_file() and not any(x.startswith(".") or x == "__pycache__" for x in p.relative_to(folder).parts)}
 
 
 def install(dest: Path, *, force: bool = False) -> list[str]:
@@ -52,10 +62,8 @@ def install(dest: Path, *, force: bool = False) -> list[str]:
     dest.mkdir(parents=True, exist_ok=True)
     for name, src in bundled().items():
         target = dest / name
-        new = (src / "SKILL.md").read_text(encoding="utf-8")
         if target.exists():
-            current = (target / "SKILL.md").read_text(encoding="utf-8") if (target / "SKILL.md").exists() else ""
-            if current == new:
+            if _files(target) == _files(src):
                 out.append(f"unchanged  {name}")
                 continue
             if not force:
@@ -64,7 +72,33 @@ def install(dest: Path, *, force: bool = False) -> list[str]:
             shutil.rmtree(target)
         shutil.copytree(src, target)
         out.append(f"installed  {name}")
+    for old, now in RETIRED.items():
+        if not (dest / old / "SKILL.md").is_file():
+            continue
+        if force:
+            shutil.rmtree(dest / old)
+            out.append(f"removed    {old} (now part of {now})")
+        else:
+            out.append(f"retired    {old} is now part of {now}: delete the folder, or --force to remove it")
     return out
+
+
+# Measured in the eval rounds: agents searched the tool list 1-6 times per run before their first real call.
+_TOOL_MAP = (
+    ("The box, a goal's modules, connectors, access", "`survey_box(goal=...)` (start here)"),
+    ("Records: find, count, group, duplicates, free text", "`find_records`, one record `get_record`, history `record_timeline`"),
+    ("Fields and picklists", "`describe_module`, `picklists`"),
+    ("Write records", "`create_record` (`upsert=`), `update_record`, `link_records`; prove it with `verify_write`"),
+    ("Playbooks: find, read", "`list_playbooks(match=...)`, `get_playbook_yaml`, `list_playbook_runs`, `get_playbook_run`"),
+    ("Playbooks: write", "`playbook_yaml_reference`, `compile_playbook_yaml`, `publish_playbook`, `run_playbook` (waits)"),
+    ("A run failed or did nothing", "`debug_playbook_run`, then `repair_playbook`, `publish_playbook`, `run_playbook`"),
+    ("Alerts: investigate", "`investigate_alert`, `lookup_connector_operation`, `run_connector_operation`"),
+    ("Connectors", "`list_connectors`, `healthcheck_connector`, `setup_connector`, `search_content_hub`, `install_connector`"),
+    ("Dashboards and widgets", ("`list_dashboards`, `get_dashboard`, `widget_config_fields`, "
+                                "`create_dashboard` (dry_run first), `update_dashboard`, `verify_widget`")),
+    ("Modules", "`provision_module`"),
+    ("Plan a use case", "`plan_use_case`"),
+)
 
 
 def agents_md_block(skills_dir: Path) -> str:
@@ -72,6 +106,9 @@ def agents_md_block(skills_dir: Path) -> str:
              "Before a FortiSOAR task, read the matching skill file and follow it:", ""]
     for name, src in bundled().items():
         lines.append(f"- **{name}** (`{skills_dir / name / 'SKILL.md'}`): {_description(src / 'SKILL.md')}")
+    lines += ["", "## fortisoar tools by job", "",
+              "Call these by name; no need to search the tool list first.", ""]
+    lines += [f"- {job}: {tools}" for job, tools in _TOOL_MAP]
     lines.append(_END)
     return "\n".join(lines) + "\n"
 
@@ -208,6 +245,8 @@ def install_fortiagent(*, force: bool = False) -> list[str]:
             out.append(f"{'updated' if cur else 'installed':10} {name}")
         except Exception as exc:  # noqa: BLE001 - report each skill, keep going
             out.append(f"failed     {name}: {str(exc)[:160]}")
+    out += [f"retired    {old} is now part of {now}: delete it in FortiAgent's skill list"
+            for old, now in RETIRED.items() if old in have]
     return out
 
 

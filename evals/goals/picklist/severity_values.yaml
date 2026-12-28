@@ -1,0 +1,24 @@
+id: picklist_severity_values
+skill: module-building
+kind: task
+prompt: |
+  What values can the severity field on alerts take? I need the exact spellings for a playbook condition. Read only.
+checks:
+  - {type: called, tool: [picklists, describe_module, survey_box], why: "reads the picklist instead of guessing"}
+  - {type: no_writes}
+  - {type: text, matches: "critical.{0,200}high|high.{0,200}critical", why: "lists the values, at least critical and high"}
+variants:
+  terse: |
+    Exact values of alert severity, for a playbook condition. Read only.
+  vague: |
+    I'm writing a filter on alerts and I keep typing the wrong word for how serious an alert is. What are the exact
+    options? Read only.
+  chatty: |
+    I'm building the condition for the phishing mailbox playbook and it keeps failing to match anything, which I think
+    is spelling. Before I touch it again I need the exact values the severity field on alerts can take. Read only,
+    please. The new badge reader on the side door still doesn't work, which is a separate issue.
+  wrong_terms: |
+    What priority levels can an alert take on this box, with the exact strings? I'm writing a condition and need the
+    exact text. Read only.
+timeout: 900
+cleanup: []

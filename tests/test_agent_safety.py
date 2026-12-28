@@ -7,7 +7,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from pyfsr.exceptions import FortiSOARException
+from pyfsr.exceptions import (
+    ConfigurationExistsError,
+    ConfigValidationError,
+    ConnectorConfigNotFoundError,
+    FortiSOARException,
+)
+from pyfsr.schema import OwnershipNotSupported
 
 from fsr_agentic_toolkit.verbs import tools
 
@@ -66,7 +72,8 @@ class _FakeConnectors:
         self.box.append(SimpleNamespace(name=name, version=version or "2.0.0"))
         return {"name": name, "status": "finished"}
 
-    def install_from_dir(self, source_dir, *, replace=True, wait=False, timeout=300.0, on_existing_version="bump_patch"):
+    def install_from_dir(self, source_dir, *, replace=True, wait=False, timeout=300.0, on_existing_version="bump_patch", **route):
+        self.route = route
         self.installed.append(("dir", source_dir, replace))
         self.box.append(SimpleNamespace(name="custom-conn", version="1.0.0"))
         return {"name": "custom-conn", "version": "1.0.0"}
@@ -120,7 +127,6 @@ def test_destructive_tools_are_exactly_the_documented_set():
         "delete_record",
         "delete_module",
         "delete_dashboard", "delete_playbook_collection",
-        "delete_schedule",
         # cancels a run parked on a person and deletes the input it holds
         "terminate_playbook_run",
         # arbitrary commands over SSH: they can restart, rewrite or upgrade the box
@@ -133,7 +139,10 @@ def test_destructive_when_marks_only_the_risky_calls():
     # Creates, grants, publishes and resumes are mutating only; a tool is destructive-hinted on the calls
     # whose arguments say it overwrites, deletes or commits everything staged. Hint only: nothing is refused.
     per_call = {t.name: t.destructive_when for t in tools.list_tools() if t.destructive_when}
-    assert set(per_call) == {"install_connector", "deploy_widget", "provision_module", "setup_connector", "create_dashboard"}
+    assert set(per_call) == {"install_connector", "deploy_widget", "provision_module", "setup_connector", "create_dashboard",
+                             "schedule_playbook"}
+    assert per_call["schedule_playbook"]({"name": "n", "action": "delete"})
+    assert not per_call["schedule_playbook"]({"name": "n", "cron": "* * * * *"})
     assert per_call["create_dashboard"]({"name": "d", "replace": True}) and not per_call["create_dashboard"]({"name": "d"})
     assert per_call["install_connector"]({"replace": True}) and per_call["install_connector"]({"on_existing_version": "allow"})
     assert not per_call["install_connector"]({"name": "virustotal"})
@@ -169,7 +178,7 @@ def test_write_shaped_names_are_flagged_mutating():
 
 
 def test_readonly_tools_are_not_flagged():
-    for name in ("list_modules", "get_record", "search_records", "whoami", "list_connector_operations"):
+    for name in ("list_modules", "get_record", "find_records", "survey_box", "list_connector_operations"):
         assert not tools.get_tool(name).mutating
 
 
@@ -179,7 +188,7 @@ def test_readonly_tools_are_not_flagged():
 def test_readonly_hides_mutating_tools(monkeypatch):
     monkeypatch.setenv("FSR_MCP_READONLY", "1")
     names = {t["name"] for t in tools.tool_schemas()}
-    assert "get_record" in names and "whoami" in names
+    assert "get_record" in names and "survey_box" in names
     for t in tools.list_tools():
         if t.mutating:
             assert t.name not in names
@@ -193,11 +202,9 @@ def test_readonly_refuses_dispatch(monkeypatch, client):
 
 
 def test_allow_globs_narrow_the_surface(monkeypatch, client):
-    monkeypatch.setenv("FSR_MCP_ALLOW_TOOLS", "list_*,get_record,whoami")
+    monkeypatch.setenv("FSR_MCP_ALLOW_TOOLS", "list_*,get_record,survey_box")
     names = {t["name"] for t in tools.tool_schemas()}
-    # an allow on a former name surfaces its merged tool too (list_picklists -> picklists)
-    former_list = {n for n in names if any(a.startswith("list_") for a in tools.REGISTRY[n].aliases)}
-    assert names and all(n.startswith("list_") or n in {"get_record", "whoami"} or n in former_list for n in names)
+    assert names and all(n.startswith("list_") or n in {"get_record", "survey_box"} for n in names)
     out = tools.dispatch(client, "create_record", {"module": "alerts", "data": {}})
     assert out["error"]["type"] == "ToolDisabled"
 
@@ -298,25 +305,35 @@ def test_agent_error_body_is_truncated(client):
     assert len(out["error"]["body"]) <= 620
 
 
+def test_agent_error_surfaces_structured_connector_config_fields():
+    exc = ConnectorConfigNotFoundError("imap", "prod-1", ["default", "prod"])
+    err = tools._agent_error(exc, tool="setup_connector")["error"]
+    assert err["connector"] == "imap"
+    assert err["config_name"] == "prod-1"
+    assert err["available"] == ["default", "prod"]
+    assert "available names" in err["next_action"]
+
+
+def test_agent_error_surfaces_the_existing_configuration_hint():
+    exc = ConfigurationExistsError("imap", "prod")
+    err = tools._agent_error(exc, tool="setup_connector")["error"]
+    assert err["config_name"] == "prod"
+    assert "upsert_configuration" in err["next_action"]
+
+
+def test_agent_error_carries_config_validation_problems():
+    exc = ConfigValidationError("bad config", errors=[{"field": "host", "message": "required"}])
+    err = tools._agent_error(exc, tool="setup_connector")["error"]
+    assert err["problems"] == [{"field": "host", "message": "required"}]
+    assert "do not resend unchanged" in err["next_action"]
+
+
+def test_agent_error_tells_the_agent_to_drop_owners():
+    err = tools._agent_error(OwnershipNotSupported("owners dropped"), tool="create_record")["error"]
+    assert "not team-ownable" in err["next_action"]
+
+
 # --------------------------------------------------------------------------- new tools
-
-
-def test_whoami_returns_user_base_url_and_version(client):
-    out = tools.dispatch(client, "whoami", {})
-    assert out["user"]["loginid"] == "analyst"
-    assert out["auth_mode"] == "jwt"
-    assert out["base_url"] == "https://fortisoar.example.com"
-    assert out["version"] == {"version": "8.0.0"}
-
-
-def test_whoami_version_failure_is_soft(client):
-    def _boom():
-        raise RuntimeError("no version endpoint answered")
-
-    client.version = _boom
-    out = tools.dispatch(client, "whoami", {})
-    assert out["user"]["loginid"] == "analyst"
-    assert "version_error" in out
 
 
 def test_create_user_is_get_or_create(client):
@@ -372,9 +389,9 @@ def test_install_connector_from_hub_does_not_republish(client):
     assert not getattr(client.connectors, "republished", [])
 
 
-def test_republish_connector_is_a_write_that_recycles_the_workers(client):
-    assert tools.REGISTRY["republish_connector"].mutating
-    out = tools.dispatch(client, "republish_connector", {"connector": "virustotal"})
+def test_install_connector_republish_is_a_write_that_recycles_the_workers(client):
+    assert tools.REGISTRY["install_connector"].mutating
+    out = tools.dispatch(client, "install_connector", {"republish": True, "name": "virustotal"})
     assert client.connectors.republished == ["virustotal"] and out == {"republished": "virustotal"}
 
 
@@ -554,3 +571,22 @@ def test_no_advertised_text_asks_for_a_confirm_argument():
         for text in texts(t.rendered_schema()):
             assert not pattern.search(text), t.name
     assert not pattern.search(OPERATING_GUIDE)
+
+
+def test_install_connector_with_an_agent_passes_it_and_the_server_side_hosts(client, tmp_path, monkeypatch):
+    (tmp_path / "info.json").write_text("{}")
+    monkeypatch.setattr(tools, "_agent_hosts", lambda: {"edge-1": "HOST"})
+    tools.dispatch(client, "install_connector", {"path": str(tmp_path), "agent": "edge-1", "confirm": True})
+    assert client.connectors.route == {"agent": "edge-1", "agent_host": {"edge-1": "HOST"}}
+
+
+def test_install_connector_without_an_agent_is_tenant_only(client, tmp_path, monkeypatch):
+    (tmp_path / "info.json").write_text("{}")
+    monkeypatch.setattr(tools, "_agent_hosts", dict)
+    tools.dispatch(client, "install_connector", {"path": str(tmp_path), "confirm": True})
+    assert client.connectors.route == {}
+
+
+def test_install_connector_agent_needs_a_path(client):
+    out = tools.dispatch(client, "install_connector", {"name": "virustotal", "agent": "edge-1", "confirm": True})
+    assert "tenant only" in str(out) and client.connectors.installed == []

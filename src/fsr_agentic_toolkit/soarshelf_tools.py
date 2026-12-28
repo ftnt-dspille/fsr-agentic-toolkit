@@ -33,7 +33,9 @@ SOARSHELF_SPECS: tuple[ToolSpec, ...] = (
         "and approves the code. Then call action=finish with the user_code; it waits for the approval and stores "
         "the token (if it reports pending, call finish again). action=status says whether the stored token is "
         "still good; action=logout revokes it on the site and forgets it here. The token is never shown.",
-        _obj({"action": {**_STR, "enum": ["start", "finish", "status", "logout"]},
+        _obj({"action": {**_STR, "enum": ["start", "finish", "status", "logout"],
+                         "description": "start returns a link and code for the user, finish waits for their approval, "
+                                        "status says who is signed in, logout forgets the token."},
               "user_code": {**_STR, "description": "The code start returned (finish)."},
               "wait_s": {"type": "number", "description": "How long finish may wait for the approval (default 110)."}},
              ["action"]),

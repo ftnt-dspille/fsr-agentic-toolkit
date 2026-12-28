@@ -7,6 +7,7 @@ A network error is a warning, not a failure: the check cannot prove anything off
 
 import re
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -43,19 +44,32 @@ def on_pypi(name: str, version: str) -> bool | None:
         return None
 
 
+def serving(name: str, version: str, wait: int) -> bool | None:
+    """on_pypi, polling up to `wait` seconds: a release lands on the JSON API before pip's index serves it."""
+    deadline = time.monotonic() + wait
+    while True:
+        ok = on_pypi(name, version)
+        if ok is not False or time.monotonic() >= deadline:
+            return ok
+        print(f"check_floors: {name}=={version} not served yet; retrying", file=sys.stderr)
+        time.sleep(20)
+
+
 def main() -> int:
+    # `--wait SECONDS` (CI): ride out PyPI lag right after a release instead of failing every job.
+    wait = int(sys.argv[sys.argv.index("--wait") + 1]) if "--wait" in sys.argv else 0
     with (ROOT / "pyproject.toml").open("rb") as fh:
         floors = sorted(set(declared(tomllib.load(fh))))
     bad = []
     for name, version in floors:
-        ok = on_pypi(name, version)
+        ok = serving(name, version, wait)
         if ok is None:
             print(f"check_floors: could not reach PyPI for {name}>={version}; not checked", file=sys.stderr)
         elif not ok:
             bad.append(f"{name}>={version}")
     if bad:
         print("check_floors: these floors name versions not on PyPI yet (CI installs from PyPI and would fail):\n  "
-              + "\n  ".join(bad) + "\nPublish the dependency first, or lower the floor.", file=sys.stderr)
+              + "\n  ".join(bad) + "\nPublish the dependency first (or wait a minute if you just did: PyPI lags), or lower the floor.", file=sys.stderr)
         return 1
     print(f"check_floors: {len(floors)} floor(s) on our own packages exist on PyPI", file=sys.stderr)
     return 0

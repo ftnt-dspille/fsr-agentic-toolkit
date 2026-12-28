@@ -50,7 +50,7 @@ after a copy to `<file>.bak`. Per-agent details: [Use it in your agent](agents.m
 fsr-agentic-toolkit tools
 fsr-agentic-toolkit survey-box --modules alerts --json
 fsr-agentic-toolkit debug-playbook-run --playbook-or-id "Close Alert"
-fsr-agentic-toolkit call search_records '{"module": "alerts", "limit": 5}'
+fsr-agentic-toolkit call find_records '{"module": "alerts", "limit": 5}'
 fsr-agentic-toolkit mcp        # the MCP server on stdio
 ```
 

@@ -152,6 +152,6 @@ def test_a_widget_with_no_compatibility_list_is_an_error_and_the_scaffold_has_on
 
 def test_the_rules_reference_is_generated_from_the_catalogue_and_is_not_stale():
     from fsr_agentic_toolkit.widget_rules import render_markdown
-    ref = TESTS.parent / "src/fsr_agentic_toolkit/skills/widget-angularjs/references/rules.md"
+    ref = TESTS.parent / "src/fsr_agentic_toolkit/skills/widget-building/references/rules.md"
     assert ref.read_text(encoding="utf-8") == render_markdown(), (
         "rules.md is stale: regenerate it with render_markdown() from widget_rules.py")

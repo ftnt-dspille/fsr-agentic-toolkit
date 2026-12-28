@@ -1,14 +1,86 @@
 # Changelog
 
-## 0.4.41
-
-- `get_record` says what a missing record returns: a NotFound error, and `find_records` with its total (0) is the way to prove a record is gone. A FortiAgent teardown read back with `get_record` showed that error in its picture.
-- `schedule_playbook` no longer returns the new schedule's `id`: it is a per-request encrypted token (pyfsr `ScheduledTask.id`), not a stable key. Schedules are addressed by name.
-
 ## Unreleased
 
-- Playbook-collection and connector lookups by name ask the box for the name instead of listing everything: `delete_playbook_collection`, `get_playbook_yaml`, the runs-in-a-collection read and `export_from_box` (playbook) took ~1.0 s each on a box with ~90 collections and now take ~0.2 s; an installed-version read after an install asks for the one connector (~0.8 s to ~0.2 s). Each filtered result keeps the exact-name check. Needs pyfsr #106.
+- Playbook-collection and connector lookups by name ask the box for the name instead of listing everything: `delete_playbook_collection`, `get_playbook_yaml`, the runs-in-a-collection read and `export_from_box` (playbook) took ~1.0 s each on a box with ~90 collections and now take ~0.2 s; an installed-version read after an install asks for the one connector (~0.8 s to ~0.2 s). Each filtered result keeps the exact-name check.
 
+## 0.4.48
+
+**Tool names changed.** 90 tools became 73, one tool per job, and the old names have no alias. A prompt, script or allowlist that names an old tool needs the new one:
+
+| Old tool | Use instead |
+|---|---|
+| `search_records` | `find_records` with `text` |
+| `upsert_record` | `create_record` with `upsert` |
+| `unlink_records` | `link_records` with `remove` |
+| `trigger_schedule_now`, `delete_schedule` | `schedule_playbook` with `action` `run_now` or `delete` |
+| `get_agent_session` | `list_agent_sessions` with `session_id` |
+| `get_step_type`, `find_recipe` | `playbook_yaml_reference` with `step_type` or `recipe` |
+| `build_playbook` | `compile_playbook_yaml` with `goal` and `modules` |
+| `validate_connector`, `scan_connector_code` | `build_connector` with `only` `gates` or `scan` |
+| `soarshelf_login` | `share_to_soarshelf` with `login` |
+| `get_execution_context` | `debug_playbook_run` with `run_pk` |
+| `republish_connector` | `install_connector` with `republish` |
+| `whoami` | `survey_box` |
+| `list_registered_mcp_tools`, `call_registered_mcp_tool` | removed; `run_connector_operation` reaches the same systems |
+
+- `provision_module`: a dry run of a module that does not exist yet returns the plan and says to wait for the user's yes, and a name FortiSOAR refuses is refused before anything is created.
+
+- Faster reads: `survey_box` gathers in parallel, module schemas, picklists and connector health are cached, and `list_pending_inputs` and `investigate_alert` make far fewer calls. Reads wait out the box's maintenance page.
+
+- New `list_playbooks`, and `list_connectors` with `health: true` checks every connector in one call.
+
+- `bump_widget` with `part: repair` renames a widget's controllers to a version somebody edited by hand. It used to refuse and leave no way to fix it with a tool.
+
+- `lint_widget`, `scaffold_widget`, `bump_widget`, `scaffold_connector`, `find_pyfsr_method` and `playbook_yaml_reference` run with no box configured, as the widget skill always said, and while the box is down.
+
+- `survey_box`, `find_records`, `get_record` and `debug_playbook_run` ask the client to stay loaded (`anthropic/alwaysLoad`), so a client that loads tools on demand starts without a search. Other clients ignore the mark.
+
+- New tools for the shift lead: `shift_status` (who is on, next, on leave, approvals waiting), `hand_over_work` (open alerts, incidents, tasks and pending approvals, from shift to shift or person to person, with a dry run), `sla_report` (targets and overdue records) and `set_sla`.
+
+- Evals: `harness.py pick` checks which skill an agent opens first for a request (no box needed), three goals work on a widget with a planted fault (a wrong count, fixed colours, a blank tile), and each result lists the skills the agent opened.
+
+- One widget skill instead of three: `widget-angularjs` and `widget-design` are now part of `widget-building`, with their detail in `references/`. All three matched any widget request. `skills --install` names an old copy of a retired skill, and removes it with `--force`; it also notices a changed reference file now, not only a changed SKILL.md. Long reference files start with a contents list.
+
+- Several logins in one server (the hosted team server, or several boxes): each call keeps its own FortiSOAR login to the end. A call that hit its deadline kept running in the background and could finish on the login of the next call. A refused key is never retried on the server's own login, and the read caches are kept per login.
+- Calls of different logins run at the same time, so a slow call no longer holds up everyone. One login's calls still take turns, and so do the tools that share the playbook compiler and catalog (`verbs/lanes.py` lists which do not).
+
+- Every tool argument has a description (32 had none, mostly on the workflow tools): agents that load tools on demand search that text.
+- The `widget-design` skill header is valid YAML again; its unquoted description could hide the skill from strict agents. A test parses every skill header strictly.
+
+## 0.4.47
+
+- `install_connector` with `agent=` moves an agent that holds an older version with no SSH (pyfsr 0.38.21: configurations removed, new version installed beside the old, configurations re-created under their old `config_id`). `FSR_MCP_AGENT_HOSTS` is now optional and only adds an in-place upgrade that also removes the old files. Tenant uninstall of a version an access node still holds is refused (Mantis 1382323, 1381267). Depends on `pyfsr>=0.38.21`.
+
+## 0.4.46
+
+- `install_connector` takes an optional `agent=` (an access node name): one command for a tenant-only or tenant-plus-agent install, with no separate upgrade step. Access node SSH details, only needed when an agent already holds an older version, come from the server-side `FSR_MCP_AGENT_HOSTS` file. Depends on `pyfsr>=0.38.20`.
+
+## 0.4.45
+
+- Depends on `pyfsr>=0.38.18` and `fsr-playbooks>=0.14.13`.
+- The picklist readability check before a write reads one picklist name (`pyfsr picklists.first_name()`) instead of the whole catalog. Depends on `pyfsr>=0.38.18`.
+
+- `run_playbook_yaml` still triggers its run with `force_debug=true` (so step values can be read), and now says so: a finding names that the run was forced to DEBUG, so its step logs say nothing about the box's own log setting, and it carries the box's playbook log settings (`run.data["logging"]`). A caller's `env={"force_debug": false}` gets no note.
+
+## 0.4.44
+
+- Depends on `pyfsr>=0.38.17` and `fsr-playbooks>=0.14.12`.
+- The debug re-render evaluates an uncalled `.timestamp` as the 8.0.1 playbook runtime does (an int), not as the Jinja editor's bound method.
+- `debug_playbook_run` re-renders a playbook's Jinja without the decompiler: each step argument is rendered from the playbook's definition, against the run's recorded context and `globalVars`, on the box. It works for failed runs and for finished runs whose step outputs were kept, and flags empty, null and method-object renders. Runs that kept no outputs say which box log setting is off (`set_playbook_log_config`); `get_playbook_run` says the same when every step output is empty. The run env's `request` and `auth_info` never reach the renderer.
+- `list_connectors(configs=true)` lists every configuration of a connector: the hub's and those bound to remote nodes, each row saying where it lives (`where`). A connector configured only on an agent read as having no configuration. `include_agents=false` keeps the hub only.
+
+## 0.4.43
+
+- Depends on `pyfsr>=0.38.16` (released) instead of a git commit. 0.4.42 has the same code but was never uploaded to PyPI, which refuses a git dependency; use 0.4.43.
+
+## 0.4.42
+
+- Tool output is lean: the wire form is compact JSON (about a third smaller), `describe_module` rows drop defaults and pages with a `match=` hint, `get_playbook_run` and `list_playbook_runs` are compact by default, `debug_playbook_run` and the workflow envelopes say each fact once, and `survey_box` returns its data without findings that restate it (`detail=true` for everything). Anything over 4000 characters pages instead of truncating; `get_playbook_yaml` pages with `part=`.
+- `list_ai_config` returns structured rows with `api_key_set` and never a key; provider keys and Bearer tokens are masked in any string value.
+- `get_playbook_yaml` with a name that matches no playbook returns the real names instead of another playbook's YAML.
+- `investigate_alert`: attack names are not taken as domains, indicators are listed once, and an MCP tool that does not say whether it only reads is labelled as such. `setup_connector` reports a refused secret once. `run_playbook_yaml` lists steps in run order. `set_playbook_log_config` is marked as a write. `verify_write`'s picklist mismatch hint is shorter.
+- Docs: a one-line-per-tool page, a guide for each workflow tool, a note per skill (why it recommends the tools it does) and a generated skill-to-tool matrix.
 - `create_dashboard replace=true` on a dashboard this session did not create is refused unless `expect_wireframe` matches the dashboard as it is now (a dry run returns it as `current_wireframe`). Agents that auto-approve tool calls replaced dashboards in 2 of 3 eval runs.
 - A failed run with no step error or output is explained: `debug_playbook_run`, `get_playbook_run` and the wait tools read the box's playbook log level only in that case and say which setting is why the step logs are empty (failed-run DEBUG off, a playbook's `debug: true` ignored because `allow_pb_to_override` is off, or the settings on and still empty), with the fix.
 - New `set_playbook_log_config` (tier 2, approval): turns on DEBUG logging for failed runs (`failed_runs`, the default) so their step errors are kept. `debug` (every run) and `allow_playbook_override` change only when named. Reads the setting back.
@@ -41,6 +113,12 @@
 - The `widget-design` skill description says when to use it in plain "Use when" form (no quoted phrases), so the FortiAgent skill scan no longer raises `quality.description_trigger`.
 
 - `run_connector_operation` and `lookup_connector_operation` take an optional `agent` (name or agentId). An operation on an agent-bound configuration runs on that agent through a temporary playbook (pyfsr `execute(agent=...)`), so the result is real instead of the fire-and-forget empty `data`. The result names the agent and the temporary playbook and confirms it was removed. Hub configurations are unchanged. Needs pyfsr 0.38.12 or later (the release after the `execute(agent=...)` change, pyfsr PR #94); the pyfsr floor in `pyproject.toml` is raised at that release.
+
+## 0.4.41
+
+- `get_record` says what a missing record returns: a NotFound error, and `find_records` with its total (0) is the way to prove a record is gone. A FortiAgent teardown read back with `get_record` showed that error in its picture.
+- `schedule_playbook` no longer returns the new schedule's `id`: it is a per-request encrypted token (pyfsr `ScheduledTask.id`), not a stable key. Schedules are addressed by name.
+
 
 ## 0.4.39
 

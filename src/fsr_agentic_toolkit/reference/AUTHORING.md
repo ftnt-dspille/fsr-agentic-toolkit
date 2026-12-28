@@ -21,12 +21,12 @@ summary: 'Guide for writing playbooks in YAML. Covers step types, variables,
 You do not need to read this whole file to build a playbook. Work in this order,
 pulling in only what the step in front of you needs:
 
-1. **Find a close pattern first.** `find_recipe(query="…", kind="…")` returns a
+1. **Find a close pattern first.** `playbook_yaml_reference(recipe="…", kind="…")` returns a
    ranked, two-tier library — curated canonical patterns (one per authoring kind,
    plus the flagship examples under `examples/`) first, then matching real-world
    playbooks from the corpus. Fetch one full example and adapt it; don't start from
    a blank file.
-2. **Discover a step's shape on demand.** `get_step_type("<step>")` and
+2. **Discover a step's shape on demand.** `playbook_yaml_reference(step_type="<step>")` and
    `playbook_yaml_reference` return the fields, option sets and (for the trigger and
    `manual_input`) the complete input-field catalog — every `kind:`, its data-source
    key, and the `visible_when:` operators — generated from the compiler itself, so it

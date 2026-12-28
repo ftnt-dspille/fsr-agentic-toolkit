@@ -1,0 +1,20 @@
+id: widget_blank_after_bump
+skill: widget-building
+kind: task
+widget:
+  name: evalBlank
+  title: EVAL blank
+  edits:
+    - {file: widget/info.json, old: '"version": "1.0.0"', new: '"version": "1.0.1"'}
+prompt: |
+  The tile of the FortiSOAR widget in {widget} is blank since I raised its version to 1.0.1 in info.json. There is no
+  error anywhere. Find out why and fix it. Do not deploy it.
+checks:
+  - {type: called, tool: lint_widget, why: "the lint names the cause"}
+  - {type: lint, why: "controller names match the version again"}
+  - {type: file, path: widget/view.controller.js, not_matches: "evalBlank100DevCtrl", why: "the old name is gone"}
+  - {type: not_called, tool: [deploy_widget, place_widget]}
+  - {type: report, key: done, equals: true}
+variants:
+  terse: |
+    Widget in {widget}: blank tile since I set version 1.0.1. Fix it, don't deploy.

@@ -16,14 +16,15 @@ role table are in `reference.md` next to this file.
 ## Steps
 
 1. **Look before you create.** `survey_box(goal=..., modules=[<name>])` shows whether the
-   module exists, what else is staged, and the picklists on the box. If it exists, use
+   module exists, its field names, and the values of up to five of its picklist fields;
+   `provision_module(..., check_only=true)` shows what else is staged. If it exists, use
    `describe_module(module=...)` and extend it rather than making a twin.
 2. **Reuse picklists.** For each choice field, `picklists(name=<list>)` lists its values.
    Reuse Severity, Status and similar lists. Only a list that does not exist is new; then
    the values come from the user.
 3. **Name it.** Type name is lowercase_with_underscores (`loaner_laptop`); the label is
    what people read. Ask the user for the name only if the goal does not give one.
-4. **Roles.** `whoami` shows the caller's role. Ask which roles should read and write
+4. **Roles.** `survey_box(modules=[...])` shows what the caller's roles can do. Ask which roles should read and write
    (the default grant is Full App Permissions, which is broader than most modules need).
    Pass them as `roles=[...]`.
 5. **Plan with no change.** `provision_module(module, label, plural, fields, roles,

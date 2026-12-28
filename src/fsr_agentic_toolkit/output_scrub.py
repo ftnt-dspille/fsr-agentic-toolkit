@@ -26,6 +26,10 @@ _SENSITIVE_KEY = re.compile(
     r"bearer|token)$"
 )
 
+#: A provider API key or bearer secret written into a string value (a repr, a log line): never shown, whatever the key.
+_SECRET_IN_TEXT = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{20,})")
+
+
 def _request_summary(request: dict[str, Any]) -> dict[str, Any]:
     """The method and path of a run's request, without the host, headers or user."""
     out: dict[str, Any] = {}
@@ -57,9 +61,15 @@ def scrub(value: Any) -> Any:
         return out
     if isinstance(value, list):
         return [scrub(item) for item in value]
+    if isinstance(value, str) and ("sk-" in value or "Bearer" in value):
+        return _SECRET_IN_TEXT.sub("[redacted]", value)
     if isinstance(value, tuple):
         return [scrub(item) for item in value]
     return value
+
+
+#: Kept whatever ``fields`` asks for: they explain the rest (e.g. a box setting that kept no step outputs).
+_ALWAYS_KEPT = ("log_config", "error", "note")
 
 
 def narrow(result: dict[str, Any], fields: list[str] | None) -> dict[str, Any]:
@@ -72,6 +82,9 @@ def narrow(result: dict[str, Any], fields: list[str] | None) -> dict[str, Any]:
         return result
     keep = [f for f in fields if f in result]
     out = {k: result[k] for k in keep}
+    for k in _ALWAYS_KEPT:  # why the asked-for fields are empty: dropping it sent agents round the same read again
+        if k in result and k not in out:
+            out[k] = result[k]
     missing = [f for f in fields if f not in result]
     if missing:
         out["unknown_fields"] = {"requested": missing, "available": sorted(result)}

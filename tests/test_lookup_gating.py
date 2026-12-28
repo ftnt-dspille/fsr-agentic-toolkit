@@ -99,68 +99,7 @@ def test_lookup_tool_is_read_only_annotated_and_refuses_writes():
     assert out == {"ok": True}
 
 
-class _MCP:
-    def __init__(self, tools_):
-        self._tools = tools_
-        self.calls: list = []
-
-    def list_registered_tools(self, server, token=None):
-        if self._tools is None:
-            raise RuntimeError("unreachable")
-        return self._tools
-
-    def call_registered_tool(self, server, tool, arguments, token=None):
-        self.calls.append(tool)
-        return SimpleNamespace(ok=True, status="success", result="done", error=None)
-
-
-def _mcp_tool(name, ro):
-    ann = None if ro is None else SimpleNamespace(readOnlyHint=ro)
-    return SimpleNamespace(name=name, description="", annotations=ann)
-
-
-def test_mcp_read_only_tool_runs_without_confirm():
-    c = SimpleNamespace(ai=_MCP([_mcp_tool("lookup", True)]))
-    out = tools.REGISTRY["call_registered_mcp_tool"].handler(c, server="s", tool="lookup")
-    assert out["ok"] is True and c.ai.calls == ["lookup"]
-
-
-def test_mcp_tool_without_read_only_hint_runs_without_a_gate():
-    c = SimpleNamespace(ai=_MCP([_mcp_tool("isolate", False), _mcp_tool("maybe", None)]))
-    for name in ("isolate", "maybe"):
-        out = tools.REGISTRY["call_registered_mcp_tool"].handler(c, server="s", tool=name)
-        assert out["ok"] is True
-    assert c.ai.calls == ["isolate", "maybe"]
-
-
-def test_unlistable_mcp_server_still_runs_the_call():
-    c = SimpleNamespace(ai=_MCP(None))
-    assert tools.REGISTRY["call_registered_mcp_tool"].handler(c, server="s", tool="t")["ok"] is True
-    assert "confirm" not in tools.REGISTRY["call_registered_mcp_tool"].input_schema["properties"]
-
-
-# -- investigate_alert: which registered MCP tools fit each indicator --------
-def test_investigate_alert_names_the_mcp_tools_that_fit_an_indicator():
-    from fsr_agentic_toolkit.workflows.investigate import _mcp_candidates
-
-    inventory = [
-        {"server": "fortisiem", "tools": [
-            {"name": "search_events", "description": "Search SIEM events for a host", "read_only": True},
-            {"name": "unrelated", "description": "Something else", "read_only": True}]},
-        {"server": "intel", "tools": [
-            {"name": "ip_reputation", "description": "Reputation of an IP address", "read_only": None}]},
-    ]
-    host = _mcp_candidates("host", inventory)
-    assert [c["tool"] for c in host] == ["search_events"]
-    assert _mcp_candidates("ip", inventory)[0] == {"server": "intel", "tool": "ip_reputation", "read_only": None,
-                                                   "params": []}
-    assert _mcp_candidates("hash", inventory) == []
-    # a tool that takes an indicator parameter fits even when its name says nothing about the kind
-    by_param = [{"server": "s", "tools": [{"name": "fetch", "description": "x", "read_only": True,
-                                           "params": ["sha256"]}]}]
-    assert _mcp_candidates("hash", by_param)[0]["tool"] == "fetch"
-
-
+# -- investigate_alert: connector lookups that fit each indicator --------
 def test_connector_params_must_name_an_indicator_not_a_config_field():
     from fsr_agentic_toolkit.workflows.investigate import _has_param, _rank
 
@@ -168,14 +107,3 @@ def test_connector_params_must_name_an_indicator_not_a_config_field():
     assert _rank("ip", "get_reputation_ip", "") == 0 and _rank("ip", "get_addresses", "") == 1
 
 
-def test_investigate_alert_reports_a_gap_when_no_mcp_server_is_registered(monkeypatch):
-    import fsr_playbooks.mcp_server.tools_connector_discovery as disc
-    import fsr_playbooks.mcp_server.tools_triage as tri
-
-    from fsr_agentic_toolkit.workflows import investigate as inv
-
-    monkeypatch.setattr(tri, "get_record", lambda iri: {"ok": True, "record": {"sourceIp": "1.2.3.4"}})
-    monkeypatch.setattr(disc, "find_enrichment_actions", lambda target_type, probe: {"actions": []})
-    out = inv.investigate_alert("/api/3/alerts/11111111-2222-3333-4444-555555555555", mcp_inventory=[])
-    assert any("no registered MCP servers" in u for u in out.unknowns)
-    assert any("no configured, healthy connector lookup for ip" in u for u in out.unknowns)

@@ -51,4 +51,4 @@ def test_record_with_no_run_times_out_with_a_trigger_hint():
 def test_wait_by_name_returns_the_step_digest_field():
     c = _client({"7": _run("7", "finished", "x")})
     out = tools._h_get_playbook_run(c, playbook="P", wait=True, fields=["status", "step_digest"])
-    assert set(out) == {"status", "step_digest"}
+    assert set(out) - {"log_config"} == {"status", "step_digest"}

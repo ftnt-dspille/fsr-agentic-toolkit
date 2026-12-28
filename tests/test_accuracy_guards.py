@@ -148,23 +148,6 @@ def test_an_unfinished_investigation_says_so(monkeypatch):
 
 
 # -- registered MCP tools ---------------------------------------------------
-def _mcp_client(result):
-    res = SimpleNamespace(ok=True, status=None, error=None, result=result)
-    return SimpleNamespace(ai=SimpleNamespace(call_registered_tool=lambda *a, **k: res))
-
-
-def test_a_tool_level_mcp_error_is_not_ok():
-    body = {"isError": True, "content": [{"type": "text", "text": "repo not found"}]}
-    out = T.dispatch(_mcp_client(body), "call_registered_mcp_tool",
-                     {"server": "s", "tool": "t", "confirm": True})
-    assert out["ok"] is False and out["error"] == "repo not found"
-
-
-def test_an_empty_mcp_answer_is_flagged():
-    out = T.dispatch(_mcp_client(None), "call_registered_mcp_tool", {"server": "s", "tool": "t", "confirm": True})
-    assert out["ok"] is True and "returned nothing" in out["note"]
-
-
 # -- schedules --------------------------------------------------------------
 def _sched_client(audits, changed):
     audits = list(audits)
@@ -174,25 +157,31 @@ def _sched_client(audits, changed):
     ))
 
 
+def _sched(client, **args):
+    """debug_playbook_run's schedule check, as the handler returns it (before dispatch's lean trim)."""
+    from fsr_agentic_toolkit.verbs.tools import to_jsonable
+
+    return to_jsonable(T.REGISTRY["debug_playbook_run"].handler(client, **args))["data"]["schedule"]
+
+
 NOT_FIRED = {"enabled": True, "ever_fired": False, "runs": [], "problems": ["schedule has never fired"]}
 
 
 def test_pyfsrs_pending_verdict_gets_a_wait_hint():
     pending = {**NOT_FIRED, "problems": [], "pending": True, "first_fire_due": "2026-03-02T11:02:00+00:00"}
-    out = T.dispatch(_sched_client([pending], "x"), "diagnose_schedule", {"name": "hb"})
+    out = _sched(_sched_client([pending], "x"), schedule="hb")
     assert "2026-03-02T11:02" in out["note"] and "wait_for_fire=true" in out["note"]
 
 
 def test_a_schedule_that_should_have_fired_keeps_its_problem():
-    out = T.dispatch(_sched_client([NOT_FIRED], "x"), "diagnose_schedule", {"name": "hb"})
+    out = _sched(_sched_client([NOT_FIRED], "x"), schedule="hb")
     assert out["problems"] and "note" not in out
 
 
 def test_wait_for_fire_polls_until_it_fires(monkeypatch):
     monkeypatch.setattr("time.sleep", lambda s: None)
     fired = {**NOT_FIRED, "ever_fired": True, "problems": []}
-    out = T.dispatch(_sched_client([NOT_FIRED, NOT_FIRED, fired], "x"), "diagnose_schedule",
-                     {"name": "hb", "wait_for_fire": True})
+    out = _sched(_sched_client([NOT_FIRED, NOT_FIRED, fired], "x"), schedule="hb", wait_for_fire=True)
     assert out["ever_fired"] is True
 
 

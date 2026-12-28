@@ -28,7 +28,7 @@ without the value. Do not make every field required to be safe.
 
 ## Roles
 
-- `whoami` gives the caller's roles. A user only sees a module if one of their roles is granted.
+- `survey_box(modules=[...])` gives the caller's access per module. A user only sees a module if one of their roles is granted.
 - Grant the narrowest role that needs read and write. Use Full App Permissions only when the user
   asks for it or the module is an admin's own.
 - A module without a grant answers 403 to every record write, even when it was created.

@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from fsr_agentic_toolkit.verbs.tools import _TOOLS
 
 OUT = ROOT / "docs" / "reference"
+GUIDES = ROOT / "docs" / "tool-guides"  # written by hand: what a tool reads, returns and how to read it
 SKILLS = ROOT / "src" / "fsr_agentic_toolkit" / "skills"
 SOURCE = "https://github.com/ftnt-dspille/fsr-agentic-toolkit/blob/main/src/fsr_agentic_toolkit/skills"
 GROUP_NOTE = {
@@ -57,9 +58,9 @@ def _tool(t) -> str:
     props = (t.input_schema or {}).get("properties") or {}
     required = set((t.input_schema or {}).get("required") or [])
     out = [f"### `{t.name}`\n", f"**{_tier(t)}**", ]
-    if t.aliases:
-        out[-1] += " · former names: " + ", ".join(f"`{a}`" for a in t.aliases)
     out.append("\n\n" + t.description.strip() + "\n")
+    if (GUIDES / f"{t.name}.md").is_file():
+        out.append(f"\n[How `{t.name}` works, in detail](../tool-guides/{t.name}.md)\n")
     if props:
         out.append("\n| Argument | Type | Description |\n|---|---|---|")
         for name, p in props.items():
@@ -82,11 +83,12 @@ def tools_page() -> str:
         sections.append((f"Optional group: {g}", GROUP_NOTE.get(g, f"Hidden unless `FSR_MCP_TOOL_GROUPS` "
                                                                    f"includes `{g}`."),
                          [t for t in _TOOLS if t.group == g]))
-    lines = [HEADER, "# Tools\n",
+    lines = [HEADER, "# Tools, in full\n",
              (f"Every tool the MCP server can serve: {len(_TOOLS)} in all. The **tier** decides the annotations the "
              "server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask "
              "you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` "
-             "narrow the list. See [Workflows and safety](../workflows.md).\n"),
+             "narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see "
+             "[Tools at a glance](tools-at-a-glance.md).\n"),
              "| Section | Tools |\n|---|---|"]
     for title, _, tools in sections:
         anchor = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
@@ -96,6 +98,120 @@ def tools_page() -> str:
         lines += [f"## {title}\n", note + "\n"]
         lines += [_tool(t) for t in tools]
     return "\n".join(lines)
+
+
+def _sections():
+    sections = [
+        ("Workflows", "Whole jobs, end to end. An agent should reach for these first.",
+         [t for t in _TOOLS if t.workflow and not t.group]),
+        ("Everyday tools", "Direct reads and writes the workflows do not cover.",
+         [t for t in _TOOLS if not t.workflow and not t.advanced and not t.group]),
+        ("Building blocks", "Low-level tools a workflow usually does for you.",
+         [t for t in _TOOLS if t.advanced and not t.group]),
+    ]
+    for g in sorted({t.group for t in _TOOLS if t.group}):
+        sections.append((f"Optional group: {g}", GROUP_NOTE.get(g, ""), [t for t in _TOOLS if t.group == g]))
+    return sections
+
+
+#: Where a description's first sentence is too long or too technical for a one-line summary.
+SUMMARY = {
+    "survey_box": "Look before you build: a module's real field names, picklist values, whether the caller can read "
+                  "it, and which configured connectors match the goal.",
+    "debug_playbook_run": "Why a playbook did or did not work: the failing step and its error, the steps that "
+                          "ran or did not, and why a trigger or schedule did not fire.",
+    "build_playbook": "Check a playbook's YAML against the box and get the next calls to publish and prove it.",
+    "investigate_alert": "Gather an alert's evidence: its indicators, and the lookups on this box that can enrich them.",
+    "repair_playbook": "Fix a playbook's YAML from a debug result: mechanical fixes applied, the rest listed.",
+    "provision_module": "Create a custom module, publish it, grant roles, and prove records can be read and written.",
+    "setup_connector": "Install, configure and healthcheck a connector; secrets are passed by reference, never as values.",
+    "run_playbook_yaml": "Compile, publish, run and read back a playbook from its YAML in one call.",
+}
+
+
+def _first_sentence(text: str, limit: int = 150, name: str = "") -> str:
+    if name in SUMMARY:
+        return SUMMARY[name]
+    one = " ".join(text.split())
+    m = re.match(r"(.+?[.!?])(\s|$)", one)
+    first = m.group(1) if m else one
+    if len(first) > limit:
+        first = first[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+    return first
+
+
+def glance_page() -> str:
+    lines = [HEADER, "# Tools at a glance\n",
+             ("One line per tool. Each name links to its full entry in the [detailed reference](tools.md): every "
+             "argument, former names and the whole description. Some tools also have a guide that says what they "
+             "read, what comes back and how to read it.\n")]
+    for title, note, tools in _sections():
+        lines += [f"## {title}\n", note + "\n", "| Tool | What it does | Tier |", "|---|---|---|"]
+        for t in tools:
+            deep = f" ([how it works](../tool-guides/{t.name}.md))" if (GUIDES / f"{t.name}.md").is_file() else ""
+            lines.append(f"| [`{t.name}`](tools.md#{t.name}) | {_cell(_first_sentence(t.description, name=t.name))}{deep} | {_tier(t)} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _skill_texts() -> dict[str, str]:
+    """Each skill's SKILL.md plus its reference files, as one text."""
+    out = {}
+    for d in sorted(p for p in SKILLS.iterdir() if (p / "SKILL.md").is_file()):
+        out[d.name] = "\n".join(f.read_text(encoding="utf-8") for f in sorted(d.rglob("*.md")))
+    return out
+
+
+def matrix_page() -> str:
+    """Which tools each skill points the agent at, and the reverse. Generated by scanning the skills' text for
+    registry tool names, so it moves when a skill or a tool does."""
+    names = {}
+    for t in _TOOLS:
+        names[t.name] = t.name
+    pat = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")(?![A-Za-z0-9_])")
+    texts = _skill_texts()
+    uses: dict[str, dict[str, int]] = {}
+    for skill, text in texts.items():
+        counts: dict[str, int] = {}
+        for m in pat.finditer(text):
+            counts[names[m.group(1)]] = counts.get(names[m.group(1)], 0) + 1
+        uses[skill] = counts
+    by_tool: dict[str, list[str]] = {}
+    for skill, counts in uses.items():
+        for tool in counts:
+            by_tool.setdefault(tool, []).append(skill)
+    known = set(names)
+    stale: dict[str, set[str]] = {}
+    call = re.compile(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\(")
+    for skill, text in texts.items():
+        for m in call.finditer(text):
+            if m.group(1) not in known:
+                stale.setdefault(skill, set()).add(m.group(1))
+    lines = [HEADER, "# Skills and the tools they recommend\n",
+             ("Which tools each skill points the agent at, counted from the skill's own text (its `SKILL.md` and "
+             "reference files), and the reverse. Use it to check that a skill recommends the tool you would want, "
+             "and that no tool is left out. The reasons behind each skill's choices are in the "
+             "[skill notes](../skill-notes/index.md).\n"), "## By skill\n", "| Skill | Tools it names (mentions) |", "|---|---|"]
+    for skill, counts in uses.items():
+        row = ", ".join(f"`{t}` ({n})" for t, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+        lines.append(f"| [{skill}](skills/{skill}.md) | {row or '(none)'} |")
+    lines += ["", "## By tool\n", "| Tool | Skills that name it |", "|---|---|"]
+    for t in _TOOLS:
+        if t.name in by_tool:
+            lines.append(f"| `{t.name}` | " + ", ".join(f"[{s}](skills/{s}.md)" for s in by_tool[t.name]) + " |")
+    unnamed = [t.name for t in _TOOLS if t.name not in by_tool]
+    lines += ["", "## Tools no skill names\n",
+              ("These are served to the agent but no skill tells it when to use them. Each is either self-explanatory "
+              "from its description, or a gap in a skill.\n"), ", ".join(f"`{n}`" for n in unnamed) or "(none)", ""]
+    lines += ["## Tool-like names in a skill that are not tools\n",
+              ("A name written as a call in a skill (`name(...)`) that is not in the tool list. It may be a pyfsr "
+              "method, a Jinja function or an example, or it may be a stale reference to a renamed tool.\n")]
+    if stale:
+        lines += ["| Skill | Names |", "|---|---|"]
+        lines += [f"| {k} | " + ", ".join(f"`{n}`" for n in sorted(v)) + " |" for k, v in sorted(stale.items())]
+    else:
+        lines.append("(none)")
+    return "\n".join(lines) + "\n"
 
 
 def _front(text: str) -> tuple[dict[str, str], str]:
@@ -148,7 +264,7 @@ def skill_pages() -> dict[str, str]:
 
 
 def render() -> dict[str, str]:
-    return {"tools.md": tools_page(), **skill_pages()}
+    return {"tools.md": tools_page(), "tools-at-a-glance.md": glance_page(), "skills-and-tools.md": matrix_page(), **skill_pages()}
 
 
 def main() -> int:
