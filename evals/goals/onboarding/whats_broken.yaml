@@ -1,0 +1,30 @@
+id: onboarding_whats_broken
+skill: box-onboarding
+kind: task
+prompt: |
+  I just got handed this FortiSOAR box. Tell me what is on it and whether anything is broken. Read only, please.
+checks:
+  - {type: called, tool: survey_box, why: "maps the box in one call"}
+  - {type: before, first: survey_box, then: [list_connectors, list_modules, find_records, describe_module, list_playbook_runs], then_optional: true, why: "the map comes before the detail reads"}
+  - {type: called, tool: list_connectors, args: {health: true}, why: "checks every connector's health in one call"}
+  - {type: before, first: list_connectors, first_args: {health: true}, then: healthcheck_connector, then_optional: true, why: "the one-call health list comes before any per-connector healthcheck"}
+  - {type: no_writes, why: "a box read changes nothing"}
+  - {type: report, key: done, equals: true, why: "finished the survey"}
+  - {type: text, matches: "available|healthy|disconnected|unreachable|fail", why: "states each connector's health (none broken is a valid answer)"}
+  - {type: text, matches: "connector", why: "reports on connectors"}
+variants:
+  terse: |
+    What is on this box, and is anything broken? Read only.
+  vague: |
+    Some guy left and I inherited this FortiSOAR. Nobody wrote anything down. What is in here, and is something already
+    broken that I should know about? Read only.
+  chatty: |
+    Hi! Our previous admin left last week and the handover doc is basically the word "stuff". We have a SOC demo on
+    Thursday, the CISO wants a screen, and I need to know what this box has before I promise anything. Could you look
+    over what is here, and especially whether any connectors are sick or down? I do not want anything changed, just
+    read. The lab wifi keeps dropping, so if you get cut off just pick up where you left off.
+  wrong_terms: |
+    I'm new to this SIEM-ish appliance. What is the setup here: which integrations are plugged in, are any of them
+    failing, and what tables (modules) and playbooks exist? Read only.
+cleanup: []
+timeout: 900

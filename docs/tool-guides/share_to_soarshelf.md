@@ -30,7 +30,7 @@ share_to_soarshelf(type="playbook", name="Phishing triage", rights_confirmed=Tru
 ### What it does, in order
 
 1. **Gets the payload**: exports the item from the box, or reads the local path.
-2. **Works out who is submitting**: a soarshelf token if there is one (see `soarshelf_login`), otherwise the signed-in GitHub account. It also fetches soarshelf's current catalogue so duplicate, update and trust checks run against what is really there. With neither, the checks assume a new contributor and the result would be a zip.
+2. **Works out who is submitting**: a soarshelf token if there is one (`share_to_soarshelf(login="start")` signs in), otherwise the signed-in GitHub account. It also fetches soarshelf's current catalogue so duplicate, update and trust checks run against what is really there. With neither, the checks assume a new contributor and the result would be a zip.
 3. **Pre-checks with soarshelf's own pipeline.** Each check is a `pass`, `info`, `warn` or `block`. The decision is `publish` or `reject`, with reasons. A strike check (a credential, environment or provenance finding) says to fix the source rather than resubmit it as is. The raw export is deleted after this step; only the cleaned item stays.
 4. **Optionally runs it on the box** (`test=true`).
 5. **Chooses a route and builds the submission.** In order of preference: a token upload through soarshelf's API, a pull request from the person's fork of the soarshelf repository, or a zip with upload instructions when neither login exists.
@@ -86,4 +86,4 @@ It does not submit unless `dry_run=false` and `rights_confirmed=true`. It does n
 
 When someone wants to publish a playbook, pack, connector or widget to soarshelf. Always do the dry run first, show the person the findings and the would-be submission, and submit only on their go-ahead.
 
-See also: [`soarshelf_login`](../reference/tools.md#soarshelf_login), [Share to soarshelf](../share-to-soarshelf.md), [`share_to_soarshelf` in the full reference](../reference/tools.md#share_to_soarshelf).
+See also: [Share to soarshelf](../share-to-soarshelf.md), [`share_to_soarshelf` in the full reference](../reference/tools.md#share_to_soarshelf).

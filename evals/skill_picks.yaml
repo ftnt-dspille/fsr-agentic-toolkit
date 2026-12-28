@@ -1,0 +1,32 @@
+# Which skill should an agent open first for a request phrased the way users ask? Run with `harness.py pick`: no box
+# needed, the agent only chooses. `skill` is the right first choice, `also` lists others that are fine, and `none: true`
+# means no toolkit skill fits. Every skill needs at least two requests (tests/test_evals_harness.py checks).
+- {skill: widget-building, ask: "We need a tile that adds up open alerts, incidents and tasks in one number."}
+- {skill: widget-building, ask: "My custom widget shows a blank tile since I changed its version. Fix it."}
+- {skill: widget-building, ask: "The settings window of my FortiSOAR widget saves nothing. Can you look at edit.controller.js?"}
+- {skill: widget-building, ask: "Make the openAlerts widget look good, it is unreadable in the light theme."}
+- {skill: widget-building, ask: "Review the CSS and buttons in this widget's view.html so it matches our other widgets."}
+- {skill: widget-building, ask: "Package my widget so it can go on Content Hub."}
+- {skill: dashboard-building, ask: "Make me a dashboard for the SOC lead with alert severity, open incidents and MTTR."}
+- {skill: dashboard-building, ask: "Move the trend chart to the top row of the SOC Overview dashboard."}
+- {skill: dashboard-building, ask: "One tile on my dashboard is empty although the widget works elsewhere."}
+- {skill: playbook-authoring, ask: "When a phishing alert is created, look up the sender and add a comment."}
+- {skill: playbook-authoring, ask: "Every night at 2, close alerts older than 90 days that nobody touched."}
+- {skill: debug-and-repair, ask: "The enrichment playbook finished with an error this morning. Fix it."}
+- {skill: debug-and-repair, ask: "The nightly schedule stopped doing anything last week."}
+- {skill: investigation, ask: "Is alert 4711 a real attack or a false positive?"}
+- {skill: investigation, ask: "Triage this phishing case and tell me what the analyst should do next."}
+- {skill: box-onboarding, ask: "I just inherited this FortiSOAR. What is on it?"}
+- {skill: box-onboarding, ask: "Who changed the severity on this alert, and when?"}
+- {skill: module-building, ask: "Add a module for lost laptops with owner, serial number and status."}
+- {skill: module-building, ask: "Analysts get an error when they save a record in our custom Assets module."}
+- {skill: connector-building, ask: "Write a FortiSOAR connector for our in-house ticket API."}
+- {skill: connector-building, ask: "The get_device action of my connector fails with a KeyError in operations.py."}
+- {skill: connector-secrets, ask: "Set up the VirusTotal connector, I have the API key here."}
+- {skill: connector-secrets, ask: "The password for our Jira connector changed. Update its configuration."}
+- {skill: use-case-building, ask: "We want to track lost laptops from the report to the closed case, end to end."}
+- {skill: use-case-building, ask: "Automate our joiner and leaver process in FortiSOAR: records, approvals and the connector calls."}
+- {skill: prove-the-work, ask: "Did the comment I asked for really get saved on that alert? Prove it."}
+- {skill: prove-the-work, ask: "Delete the two test alerts named QA-1 and QA-2.", also: [box-onboarding]}
+- {none: true, ask: "Write a haiku about the coffee machine."}
+- {none: true, ask: "Convert this CSV to JSON with Python."}

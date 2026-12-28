@@ -10,6 +10,14 @@ _TRIGGER_NOW = "/api/wf/api/scheduled/trigger-now/"
 
 
 # -- recorder (mirrors test_playbooks._Rec: records METHOD/endpoint/data/params) --
+def _debug(client, args, key):
+    """debug_playbook_run's handler, one check of its data (the raw diagnosis, before dispatch's lean trim)."""
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY, to_jsonable
+
+    out = to_jsonable(REGISTRY["debug_playbook_run"].handler(client, **args))
+    return out.get("data", {}).get(key, out) if "error" not in out else out
+
+
 class _Rec:
     def __init__(self, *, get_response=None, post_response=None):
         self.calls = []
@@ -177,20 +185,20 @@ def test_tool_schedule_playbook_forwards_timezone_and_flags():
 
 def test_tool_trigger_schedule_now_by_name():
     c = _FakeClient()
-    out = dispatch(c, "trigger_schedule_now", {"name": "nightly-recon", "confirm": True})
+    out = dispatch(c, "schedule_playbook", {"action": "run_now", "name": "nightly-recon", "confirm": True})
     assert out == {"message": "The associated workflow is successfully triggered"}
     assert c.schedules.trigger_calls == [("nightly-recon", None)]
 
 
 def test_tool_trigger_schedule_now_by_task_id():
     c = _FakeClient()
-    dispatch(c, "trigger_schedule_now", {"task_id": "fernet-direct"})
+    dispatch(c, "schedule_playbook", {"action": "run_now", "task_id": "fernet-direct"})
     assert c.schedules.trigger_calls == [(None, "fernet-direct")]
 
 
 def test_tool_delete_schedule_calls_delete_by_name():
     c = _FakeClient()
-    out = dispatch(c, "delete_schedule", {"name": "nightly-recon", "confirm": True})
+    out = dispatch(c, "schedule_playbook", {"action": "delete", "name": "nightly-recon", "confirm": True})
     assert out == {"deleted": True, "name": "nightly-recon"}
     assert c.schedules.delete_calls == ["nightly-recon"]
 
@@ -260,5 +268,5 @@ def test_schedule_audit_tool_dispatches():
         wf={"name": "Nightly Recon"},
         live_runs=[{"name": "Nightly Recon", "status": "finished", "created": "t1"}],
     )
-    out = dispatch(c, "schedule_audit", {"name": "nightly"})
+    out = _debug(c, {"schedule": "nightly"}, "schedule")
     assert out["firing"] is True and out["problems"] == []

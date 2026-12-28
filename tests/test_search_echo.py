@@ -59,7 +59,7 @@ def _echoed(out) -> bool:
 
 
 def test_search_miss_output_does_not_echo_the_term():
-    out = tools.dispatch(_Client(), "search_records", {"module": "agentlab_assets", "term": TERM})
+    out = tools.dispatch(_Client(), "find_records", {"module": "agentlab_assets", "text": TERM})
     assert out["total"] == 0 and out["match_count"] == 0
     assert not _echoed(out)
     assert out["search"]["strategy"] == "index+field_match"
@@ -68,14 +68,14 @@ def test_search_miss_output_does_not_echo_the_term():
 
 def test_search_hit_output_does_not_echo_the_term():
     rec = {"@id": "/api/3/agentlab_assets/u1", "uuid": "u1", "name": "web-01"}
-    out = tools.dispatch(_Client(hits=[rec]), "search_records", {"module": "agentlab_assets", "term": "web"})
+    out = tools.dispatch(_Client(hits=[rec]), "find_records", {"module": "agentlab_assets", "text": "web"})
     assert out["total"] == 1 and out["match_count"] == 1
     assert out["search"] == {"strategy": "index+field_match", "index_total": 0,
                              "field_match": {"searched_fields": ["name"], "total": 1}}
 
 
 def test_search_with_no_text_fields_says_skipped_and_does_not_echo():
-    out = tools.dispatch(_Client(fields=[]), "search_records", {"module": "agentlab_assets", "term": TERM})
+    out = tools.dispatch(_Client(fields=[]), "find_records", {"module": "agentlab_assets", "text": TERM})
     assert out["match_count"] == 0
     assert "skipped" in out["search"]["field_match"]
     assert not _echoed(out)

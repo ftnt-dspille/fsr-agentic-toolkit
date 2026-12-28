@@ -2,6 +2,12 @@
 
 Read the section that matches what you are writing. `SKILL.md` in this folder is the workflow.
 
+## Contents
+
+- The compiler fixes these for you
+- Traps that compile clean and fail on the box
+- Traps the blind evals found
+
 ## The compiler fixes these for you
 
 `compile_playbook_yaml` rewrites these slips in place and warns, so the playbook runs as meant. Fix the

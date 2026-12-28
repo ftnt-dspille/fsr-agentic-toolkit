@@ -21,7 +21,7 @@ Example::
     client = FortiSOAR("soar.example.com", token=api_key)
     tools = to_anthropic_tools()                       # feed to Claude
     # ... model decides to call a tool ...
-    result = dispatch(client, "search_records",
+    result = dispatch(client, "find_records",
                       {"module": "alerts", "summary": True, "limit": 10})
 
 Every result is JSON-safe and every failure is returned as a structured
@@ -31,6 +31,8 @@ message and self-correct.
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import difflib
 import json
 import logging
@@ -49,17 +51,19 @@ from pyfsr.exceptions import (
     ConnectorConfigNotFoundError,
     FortiSOARException,
     PicklistResolutionError,
+    ResourceNotFoundError,
     UnsupportedAuthOperationError,
 )
 from pyfsr.exceptions import PermissionError as FortiSOARPermissionError
 from pyfsr.projection import project, to_jsonable
 from pyfsr.schema import OwnershipNotSupported
+from pyfsr.utils.validation import is_uuid
 
 # --------------------------------------------------------------------------- spec
 from ..filters import typed_body
 from ..spec import ToolSpec, _obj
-from ..spec import legacy_map as _legacy
 from .archetypes import map_use_case
+from .lanes import INDEPENDENT_TOOLS, bind, login_key, same_box
 
 # Reusable schema fragments -------------------------------------------------
 
@@ -113,7 +117,15 @@ _ENTITY_UUID = {
 
 def _h_delete_playbook_collection(client, *, collection: str, hard: bool = False) -> Any:
     """Delete one playbook collection by exact name or uuid, with every playbook in it."""
-    rows = [c for c in client.workflow_collections.list() if collection in (c.name, c.uuid)]
+    # By name: a server-side name filter (the unfiltered list is ~1s on a box with ~90
+    # collections), re-checked for an exact name. By uuid: one direct read.
+    if is_uuid(collection):
+        try:
+            rows = [client.workflow_collections.get(collection, relationships=False)]
+        except ResourceNotFoundError:
+            rows = []
+    else:
+        rows = [c for c in client.workflow_collections.list(name=collection) if c.name == collection]
     if not rows:
         raise ValueError(f"no playbook collection named {collection!r}")
     if len(rows) > 1:
@@ -280,7 +292,7 @@ def _h_describe_module(client, *, module: str, match=None, required_only=False, 
     _drop_live_read_caches(client)
     modules_api = getattr(client, "modules", None)
     out = to_jsonable(
-        modules_api.describe(module, refresh=True, with_values=True)
+        modules_api.describe(module, refresh=False, with_values=True)
         if modules_api is not None
         else client.describe_module(module)
     )
@@ -576,6 +588,10 @@ def _h_find_records_raw(
     if filters is not None and where:
         raise ValueError("give either where (the terse predicate) or filters (the JSON form), not both")
     where = _word_operators(where)
+    # count_only with group_by means "the counts per value", which is what group_by returns: counting first
+    # dropped the groups and answered only the total (8 of 110 blind eval runs hit it).
+    if count_only and (group_by or duplicates_only):
+        count_only = False
     if count_only:
         if filters is not None:
             # Counting used to drop `filters` and report the whole module's total.
@@ -641,6 +657,8 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
     knows the Hydra schema. Empty ``where`` lists the module.
     """
     where = _word_operators(where)
+    if isinstance(sort, str):
+        sort = _sign_sort(sort)
     body = client.records(module).where_body(where, sort=sort if isinstance(sort, str) else None)
     if isinstance(sort, list):  # the filter form's sort clauses, [{field, direction}]
         body["sort"] = sort
@@ -656,7 +674,32 @@ def _terse_find(client, *, module, where="", sort=None, limit=30, fields=None, s
     out = to_jsonable(project(client.records(module).query(body), fields=fields, summary=summary))
     if not offset and isinstance(out, dict) and not out.get("total"):
         out = _zero_with_note(out, body, module)
-    return _skip(out, offset) if offset else out
+    if offset:
+        out = _skip(out, offset)
+        if isinstance(out, dict):
+            key = _single_list_key(out)
+            total = out.get("total")
+            if key is not None and isinstance(total, int):
+                # The box paged from 0 (offset+limit rows), so its page/has_next describe that page, not this one.
+                out.pop("page", None)
+                out["has_next"] = offset + len(out[key]) < total
+    return out
+
+
+def _sign_sort(sort: str) -> str | list[dict[str, str]]:
+    """``-createDate`` / ``+name`` as sort clauses: the box takes a leading sign as part of the field name and
+    answers 500. Plain ``field`` / ``field desc`` go to pyfsr's own lowering unchanged."""
+    parts = [p.strip() for p in sort.split(",") if p.strip()]
+    if not any(p[0] in "+-" for p in parts):
+        return sort
+    out = []
+    for p in parts:
+        if p[0] in "+-":
+            out.append({"field": p[1:].strip(), "direction": "DESC" if p[0] == "-" else "ASC"})
+        else:
+            f, _, d = p.partition(" ")
+            out.append({"field": f, "direction": "DESC" if d.strip().lower() == "desc" else "ASC"})
+    return out
 
 
 def _dotted_fields(filters) -> list[str]:
@@ -1040,17 +1083,164 @@ def _h_list_comments(client, *, module, ref, limit=30) -> Any:
     return {"module": module, "ref": ref, "comments": out, "count": len(out)}
 
 
-def _drop_live_read_caches(client) -> None:
-    """pyfsr keeps picklist and module reads in-process for the client's lifetime. A long-lived client (the MCP
-    server) would keep answering with the values from before an edit made elsewhere (a value deleted in the UI
-    still listed, a new one missing), so a read of the box's picklists or module fields drops those caches first.
+#: How long the in-process picklist and installed-connector caches answer reads before a read tool clears them
+#: (seconds; ``FSR_MCP_READ_TTL``, 0 = clear on every read, the old behaviour). Module schemas are not on a
+#: timer: they change only when the box publishes, so they are kept until its last publish time moves
+#: (:data:`_PUBLISH_CHECK_SECONDS`). A toolkit write that changes modules, picklists or connectors clears all
+#: of them at once, so only a change made outside the toolkit can be served stale, and only for the TTL.
+_READ_TTL_DEFAULT = 600.0
+_PUBLISH_CHECK_SECONDS = 30.0
+_cleared_at: dict[str, float] = {}
+_publish_seen: dict[str, tuple[float, Any]] = {}  # box -> (when checked, last_publish_time)
+
+
+def _read_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("FSR_MCP_READ_TTL", _READ_TTL_DEFAULT)))
+    except ValueError:
+        return _READ_TTL_DEFAULT
+
+
+def _cache_key(client) -> str:
+    """Per login, not per box: two people on one box may see different things."""
+    return login_key(client)
+
+
+def _clear(api) -> None:
+    clear = getattr(api, "clear_cache", None)
+    if callable(clear):
+        clear()
+
+
+def _published_since(client, key: str, now: float) -> bool:
+    """True when the box published since the module cache was filled (one ~0.15s read, at most every 30s).
+    A box whose publish time cannot be read counts as changed only when the read TTL ran out."""
+    seen = _publish_seen.get(key)
+    if seen is not None and now - seen[0] < _PUBLISH_CHECK_SECONDS:
+        return False
+    reader = getattr(getattr(client, "modules_admin", None), "_last_publish_time", None)
+    try:
+        current = reader() if callable(reader) else None
+    except Exception:  # noqa: BLE001 -- an unreadable publish time falls back to the TTL
+        current = None
+    _publish_seen[key] = (now, current if current is not None else (seen[1] if seen else None))
+    if current is None:
+        return False
+    return seen is not None and seen[1] is not None and current != seen[1]
+
+
+def _drop_live_read_caches(client, *, force: bool = False) -> None:
+    """pyfsr keeps picklist, module and connector reads in-process for the client's lifetime. A long-lived client
+    (the MCP server) would keep answering with values from before an edit made elsewhere, so a read clears:
+
+    - module schemas when the box has published since they were read (a schema changes only on publish);
+    - picklists and the installed-connector listing once older than the read TTL (:func:`_read_ttl`).
+
+    Clearing everything on every read made each describe_module or picklists call re-read the box (2.4-3.9s on
+    an 8.0.1 box). ``force`` clears all of them now: connector execution forces it, since a configuration
+    removed or re-made since (a re-run's setup) left calls going to an id the box no longer has (INTEGRATION-12).
     """
-    # connectors: the configured-connector listing names each configuration's id and which one is the default; a
-    # configuration removed or re-made since (a re-run's setup) left calls going to an id the box no longer has (INTEGRATION-12).
-    for api in (getattr(client, "picklists", None), getattr(client, "modules", None), getattr(client, "connectors", None)):
-        clear = getattr(api, "clear_cache", None)
-        if callable(clear):
-            clear()
+    key, now = _cache_key(client), time.monotonic()
+    last = _cleared_at.get(key)
+    expired = force or last is None or now - last >= _read_ttl()
+    if expired or _published_since(client, key, now):
+        _clear(getattr(client, "modules", None))
+    if expired:
+        _clear(getattr(client, "picklists", None))
+        _clear(getattr(client, "connectors", None))
+        _cleared_at[key] = now
+
+
+def _read_cache_age(client) -> float | None:
+    """Seconds since the read caches were last cleared, or None before the first clear."""
+    last = _cleared_at.get(_cache_key(client))
+    return None if last is None else round(time.monotonic() - last, 1)
+
+
+#: Connector health answers kept for this long (seconds; ``FSR_MCP_HEALTH_TTL``). A healthcheck reaches the
+#: connector's server (FortiSASE took 6s on an 8.0.1 box), and a connector that was reachable rarely stops
+#: being so except on a network fault, so the answer is kept an hour. A failed connector call drops its entry
+#: (:func:`forget_health`), and healthcheck_connector itself always checks live and refreshes it.
+_HEALTH_TTL_DEFAULT = 3600.0
+_health: dict[tuple[str, str, str], tuple[float, Any]] = {}
+
+
+def cached_healthcheck(client, name: str, config: str | None = None, *, live: bool = False) -> Any:
+    """``client.connectors.healthcheck(name, config)``, answered from the health cache while it is fresh."""
+    try:
+        ttl = float(os.environ.get("FSR_MCP_HEALTH_TTL", _HEALTH_TTL_DEFAULT))
+    except ValueError:
+        ttl = _HEALTH_TTL_DEFAULT
+    key = (_cache_key(client), name, config or "")
+    hit = _health.get(key)
+    if not live and hit is not None and time.monotonic() - hit[0] < ttl:
+        return hit[1]
+    res = client.connectors.healthcheck(name, config=config) if config else client.connectors.healthcheck(name)
+    _health[key] = (time.monotonic(), res)
+    return res
+
+
+#: A connector version's operation list, kept for the process: it changes only when another version is
+#: installed (a new version is a new key). Keyed by box, name and version.
+_ops: dict[tuple[str, str, str], list[Any]] = {}
+
+
+def cached_operations(client, name: str, version: str | None = None) -> list[Any]:
+    """``client.connectors.operations(name)``, kept per installed version."""
+    key = (_cache_key(client), name, str(version or ""))
+    if version and key in _ops:
+        return _ops[key]
+    ops = list(client.connectors.operations(name) or [])
+    if version:
+        _ops[key] = ops
+    return ops
+
+
+def configured_connectors(client) -> list[Any]:
+    """The active connectors the configured listing returns, one row per connector (a connector with two
+    configurations is listed once). Connectors that need no configuration (cyops_utilities, whois-rdap) are kept."""
+    rows, seen = [], set()
+    for c in client.connectors.list_configured(refresh=True):
+        if c.name and c.name not in seen and getattr(c, "active", True) is not False:
+            seen.add(c.name)
+            rows.append(c)
+    return rows
+
+
+def forget_health(client, name: str) -> None:
+    """Drop every cached health answer for ``name`` (its call just failed: check it live next time)."""
+    base = _cache_key(client)
+    for k in [k for k in list(_health) if k[0] == base and k[1] == name]:
+        _health.pop(k, None)
+
+
+def warm_read_caches(client, modules: list[str] | None = None) -> None:
+    """Fill the read caches the next tools use: module schemas with picklist values, the configured-connector
+    listing and every configured connector's health (checked in parallel). Called on a background thread by
+    survey_box; each read is best effort."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    _drop_live_read_caches(client, force=True)
+    for m in modules or ["alerts"]:
+        try:
+            client.modules.describe(m, with_values=True)
+        except Exception:  # noqa: BLE001,S112 -- a module that cannot be read is read live later
+            continue
+    try:
+        rows = configured_connectors(client)
+    except Exception:  # noqa: BLE001 -- no listing, no operations or health to warm
+        return
+    with ThreadPoolExecutor(max_workers=6, thread_name_prefix="warm-connectors") as ex:
+        for c in rows:
+            ex.submit(lambda c=c: cached_operations(client, c.name, c.version))
+            ex.submit(lambda c=c: cached_healthcheck(client, c.name, live=True))
+
+
+def _expire_read_caches(client) -> None:
+    """The next read tool clears the caches (a toolkit write changed what they hold)."""
+    for seen in (_cleared_at, _publish_seen):
+        for key in [k for k in list(seen) if same_box(k, client)]:  # every login's: the box changed for all of them
+            seen.pop(key, None)
 
 
 def _h_list_picklists(client) -> Any:
@@ -1137,7 +1327,7 @@ def _config_rows(client, connector: str, *, include_agents: bool = True) -> list
     return sorted(rows, key=lambda r: (r["where"] != "hub", str(r["name"])))
 
 
-def _h_list_connectors(client, *, match=None, limit=None, configs=False, include_agents=True) -> Any:
+def _h_list_connectors(client, *, match=None, limit=None, configs=False, include_agents=True, health=False) -> Any:
     """List configured connectors as one compact line each.
 
     The full ``InstalledConnector`` is ~10 KB apiece (93% base64 icons), so a
@@ -1184,7 +1374,28 @@ def _h_list_connectors(client, *, match=None, limit=None, configs=False, include
             result["configurations"] = {
                 r.split(" ")[0]: _config_rows(client, r.split(" ")[0], include_agents=include_agents) for r in rows
             }
+    if health:
+        result["health"] = _connector_health(client, [r.split(" ")[0] for r in rows if "config" in r])
     return result
+
+
+def _connector_health(client, names: list[str]) -> dict[str, str]:
+    """Each connector's health status, from the health cache (survey_box warms it) or checked now, in parallel.
+    One serial healthcheck per connector was 31 live calls on an 8.0.1 box; a cached answer costs nothing."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def status(name: str) -> str:
+        try:
+            res = to_jsonable(cached_healthcheck(client, name))
+        except Exception as exc:  # noqa: BLE001 -- the failure is the answer for this connector
+            return f"error: {str(exc)[:400]}"
+        if isinstance(res, dict):
+            msg = res.get("message")
+            return str(res.get("status") or "unknown") + (f" ({str(msg)[:400]})" if msg and res.get("status") != "Available" else "")
+        return str(res)
+
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(names))), thread_name_prefix="health") as ex:
+        return dict(zip(names, ex.map(status, names), strict=True))
 
 
 def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]:
@@ -1230,7 +1441,7 @@ def _read_probe(client, connector: str, config_id: str | None) -> dict[str, Any]
         }
     operation = min(ready)
     try:
-        _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+        _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
         res = client.connectors.execute(connector, operation, params={}, config=config_id)
     except Exception as e:  # noqa: BLE001 -- the failure IS the answer: an unreachable server
         return {"performed": True, "operation": operation, "reachable": False, "error": str(e)[:500]}
@@ -1267,7 +1478,7 @@ def _h_healthcheck_connector(client, *, connector, config=None) -> Any:
 
     # A config NAME must exist before the check: an unknown name used to fall through to the default config.
     config_id = resolve_config_name(client, connector, config) if config else None
-    out = to_jsonable(client.connectors.healthcheck(connector, config=config_id))
+    out = to_jsonable(cached_healthcheck(client, connector, config_id, live=True))
     # The server's reply can leave config_id null; say which configuration was checked so the agent can confirm it.
     if not isinstance(out, dict):
         return out
@@ -1337,7 +1548,7 @@ def _h_run_connector_operation(client, *, connector, operation, params=None, con
     # A required input left out reaches the box as "Invalid params" with no name; name it here instead.
     _refuse_missing_required(meta, connector, operation, params)
     # ExecuteResult is a model, not a dict: keep the registry's JSON-safe promise.
-    _drop_live_read_caches(client)  # a configuration made or removed since the last call must not resolve to a stale id
+    _drop_live_read_caches(client, force=True)  # a configuration made or removed since the last call must not resolve to a stale id
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
     _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
@@ -1366,7 +1577,11 @@ def _execute_connector(client, connector, operation, *, params=None, config=None
     ``agent`` is passed only when given: a client without that keyword keeps the hub call it always made.
     """
     kwargs = {"agent": agent} if agent else {}
-    result = client.connectors.execute(connector, operation, params=params or {}, config=config, **kwargs)
+    try:
+        result = client.connectors.execute(connector, operation, params=params or {}, config=config, **kwargs)
+    except Exception:
+        forget_health(client, connector)  # it failed: the next investigation checks it live
+        raise
     out = to_jsonable(result)
     if isinstance(out, dict) and out.get("via_playbook"):
         removed = bool(out.get("playbook_removed"))
@@ -1471,7 +1686,7 @@ def _h_lookup_connector_operation(client, *, connector, operation, params=None, 
             }
         }
     _refuse_missing_required(meta, connector, operation, params)
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     out = _execute_connector(client, connector, operation, params=params, config=config, agent=agent)
     _keep_sample(connector, operation, meta, params, out)
     return _project_fields(out, fields) if fields else out
@@ -1484,26 +1699,18 @@ _AGENT_CONNECTOR = "connector-fsr-soc-assistant"
 
 
 def _h_list_agent_sessions(client, *, limit=50, connector=_AGENT_CONNECTOR) -> Any:
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     return to_jsonable(client.connectors.execute(connector, "list_sessions", params={"limit": limit}))
 
 
 def _h_get_agent_session(client, *, session_id, limit=200, connector=_AGENT_CONNECTOR) -> Any:
-    _drop_live_read_caches(client)  # never resolve a connector configuration from a stale listing
+    _drop_live_read_caches(client, force=True)  # never resolve a connector configuration from a stale listing
     return to_jsonable(
         client.connectors.execute(connector, "chat_history", params={"session_id": session_id, "limit": limit})
     )
 
 
 _RUN_KEYS = ("pk", "name", "status", "created", "modified", "error_message", "parent_wf", "source")
-
-
-def _latest_run(result: Any) -> Any:
-    """last_playbook_run's answer: the newest run's own dict, or {run: None} when there is none."""
-    if not isinstance(result, dict) or "error" in result:
-        return result
-    rows = result.get("runs") or []
-    return rows[0] if rows else {"run": None}
 
 
 def _playbook_in_collection(client, playbook, playbook_uuid, collection, *, strict=False):
@@ -1540,7 +1747,7 @@ def _run_rows(runs: Any) -> list:
 def _runs_in_collection(client, collection: str, limit: int) -> list:
     """The newest runs of every playbook in one collection (by its display name). A collection that does not
     exist is an error, never an unscoped list: an unscoped list would show other playbooks' runs as this one's."""
-    cols = [c for c in client.workflow_collections.list() if (c.get("name") or "") == collection]
+    cols = [c for c in client.workflow_collections.list(name=collection) if (c.get("name") or "") == collection]
     if not cols:
         raise ValueError(f"no playbook collection named {collection!r}")
     uuids = {str(c.get("uuid")) for c in cols}
@@ -2140,7 +2347,7 @@ def _installed_versions(client, name: str) -> set[str] | None:
     when the listing cannot be read."""
     try:
         client.connectors.clear_cache()
-        return {c.version for c in client.connectors.list_configured(refresh=True) if c.name == name and c.version}
+        return {c.version for c in client.connectors.list_configured(name=name) if c.name == name and c.version}
     except Exception:  # noqa: BLE001 - a failed read-back must not turn a finished install into an error
         return None
 
@@ -2165,11 +2372,38 @@ def _hub_connector_version(client, name: str) -> str:
                      "or pass version")
 
 
+def _agent_hosts() -> dict[str, Any]:
+    """SSH access to automation agents, read server-side so no key or password passes through the model.
+
+    ``FSR_MCP_AGENT_HOSTS`` names a JSON file: ``{"<agent name>": {"host", "user", "port", "key_path", "container"}}``.
+    Optional: an agent holding an older connector version is moved over the tenant API with no SSH (pyfsr 0.38.21);
+    an entry here upgrades that agent in place instead, which also removes the old version's files from the node.
+    """
+    path = os.environ.get("FSR_MCP_AGENT_HOSTS", "").strip()
+    if not path:
+        return {}
+    from pyfsr.api.agent_host import AgentHost
+
+    spec = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    return {
+        agent: AgentHost.ssh(
+            c["host"],
+            user=c.get("user", "root"),
+            port=int(c.get("port", 22)),
+            key_path=c.get("key_path"),
+            container=c.get("container"),
+            insecure_skip_host_key_check=bool(c.get("insecure_skip_host_key_check", False)),
+        )
+        for agent, c in spec.items()
+    }
+
+
 def _h_install_connector(
     client,
     *,
     name=None,
     path=None,
+    agent=None,
     version=None,
     replace=False,
     wait=True,
@@ -2177,6 +2411,15 @@ def _h_install_connector(
     on_existing_version="bump_patch",
 ) -> Any:
     bundle_name, bundle_version = _bundle_identity(path) if path else (None, None)
+    if agent and not path:
+        raise ValueError("agent needs 'path': a Content Hub install goes to the tenant only")
+    routed: dict[str, Any] = {}
+    if path:
+        hosts = _agent_hosts()
+        if agent:
+            routed["agent"] = agent
+        if hosts:
+            routed["agent_host"] = hosts
     before = _installed_versions(client, name or bundle_name) if (name or bundle_name) else None
     if path and Path(path).expanduser().is_dir():
         # A connector SOURCE folder (the one build_connector checks): pyfsr packs it into a
@@ -2189,10 +2432,11 @@ def _h_install_connector(
             wait=wait,
             timeout=timeout,
             on_existing_version=on_existing_version,
+            **routed,
         )
     elif path:
         result = client.connectors.install_from_file(
-            path, replace=replace, wait=wait, timeout=timeout, on_existing_version=on_existing_version
+            path, replace=replace, wait=wait, timeout=timeout, on_existing_version=on_existing_version, **routed
         )
     elif name:
         if not version:
@@ -2458,6 +2702,38 @@ def _grounded_required_fixes(yaml_text: str, client: Any = None) -> list[dict[st
     return [f for f in (v.get("required_fixes") or []) if isinstance(f, dict)]
 
 
+def _h_list_playbooks(client, *, collection: str | None = None, match: str | None = None, limit: int = 100) -> Any:
+    """Playbook collections, or the playbooks in one collection / whose name contains ``match``.
+
+    No arguments lists the collections (one fast read); listing every playbook on a box is ~10s for ~900 rows,
+    so playbooks come back only for a named collection or a name match.
+    """
+    cols = client.workflow_collections.list()
+    by_iri = {f"/api/3/workflow_collections/{c.uuid}": c.name for c in cols}
+    if not collection and not match:
+        rows = sorted(({"name": c.name, "uuid": c.uuid, "description": (c.description or "")[:160]} for c in cols),
+                      key=lambda r: r["name"].lower())
+        return {"collections": rows, "total": len(rows),
+                "next": "list_playbooks(collection=<name>) for its playbooks, or match=<words> to find one by name"}
+    uuid = None
+    if collection:
+        hits = [c for c in cols if collection in (c.name, c.uuid)] or [
+            c for c in cols if collection.lower() in (c.name or "").lower()]
+        if not hits:
+            return {"playbooks": [], "total": 0, "error": f"no collection named {collection!r}",
+                    "collections": sorted(c.name for c in cols)}
+        if len(hits) > 1:
+            return {"playbooks": [], "total": 0, "error": f"{len(hits)} collections match {collection!r}; pass one",
+                    "collections": [{"name": c.name, "uuid": c.uuid} for c in hits]}
+        uuid = hits[0].uuid
+    params = {"name$like": f"%{match}%"} if match else None
+    pbs = client.playbooks.list(collection=uuid, params=params, limit=max(1, int(limit)))
+    rows = [{"name": p.name, "collection": by_iri.get(str(p.collection), p.collection), "is_active": p.isActive,
+             "uuid": p.uuid} for p in pbs]
+    return {"playbooks": rows, "total": len(rows),
+            "next": "get_playbook_yaml(playbook=<name>, collection=<collection>) reads one"}
+
+
 def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None, part: int | None = None) -> Any:
     """A published playbook as editable YAML, by name: the source repair_playbook and publish_playbook take.
 
@@ -2476,7 +2752,8 @@ def _h_get_playbook_yaml(client, *, playbook: str, collection: str | None = None
         if isinstance(iri, str) and iri:
             colls.append(iri.rstrip("/").rsplit("/", 1)[-1])
     if collection:
-        named = [c.uuid for c in client.workflow_collections.list() if getattr(c, "name", None) == collection]
+        named = [c.uuid for c in client.workflow_collections.list(name=collection)
+                 if getattr(c, "name", None) == collection]
         colls = [c for c in colls if c in named] or named[:1]
     if not colls:
         return {
@@ -3000,13 +3277,13 @@ def _h_schedule_audit(client, *, name, run_limit=10, wait_for_fire=False, timeou
     # total_run_count is beat's CRON-fire counter. A run started by trigger_schedule_now is not a cron fire, so
     # the counter stays 0 after finished manual runs. The real run count is the run rows found for the playbook.
     runs = [r for r in (report.get("runs") or []) if isinstance(r, dict)]
-    report["total_run_count_meaning"] = "beat's cron-fire counter; trigger_schedule_now runs are not counted"
+    report["total_run_count_meaning"] = "beat's cron-fire counter; schedule_playbook(action='run_now') runs are not counted"
     report["run_rows_found"] = len(runs)
     report["finished_run_rows_found"] = sum(1 for r in runs if str(r.get("status")).lower() == "finished")
     if not report.get("total_run_count") and runs:
         report["note"] = (report.get("note", "") + " " if report.get("note") else "") + (
             f"{len(runs)} run(s) of this playbook exist since the schedule was last changed, but beat's cron counter "
-            "is 0: they came from a manual run (trigger_schedule_now) or a run before any cron fire"
+            "is 0: they came from a manual run (schedule_playbook action='run_now') or a run before any cron fire"
         )
     return report
 
@@ -3248,6 +3525,7 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
         }
         return _paged(out, body, part)
     want = topic.strip().strip("`").lower()
+    asked = want
     alias = (
         _TOPIC_ALIASES.get(want)
         or _TOPIC_ALIASES.get(want.replace("-", " ").replace("_", " "))
@@ -3269,10 +3547,14 @@ def _h_playbook_yaml_reference(client, *, topic="", part=1, topics=None) -> Any:
     try:
         from fsr_playbooks.mcp_server.tools_discovery import _SHORT_TO_CANONICAL, get_step_type
 
-        if want in _SHORT_TO_CANONICAL:
-            step = get_step_type(want)
+        if asked in _SHORT_TO_CANONICAL or want in _SHORT_TO_CANONICAL:
+            step = get_step_type(asked if asked in _SHORT_TO_CANONICAL else want)
             if isinstance(step, dict) and step.get("friendly_form"):
                 out["friendly_form"] = step["friendly_form"]
+            if hit is None and isinstance(step, dict) and (step.get("reference") or step.get("markdown")):
+                # A step type with no heading of its own (set_variable): answer with its reference, not an error.
+                out["heading"] = f"step type: {asked}"
+                _paged(out, step.get("reference") or step["markdown"], part)
     except ImportError:
         pass
     if "reference" not in out and "friendly_form" not in out:
@@ -3343,7 +3625,7 @@ def _h_find_recipe(client, *, query="", kind="", limit=3, part=1) -> Any:
             r.pop("yaml_template", None)
     if recipes:
         res["hint"] = (
-            "Each entry is a summary. Call find_recipe(query=\"<name>\", limit=1) to get "
+            "Each entry is a summary. Call playbook_yaml_reference(recipe=\"<name>\") to get "
             "that recipe's full yaml_template to copy."
         )
     return res
@@ -3353,17 +3635,33 @@ def _h_find_recipe(client, *, query="", kind="", limit=3, part=1) -> Any:
 
 
 # -- merged verbs -------------------------------------------------------------
-# One tool per job. A former tool's name is kept as an alias on the merged one, and its arguments are
-# mapped by ToolSpec.legacy_args: _legacy renames keys, sets the argument that selects the merged mode, and
-# fills defaults the former tool had (only when the caller left them out).
+# One tool per job: each mode is an argument of the one tool.
 def _h_picklists(client, *, name=None, value=None, module=None, field=None) -> Any:
     """No name: the picklist names. name: that picklist's values. name + value (or module + field to find the
     picklist from a field): the IRI the friendly value resolves to."""
     if value is not None:
         return _h_resolve_picklist(client, value=value, picklist=name, module=module, field=field)
+    if not name and module and field:
+        # module + field with no value: the values of that field's picklist. It used to fall through to the list of
+        # every picklist name (4 of 110 blind eval runs asked this way and got the catalogue).
+        name = _field_picklist_name(client, module, field)
+        if not name:
+            raise ValueError(f"{module}.{field} is not a picklist field; describe_module(module={module!r}, "
+                             f"match={field!r}) shows its type")
     if name:
         return _h_get_picklist_values(client, name=name)
     return _h_list_picklists(client)
+
+
+def _field_picklist_name(client, module: str, field: str) -> str | None:
+    """The picklist a module field draws from, matched on the field's API name or its title (case-insensitive)."""
+    _drop_live_read_caches(client)
+    described = to_jsonable(client.modules.describe(module, with_values=False))
+    want = str(field).strip().lower()
+    for f in (described or {}).get("fields") or []:
+        if isinstance(f, dict) and want in (str(f.get("name") or "").lower(), str(f.get("title") or "").lower()):
+            return f.get("picklist_name")
+    return None
 
 
 def _record_uuid(ref: str) -> str:
@@ -3425,7 +3723,8 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "List the box's roles (name, description). Use before granting a module to roles: grant only roles that "
         "exist, and ask when the one the user named does not. match= filters by name; module= adds each role's "
         "rights (create/read/update/delete) on that module.",
-        _obj({"match": {"type": "string"}, "module": {"type": "string"}}),
+        _obj({"match": {"type": "string", "description": "Keep roles whose name contains this text."},
+              "module": {"type": "string", "description": "Add each role's rights on this module, e.g. alerts."}}),
         _h_list_roles,
     ),
     ToolSpec(
@@ -3549,12 +3848,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             ["module"],
         ),
         _h_find_records,
-        aliases=("query_records", "count_records", "count_by", "find_duplicates"),
-        legacy_args={
-            "count_records": _legacy(count_only=True),
-            "count_by": _legacy({"field": "group_by"}),
-            "find_duplicates": _legacy({"key": "group_by"}, defaults={"limit": 50}, duplicates_only=True),
-        },
     ),
     ToolSpec(
         "bulk_update_records",
@@ -3802,6 +4095,9 @@ _TOOLS: tuple[ToolSpec, ...] = (
                             "verify_ssl). Each row says where it lives: the hub or a remote node. Secrets are never shown."},
                 "include_agents": {"type": "boolean", "description": "With configs=true: also list the configurations "
                                    "bound to remote nodes (default true). false keeps the hub's own only."},
+                "health": {"type": "boolean", "description": "Also each configured connector's health (Available or "
+                           "the failure), checked in parallel and kept for an hour (survey_box warms it). Use this "
+                           "instead of one healthcheck_connector per connector; healthcheck_connector checks one live."},
             }
         ),
         _h_list_connectors,
@@ -3969,7 +4265,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "list_agent_sessions",
         "List recent FortiAI Agentic Assistant chat sessions (session_id, title, entries, "
-        "timestamps), newest first. Use get_agent_session to read a full transcript.",
+        "timestamps), newest first.",
         _obj(
             {
                 "limit": _LIMIT,
@@ -4024,9 +4320,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             }
         ),
         _h_list_playbook_runs,
-        aliases=("last_playbook_run",),
-        legacy_args={"last_playbook_run": _legacy(limit=1)},
-        legacy_results={"last_playbook_run": _latest_run},
     ),
     ToolSpec(
         "get_playbook_run",
@@ -4070,8 +4363,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             }
         ),
         _h_get_playbook_run,
-        aliases=("wait_for_playbook_run",),
-        legacy_args={"wait_for_playbook_run": _legacy(wait=True)},
     ),
     ToolSpec(
         "run_fortiai_investigation",
@@ -4216,7 +4507,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             ["run_pk"],
         ),
         _h_execution_context,
-        aliases=("execution_context",),
     ),
     ToolSpec(
         "upsert_record",
@@ -4251,14 +4541,12 @@ _TOOLS: tuple[ToolSpec, ...] = (
         ),
         _h_upsert_record,
         mutating=True,
-        aliases=("get_or_create_record",),
-        legacy_args={"get_or_create_record": _legacy(on_conflict="keep")},
     ),
     ToolSpec(
         "schedule_playbook",
         "Create a periodic task that runs a playbook on a cron schedule (daily/weekly/etc). "
         "Returns the created schedule with its server-generated id. The playbook fires "
-        "asynchronously on the cron; use trigger_schedule_now to fire it immediately and "
+        "asynchronously on the cron; action='run_now' fires it immediately and "
         "get_playbook_run(wait=true) to track the resulting run. cron is 5-field: "
         "'minute hour day_of_month month_of_year day_of_week' (e.g. '7 2 * * *' = 02:07 daily).",
         _obj(
@@ -4342,7 +4630,6 @@ _TOOLS: tuple[ToolSpec, ...] = (
             ["use_case"],
         ),
         _h_map_use_case,
-        aliases=("map_use_case",),
     ),
     ToolSpec(
         "whoami",
@@ -4422,7 +4709,10 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "install_connector",
         "Install a connector: by name from Content Hub, or by path to a connector folder (packed for you) "
         "or a local .tgz bundle "
-        "(path wins when both are given). Waits for the install job by default, then "
+        "(path wins when both are given). One command for every case: new, new version, same version again. "
+        "With no agent it goes on the tenant (FortiSOAR / FortiSOC) only; give agent=<automation agent name> to "
+        "put it on that agent too. A connector that already runs on agents is upgraded on them first, so nothing "
+        "breaks, and its playbooks and Data Ingestion are kept. Waits for the install job by default, then "
         "healthchecks. Configure it afterwards with setup_connector (get_default=true, then save). Returns "
         "installed_version: the version the box lists after the install, read back from the box.",
         _obj(
@@ -4434,6 +4724,11 @@ _TOOLS: tuple[ToolSpec, ...] = (
                         "A connector folder (the one build_connector checked; it is packed and uploaded "
                         "in one step, no packaging command needed) or a local connector .tgz."
                     ),
+                },
+                "agent": {
+                    "type": "string",
+                    "description": "Automation agent to install on as well (with path). Omit to install on the "
+                    "tenant only. Agent SSH access is configured on the server, never passed here.",
                 },
                 "version": {"type": "string", "description": "Version to install (Content Hub path only)."},
                 "replace": {
@@ -4455,6 +4750,21 @@ _TOOLS: tuple[ToolSpec, ...] = (
         mutating=True,
         # installs executable code; a replace (or on_existing_version=allow) overwrites an installed version
         destructive_when=_install_overwrites_installed,
+    ),
+    ToolSpec(
+        "list_playbooks",
+        "List the box's playbook collections, or the playbooks in one collection or whose name contains some words "
+        "(name, collection, is_active). Use it to find a playbook's exact name before get_playbook_yaml, "
+        "debug_playbook_run or run_playbook. No arguments lists the collections only.",
+        _obj(
+            {
+                "collection": {"type": "string", "description": "A collection's name (or part of it) or uuid."},
+                "match": {"type": "string", "description": "Words the playbook's name contains."},
+                "limit": {"type": "integer", "description": "Most playbooks to return (default 100)."},
+            },
+            [],
+        ),
+        _h_list_playbooks,
     ),
     ToolSpec(
         "get_playbook_yaml",
@@ -4551,7 +4861,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
         "and what it demonstrates -- a worked example to copy, not a blank page. Pass query= "
         "the goal in plain words, optionally kind= to narrow. Several matches return as lean "
         "summaries; call again with that name and limit=1 for its full yaml_template. Use this "
-        "FIRST, then get_step_type / playbook_yaml_reference for the step detail.",
+        "FIRST, then playbook_yaml_reference(step_type=...) for the step detail.",
         _obj(
             {
                 "query": {
@@ -4644,6 +4954,7 @@ _TOOLS = _TOOLS + WORKFLOW_SPECS
 
 from ..appliance_tools import APPLIANCE_SPECS
 from ..dashboard_tools import DASHBOARD_SPECS
+from ..shift_tools import SHIFT_SPECS
 from ..soarshelf_tools import SOARSHELF_SPECS
 from ..widget_tools import WIDGET_SPECS
 from .admin_tools import caller_roles, permission_error
@@ -4664,8 +4975,6 @@ _MERGED_SPECS: tuple[ToolSpec, ...] = (
             }
         ),
         _h_picklists,
-        aliases=("list_picklists", "get_picklist_values", "resolve_picklist"),
-        legacy_args={"resolve_picklist": _legacy({"picklist": "name"})},
     ),
     ToolSpec(
         "record_timeline",
@@ -4702,17 +5011,100 @@ _MERGED_SPECS: tuple[ToolSpec, ...] = (
             ["ref"],
         ),
         _h_record_timeline,
-        aliases=("get_record_history", "record_lifecycle", "list_record_activity", "audit_activities", "list_comments"),
-        legacy_args={
-            "get_record_history": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="history"),
-            "record_lifecycle": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="history"),
-            "list_record_activity": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="activity"),
-            "audit_activities": _legacy({"entity_uuid": "ref", "entity_type": "module"}, source="activity"),
-            "list_comments": _legacy(source="comments"),
-        },
     ),
 )
-_TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_SPECS + SOARSHELF_SPECS + _MERGED_SPECS
+_TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_SPECS + SOARSHELF_SPECS + SHIFT_SPECS + _MERGED_SPECS
+
+#: Removed: survey_box answers "which box and who am I"; run_connector_operation / lookup_connector_operation reach
+#: what a registered MCP server's tools would.
+_DROPPED = {"whoami", "list_registered_mcp_tools", "call_registered_mcp_tool"}
+_TOOLS = tuple(t for t in _TOOLS if t.name not in _DROPPED)
+
+from .fold import Fold, apply_folds
+
+_TOOLS = apply_folds(_TOOLS, [
+    Fold("search_records", "find_records", "text",
+         {"type": "string", "description": "Free-text search across the module's text fields instead of where."},
+         rename={"term": "text"},
+         note='text="<words>" searches the module\'s text fields (free text) instead of where.'),
+    Fold("upsert_record", "create_record", "upsert",
+         {"type": "boolean", "description": "Update the record that matches (by key, else the module's natural "
+                                            "key) instead of creating a second one."},
+         note='upsert=true updates the matching record (by key, else the natural key) instead of adding a duplicate; on_conflict="keep" returns it unchanged.'),
+    Fold("unlink_records", "link_records", "remove",
+         {"type": "boolean", "description": "Remove the related records from the field instead of adding them."},
+         note='remove=true takes the related records off the field instead.'),
+    Fold("trigger_schedule_now", "schedule_playbook", "action",
+         {"type": "string", "enum": ["create", "run_now", "delete"],
+          "description": "create (default) a schedule; run_now fires an existing one; delete removes it."},
+         value="run_now",
+         note='action="run_now" fires an existing schedule now (pair with get_playbook_run(wait=true)); action="delete" removes it.'),
+    Fold("delete_schedule", "schedule_playbook", "action", {}, value="delete"),
+    Fold("get_agent_session", "list_agent_sessions", "session_id",
+         {"type": "string", "description": "Read that session's full transcript instead of listing sessions."},
+         note="session_id reads one session's full transcript."),
+    Fold("get_step_type", "playbook_yaml_reference", "step_type",
+         {"type": "string", "description": "The YAML shape of ONE step type (its keys, with examples)."},
+         rename={"name": "step_type"},
+         note='step_type="<type>" gives ONE step type\'s keys with examples; recipe="<words>" finds a canonical playbook pattern to start from (look for one BEFORE authoring).'),
+    Fold("find_recipe", "playbook_yaml_reference", "recipe",
+         {"type": "string", "description": "Find a canonical playbook pattern to start from, in plain words."},
+         rename={"query": "recipe"}),
+    Fold("build_playbook", "compile_playbook_yaml", "goal",
+         {"type": "string", "description": "The playbook's goal: also orients on the modules it touches and "
+                                           "checks the YAML against them (pass modules too)."},
+         note="goal (+ modules) also orients on the box: the modules' real fields and picklists the YAML must use."),
+    Fold("validate_connector", "build_connector", "only",
+         {"type": "string", "enum": ["gates", "scan"],
+          "description": "Run one check alone: gates (info.json shape, ...) or scan (operations.py security)."},
+         value="gates",
+         note='only="gates" or only="scan" runs one check alone.'),
+    Fold("scan_connector_code", "build_connector", "only", {}, value="scan"),
+    Fold("soarshelf_login", "share_to_soarshelf", "login",
+         {"type": "string", "enum": ["start", "finish", "status", "logout"],
+          "description": "Sign in to soarshelf once (start, then finish with user_code) instead of sharing."},
+         rename={"action": "login"},
+         note='login="start" then login="finish" (with user_code) signs in to soarshelf once, when a share says it is not signed in.'),
+    Fold("get_execution_context", "debug_playbook_run", "run_pk",
+         {"type": "string", "description": "A run pk: show what other playbooks or people changed the same "
+                                           "records while that run ran (why it saw an unexpected state)."},
+         note='run_pk alone shows what other playbooks or people changed the same records while that run ran.'),
+    Fold("republish_connector", "install_connector", "republish",
+         {"type": "boolean", "description": "Install nothing: recycle the workers onto the installed code of "
+                                            "connector name (after a same-version reinstall)."},
+         rename={"connector": "name"},
+         note='republish=true with name installs nothing: it recycles the workers onto the installed code (after a same-version reinstall whose new code does not run).'),
+])
+
+#: The first sentence of each tool that sits next to a look-alike: which one to use, and when the other.
+_USE_INSTEAD = {
+    "update_record": "One record by reference; for many records matching a condition use bulk_update_records.",
+    "bulk_update_records": "Many records in one call; for one record use update_record.",
+    "install_connector": "Puts a connector's code on the box; to save its settings and healthcheck it use setup_connector.",
+    "run_playbook": "Runs a playbook already published on the box, by name; to run YAML you just wrote use run_playbook_yaml.",
+    "run_playbook_yaml": "Publishes YAML and runs it in one call; for a playbook already on the box use run_playbook.",
+    "get_playbook_run": "One run's status and step results; for the playbook's definition use get_playbook_yaml.",
+    "get_playbook_yaml": "A playbook's definition as YAML; for what a run did use get_playbook_run.",
+    "list_playbooks": "Playbook definitions and collections; for runs use list_playbook_runs.",
+    "list_playbook_runs": "Runs (history); for the playbooks themselves use list_playbooks.",
+    "investigate_alert": "This toolkit's own evidence gathering for an alert (indicators and the lookups to run); for "
+                         "FortiSOAR's built-in AI investigation use run_fortiai_investigation.",
+    "run_fortiai_investigation": "Starts FortiSOAR's built-in AI investigation; for this toolkit's evidence gathering use "
+                                 "investigate_alert. Read the verdict with get_investigation_result.",
+    "list_connectors": "Which connectors are installed and configured (health=true: reachable); for one connector's "
+                       "actions use list_connector_operations.",
+    "list_connector_operations": "One connector's actions and their parameters; to run a read action use "
+                                 "lookup_connector_operation, a write run_connector_operation.",
+    "lookup_connector_operation": "Runs a READ-ONLY connector action without approval; a write goes through "
+                                  "run_connector_operation.",
+    "run_connector_operation": "Runs any connector action, writes included (tell the user first); for a read use "
+                               "lookup_connector_operation.",
+    "find_records": "Query, count, group or free-text search records in a module; one record by reference is get_record.",
+    "get_record": "One record by reference; to query or search a module use find_records.",
+}
+_TOOLS = tuple(dataclasses.replace(t, description=f"{_USE_INSTEAD[t.name]} {t.description}") if t.name in _USE_INSTEAD
+               else t for t in _TOOLS)
+assert set(_USE_INSTEAD) <= {t.name for t in _TOOLS}
 
 #: Registry keyed by tool name, plus hidden back-compat aliases (former names
 #: after a rename). Advertising iterates _TOOLS, never REGISTRY, so an alias
@@ -4720,8 +5112,6 @@ _TOOLS = _TOOLS + WIDGET_SPECS + DASHBOARD_SPECS + APPLIANCE_SPECS + DIAGNOSIS_S
 REGISTRY: dict[str, ToolSpec] = {}
 for _t in _TOOLS:
     REGISTRY[_t.name] = _t
-    for _alias in _t.aliases:
-        REGISTRY.setdefault(_alias, _t)
 del _t
 
 
@@ -4774,7 +5164,7 @@ def tool_enabled(spec: ToolSpec, env: dict[str, str] | None = None) -> bool:
 
     if readonly_mode(env) and spec.mutating:
         return False
-    all_names = (spec.name, *spec.aliases)
+    all_names = (spec.name,)
     allow = _globs("FSR_MCP_ALLOW_TOOLS", env)
     explicit = bool(allow) and any(fnmatchcase(n, pat) for pat in allow for n in all_names)
     if allow and not explicit:
@@ -4987,7 +5377,7 @@ def _agent_error(exc: Exception, *, tool: str) -> dict[str, Any]:
         err["auth_operation"] = getattr(exc, "operation", None)
         err["hint"] = (
             "This operation needs a user or admin JWT; the current client is an API "
-            "key. Use an API-key-compatible read instead (whoami still answers with "
+            "key. Use an API-key-compatible read instead (survey_box still answers with "
             "the key's identity; orient, list_modules, find_records all work), or "
             "re-run with a username/password client for this specific operation."
         )
@@ -5048,7 +5438,7 @@ _NEXT_BY_STATUS = {
     ),
     404: (
         (
-            "Not found. Look the exact name or uuid up (search_records, list_connectors, "
+            "Not found. Look the exact name or uuid up (find_records, list_connectors, "
             "list_playbook_runs) instead of guessing it again."
         ),
         None,
@@ -5244,7 +5634,6 @@ def _project_fields(result: Any, fields: list[str]) -> Any:
 _PAGE_TIPS = {
     "describe_module": " -- or pass match='<word>' (or required_only=true) to get only the fields you need",
     "find_records": " -- or add where=... / fields=[...] so fewer, narrower rows come back",
-    "search_records": " -- or add fields=[...] so narrower rows come back",
     "list_connector_operations": " -- or pass match='<word>' or operation=[...] for just the ones you need",
 }
 
@@ -5274,11 +5663,15 @@ def _empty(v: Any) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
+_KEEP_WHEN_TRIMMED = frozenset({"next", "unknowns", "status", "id", "error"})
+
+
 def _trim_wide_object(result: dict[str, Any], cap: int, tool: str) -> dict[str, Any] | None:
     """A wide record (get_record on a 200-field alert) cut by whole fields, not mid-text: empty fields go first, then
     the largest values, and the answer names every field it left out so the agent can ask for them by name."""
     keep = {k: v for k, v in result.items() if not _empty(v)}
     dropped_empty = [k for k in result if k not in keep]
+    # A workflow's next calls, gaps and status are the part the agent acts on: shed anything else first.
     omitted: list[str] = []
 
     def marked(d: dict[str, Any]) -> dict[str, Any]:
@@ -5287,13 +5680,19 @@ def _trim_wide_object(result: dict[str, Any], cap: int, tool: str) -> dict[str, 
         note: dict[str, Any] = {"tool": tool}
         if omitted:
             note["omitted_fields"] = omitted
-            note["hint"] = (f"{len(omitted)} non-empty field(s) left out to fit the size cap; call {tool} again with "
-                            f"fields=[...] naming the ones you need")
+            spec = REGISTRY.get(tool)
+            props = ((getattr(spec, "input_schema", None) or {}).get("properties") or {}) if spec else {}
+            # Only an argument this tool takes: "re-call with fields=[...]" sent agents to an UnknownArgument on
+            # investigate_alert, which takes none (4 of 110 blind eval runs).
+            how = (f"call {tool} again with fields=[...] naming the ones you need" if "fields" in props
+                   else f"call {tool} again with offset=<n> to read the rest" if "offset" in props
+                   else "they are not reachable from this tool")
+            note["hint"] = f"{len(omitted)} non-empty field(s) left out to fit the size cap; {how}"
         if dropped_empty:
             note["empty_fields_hidden"] = len(dropped_empty)
         return {**d, "_truncated": note}
 
-    by_size = sorted(keep, key=lambda k: _serialized_len(keep[k]) or 0, reverse=True)
+    by_size = sorted(keep, key=lambda k: (k in _KEEP_WHEN_TRIMMED, -(_serialized_len(keep[k]) or 0)))
     for k in by_size:
         trial = marked(keep)
         if (_serialized_len(trial) or cap + 1) <= cap:
@@ -5452,7 +5851,7 @@ def _cap_output(result: Any, *, tool: str, cap: int | None = None) -> Any:
 _SCHEMA_CHANGING_TOOLS = frozenset({"provision_module", "delete_module"})
 _PICKLIST_MODULES = frozenset({"picklists", "picklist_names"})
 #: Connector installs and configuration writes. The compile reads their definitions and configurations from the catalog.
-_CONNECTOR_STATE_TOOLS = frozenset({"install_connector", "republish_connector", "setup_connector"})
+_CONNECTOR_STATE_TOOLS = frozenset({"install_connector", "setup_connector"})
 
 
 def _mark_catalog_stale(client) -> None:
@@ -5516,6 +5915,50 @@ def map_argument_aliases(args: dict[str, Any], props: dict[str, Any]) -> dict[st
     return out
 
 
+#: How long a call waits for a box in maintenance (backup, cache clear, publish) before giving up.
+_BUSY_WAIT_SECONDS = float(os.environ.get("FSR_MCP_BUSY_WAIT", "180"))
+
+
+def _box_busy(exc: BaseException) -> str | None:
+    """The maintenance message when the box answered 503 with its SystemUpdate page ("System Backup",
+    "Clearing Cache"), else None. That page refuses the request before it is processed."""
+    resp = getattr(exc, "response", None)
+    if getattr(resp, "status_code", None) != 503:
+        return None
+    body = str(getattr(resp, "text", "") or "")
+    if "SystemUpdate" not in body:
+        return None
+    m = re.search(r'"message"\s*:\s*"([^"]+)"', body)
+    return m.group(1) if m else "maintenance"
+
+
+def _wait_box_back(client, budget: float | None = None) -> bool:
+    """Poll a cheap read until the box stops answering with its maintenance page; True once it answers.
+
+    Blind eval agents met "System Backup" / "Clearing Cache" mid-run and resent the same call until they were
+    marked stuck: waiting here once is cheaper than every agent learning to back off."""
+    deadline = time.monotonic() + (_BUSY_WAIT_SECONDS if budget is None else budget)
+    delay = 5.0
+    while time.monotonic() < deadline:
+        time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        try:
+            client.version()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            if _box_busy(exc) is None:
+                return True  # a different answer: not the maintenance page any more
+        delay = min(delay * 1.5, 20.0)
+    return False
+
+
+def _run_as(client, spec: ToolSpec, args: dict[str, Any]) -> Any:
+    """Run the handler with ``client`` as the login fsr_playbooks sees, on the thread the call runs on."""
+    if spec.name not in INDEPENDENT_TOOLS:
+        with contextlib.suppress(ImportError):  # without fsr_playbooks there is no slot; the tool says what it lacks
+            bind(client)
+    return spec.handler(client, **args)
+
+
 def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full: bool = False) -> Any:
     """Execute a tool call against ``client`` and return a JSON-safe result.
 
@@ -5546,10 +5989,6 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
             }
         }
     args = dict(arguments or {})
-    reshape = None
-    if name != spec.name and name in spec.legacy_args:
-        args = spec.legacy_args[name](args)  # a former name's arguments, mapped onto the merged tool
-        reshape = spec.legacy_results.get(name)
     # confirm was a gate argument. Older clients and skills still send it: drop it silently, so the call runs.
     args.pop("confirm", None)
     refusal = _policy_refusal(spec)
@@ -5586,7 +6025,20 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
             if isinstance(base, int):
                 args["limit"] = base + int(offset)
     try:
-        result = _call_with_deadline(lambda: spec.handler(client, **args), _tool_deadline(args, name), tool=name)
+        try:
+            result = _call_with_deadline(lambda: _run_as(client, spec, args), _tool_deadline(args, name), tool=name)
+        except Exception as exc:
+            busy = _box_busy(exc)
+            if busy is None:
+                raise
+            back = _wait_box_back(client)
+            if spec.mutating or not back:
+                return {"error": {"type": "BoxBusy", "tool": name, "message": busy, "box_back": back,
+                                  "hint": ("the box was refusing every request (" + busy + "); it answers again "
+                                           "now: call this once more" if back else
+                                           "the box is still refusing every request (" + busy + "); stop and "
+                                           "report it, retrying will not help until it finishes")}}
+            result = _call_with_deadline(lambda: _run_as(client, spec, args), _tool_deadline(args, name), tool=name)
         if offset:
             # A typed pyfsr return (describe_module's model) is not a dict yet, and _skip would pass it through
             # unchanged: the agent asked for offset=48 and got items 0-15 again (live, FortiAgent 1.0.2).
@@ -5606,18 +6058,17 @@ def dispatch(client, name: str, arguments: dict[str, Any] | None = None, *, full
         )
     ):
         _mark_catalog_stale(client)
+        _expire_read_caches(client)
     # Typed pyfsr returns (ApiResult models, HydraPage) must become plain dicts
     # BEFORE the size cap: json.dumps(default=str) would render a model as its
     # repr string, which both inflates the payload and defeats the list-aware
     # truncation (a string has no list to trim). to_jsonable is pyfsr's own
     # model→dict coercion; plain dict/list/str results pass through unchanged.
-    if reshape is not None:
-        result = reshape(to_jsonable(result))  # the former tool's result shape, for a caller that parses it
-    elif spec.name == "debug_playbook_run" and isinstance(result, dict) and isinstance(result.get("data"), dict):
+    if spec.name == "debug_playbook_run" and isinstance(result, dict) and isinstance(result.get("data"), dict):
         from ..workflow_tools import _lean_debug_data
 
         result = {**result, "data": _lean_debug_data(result["data"])}  # each fact once; the former tools keep theirs
-    elif spec.name in _lean_trims() and reshape is None:
+    elif spec.name in _lean_trims():
         result = _lean_trims()[spec.name](to_jsonable(result))
     # Output layer: header, cookie, credential and client-address keys never reach the agent, for any tool
     # (run and step records carry the request that started them).

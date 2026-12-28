@@ -3,6 +3,59 @@
 ## Unreleased
 
 - `dashboard-building` skill: how to say where a tile's numbers come from (read the stored config with `read_dashboard_widget`, say plainly what a custom widget keeps inside itself) instead of searching widget source for minutes.
+- Playbook-collection and connector lookups by name ask the box for the name instead of listing everything: `delete_playbook_collection`, `get_playbook_yaml`, the runs-in-a-collection read and `export_from_box` (playbook) took ~1.0 s each on a box with ~90 collections and now take ~0.2 s; an installed-version read after an install asks for the one connector (~0.8 s to ~0.2 s). Each filtered result keeps the exact-name check.
+
+## 0.4.48
+
+**Tool names changed.** 90 tools became 73, one tool per job, and the old names have no alias. A prompt, script or allowlist that names an old tool needs the new one:
+
+| Old tool | Use instead |
+|---|---|
+| `search_records` | `find_records` with `text` |
+| `upsert_record` | `create_record` with `upsert` |
+| `unlink_records` | `link_records` with `remove` |
+| `trigger_schedule_now`, `delete_schedule` | `schedule_playbook` with `action` `run_now` or `delete` |
+| `get_agent_session` | `list_agent_sessions` with `session_id` |
+| `get_step_type`, `find_recipe` | `playbook_yaml_reference` with `step_type` or `recipe` |
+| `build_playbook` | `compile_playbook_yaml` with `goal` and `modules` |
+| `validate_connector`, `scan_connector_code` | `build_connector` with `only` `gates` or `scan` |
+| `soarshelf_login` | `share_to_soarshelf` with `login` |
+| `get_execution_context` | `debug_playbook_run` with `run_pk` |
+| `republish_connector` | `install_connector` with `republish` |
+| `whoami` | `survey_box` |
+| `list_registered_mcp_tools`, `call_registered_mcp_tool` | removed; `run_connector_operation` reaches the same systems |
+
+- `provision_module`: a dry run of a module that does not exist yet returns the plan and says to wait for the user's yes, and a name FortiSOAR refuses is refused before anything is created.
+
+- Faster reads: `survey_box` gathers in parallel, module schemas, picklists and connector health are cached, and `list_pending_inputs` and `investigate_alert` make far fewer calls. Reads wait out the box's maintenance page.
+
+- New `list_playbooks`, and `list_connectors` with `health: true` checks every connector in one call.
+
+- `bump_widget` with `part: repair` renames a widget's controllers to a version somebody edited by hand. It used to refuse and leave no way to fix it with a tool.
+
+- `lint_widget`, `scaffold_widget`, `bump_widget`, `scaffold_connector`, `find_pyfsr_method` and `playbook_yaml_reference` run with no box configured, as the widget skill always said, and while the box is down.
+
+- `survey_box`, `find_records`, `get_record` and `debug_playbook_run` ask the client to stay loaded (`anthropic/alwaysLoad`), so a client that loads tools on demand starts without a search. Other clients ignore the mark.
+
+- New tools for the shift lead: `shift_status` (who is on, next, on leave, approvals waiting), `hand_over_work` (open alerts, incidents, tasks and pending approvals, from shift to shift or person to person, with a dry run), `sla_report` (targets and overdue records) and `set_sla`.
+
+- Evals: `harness.py pick` checks which skill an agent opens first for a request (no box needed), three goals work on a widget with a planted fault (a wrong count, fixed colours, a blank tile), and each result lists the skills the agent opened.
+
+- One widget skill instead of three: `widget-angularjs` and `widget-design` are now part of `widget-building`, with their detail in `references/`. All three matched any widget request. `skills --install` names an old copy of a retired skill, and removes it with `--force`; it also notices a changed reference file now, not only a changed SKILL.md. Long reference files start with a contents list.
+
+- Several logins in one server (the hosted team server, or several boxes): each call keeps its own FortiSOAR login to the end. A call that hit its deadline kept running in the background and could finish on the login of the next call. A refused key is never retried on the server's own login, and the read caches are kept per login.
+- Calls of different logins run at the same time, so a slow call no longer holds up everyone. One login's calls still take turns, and so do the tools that share the playbook compiler and catalog (`verbs/lanes.py` lists which do not).
+
+- Every tool argument has a description (32 had none, mostly on the workflow tools): agents that load tools on demand search that text.
+- The `widget-design` skill header is valid YAML again; its unquoted description could hide the skill from strict agents. A test parses every skill header strictly.
+
+## 0.4.47
+
+- `install_connector` with `agent=` moves an agent that holds an older version with no SSH (pyfsr 0.38.21: configurations removed, new version installed beside the old, configurations re-created under their old `config_id`). `FSR_MCP_AGENT_HOSTS` is now optional and only adds an in-place upgrade that also removes the old files. Tenant uninstall of a version an access node still holds is refused (Mantis 1382323, 1381267). Depends on `pyfsr>=0.38.21`.
+
+## 0.4.46
+
+- `install_connector` takes an optional `agent=` (an access node name): one command for a tenant-only or tenant-plus-agent install, with no separate upgrade step. Access node SSH details, only needed when an agent already holds an older version, come from the server-side `FSR_MCP_AGENT_HOSTS` file. Depends on `pyfsr>=0.38.20`.
 
 ## 0.4.45
 

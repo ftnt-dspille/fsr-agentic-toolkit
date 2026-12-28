@@ -92,6 +92,6 @@ A YAML that fails the gate returns `status: blocked`, one finding per error, and
 
 ### When to use it
 
-To prove a playbook the agent just wrote, and after each repair. Use `cleanup=true` for probes. For a playbook that should keep existing, run it without `cleanup` or publish it with `publish_playbook` afterwards. To check the YAML without deploying, use [`build_playbook`](build_playbook.md) or `compile_playbook_yaml`.
+To prove a playbook the agent just wrote, and after each repair. Use `cleanup=true` for probes. For a playbook that should keep existing, run it without `cleanup` or publish it with `publish_playbook` afterwards. To check the YAML without deploying, use [`compile_playbook_yaml`](compile_playbook_yaml.md).
 
-See also: [`run_playbook_yaml` in the tool reference](../reference/tools.md#run_playbook_yaml), [`debug_playbook_run`](debug_playbook_run.md), [`build_playbook`](build_playbook.md), and the [playbook-authoring skill](../reference/skills/playbook-authoring.md).
+See also: [`run_playbook_yaml` in the tool reference](../reference/tools.md#run_playbook_yaml), [`debug_playbook_run`](debug_playbook_run.md), [`compile_playbook_yaml`](compile_playbook_yaml.md), and the [playbook-authoring skill](../reference/skills/playbook-authoring.md).

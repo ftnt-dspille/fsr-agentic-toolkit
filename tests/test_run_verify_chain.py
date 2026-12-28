@@ -26,6 +26,14 @@ _PB_UUID = "0b5c6a4e-1f2d-4c3b-9a8e-7d6f5e4c3b2a"
 _PB_NAME = "Create Alert On Demand"
 
 
+def _debug(client, args, key):
+    """debug_playbook_run's handler, one check of its data (the raw diagnosis, before dispatch's lean trim)."""
+    from fsr_agentic_toolkit.verbs.tools import REGISTRY, to_jsonable
+
+    out = to_jsonable(REGISTRY["debug_playbook_run"].handler(client, **args))
+    return out.get("data", {}).get(key, out) if "error" not in out else out
+
+
 def _run(pk: str, status: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
     return {"@id": f"/api/wf/api/workflows/{pk}/", "name": _PB_NAME,
             "status": status, "env": {}, "steps": steps}
@@ -109,14 +117,13 @@ def test_create_triggers_run_that_wait_and_diagnose_then_verify_all_read(monkeyp
     assert uuid, created
 
     # 2. wait for the run the create set in motion -> terminal, and it is OURS
-    run = tools.dispatch(box, "wait_for_playbook_run",
-                         {"playbook_uuid": _PB_UUID, "timeout": 5, "poll_interval": 0})
+    run = tools.dispatch(box, "get_playbook_run", {"wait": True, "playbook_uuid": _PB_UUID, "timeout": 5, "poll_interval": 0})
     assert run.get("status") == "finished", run
 
     # 3. diagnose that same run -> completed, both defined steps reached. This is
     #    the compose point the isolated tests never exercise: the run shape from
     #    wait_for_playbook_run must be readable by diagnose_run.
-    diag = tools.dispatch(box, "diagnose_run", {"playbook_uuid": _PB_UUID})
+    diag = _debug(box, {"playbook_or_id": _PB_UUID}, "definition_vs_run")
     assert diag["verdict"] == "completed", diag
     assert diag["not_reached"] == [], diag
 

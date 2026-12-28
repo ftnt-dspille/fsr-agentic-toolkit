@@ -41,7 +41,7 @@ Not named in the skill but accepted by the eval: `read_dashboard_widget` as an a
 
 ## 4. What it deliberately does not say
 
-- How to write a custom widget (`widget-building`, `widget-angularjs`, `widget-design`).
+- How to write a custom widget (`widget-building`).
 - How to change a record page's layout (`update_view_layout`, which the widget-building reference mentions).
 - Dashboard deletion. Cleanup in evals uses `delete_dashboard`, but the skill never tells an agent to delete one.
 - Report-specific differences beyond passing `kind`.

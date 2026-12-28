@@ -32,6 +32,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from pyfsr.exceptions import ResourceNotFoundError
+
 from . import soarshelf_cli as cli
 
 SHELF_REPO = "ftnt-dspille/soarshelf"
@@ -68,11 +70,16 @@ def export_from_box(client: Any, kind: str, *, name: str, uuid: str, dest: Path)
     """Export one installed item to ``dest``. Returns (file, the item's name on the box)."""
     dest.mkdir(parents=True, exist_ok=True)
     if kind == "playbook":
-        cols = client.workflow_collections.list()
+        # A server-side filter for the name lookup (the unfiltered list is ~1s on a box with ~90
+        # collections); the exact-name re-check stays. A uuid is one direct read.
         if uuid:
-            match = [c for c in cols if (c.get("uuid") if isinstance(c, dict) else getattr(c, "uuid", "")) == uuid]
+            try:
+                match = [client.workflow_collections.get(uuid, relationships=False)]
+            except ResourceNotFoundError:
+                match = []
         else:
-            match = [c for c in cols if (c.get("name") if isinstance(c, dict) else getattr(c, "name", "")) == name]
+            match = [c for c in client.workflow_collections.list(name=name)
+                     if (c.get("name") if isinstance(c, dict) else getattr(c, "name", "")) == name]
         if not match:
             raise ValueError(f"no playbook collection {'uuid ' + uuid if uuid else repr(name)} on this box")
         if len(match) > 1:
@@ -323,7 +330,7 @@ class TokenUpload:
         if status == 201 and isinstance(body.get("id"), str):
             return SubmitOutcome("submitted", url=f"{self.site}/me/{body['id']}", detail="uploaded with a CLI token")
         if status == 401:
-            return SubmitOutcome("failed", detail="the CLI token was rejected: call soarshelf_login with action=start")
+            return SubmitOutcome("failed", detail="the CLI token was rejected: call share_to_soarshelf with login='start'")
         return SubmitOutcome("failed", detail=str(body.get("error") or f"upload failed (HTTP {status})")[:500])
 
 
@@ -432,7 +439,7 @@ def share_to_soarshelf(client: Any, *, type: str = "", name: str = "", uuid: str
     checkout = clone_main(checkout_root)
     if stored is None and not login:
         unknowns.append("gh is not signed in and there is no CLI token: the checks assume a new contributor, and the submission would be a zip")
-        run.next("soarshelf_login (action=start, then action=finish)",
+        run.next("share_to_soarshelf(login='start', then login='finish')",
                  "sign in once to upload without gh: the user approves a code in the browser", tier=2)
     if checkout is None:
         unknowns.append(f"could not fetch {SHELF_REPO} main: duplicate, update and trust checks ran against an empty catalogue")
@@ -604,7 +611,7 @@ def _cli_identity(unknowns: list[str]) -> cli.Stored | None:
         unknowns.append(f"could not check the CLI token: {exc}")
         return None
     if who is None or not isinstance(who.get("login"), str):
-        unknowns.append("the CLI token is expired or was revoked: call soarshelf_login with action=start to sign in again")
+        unknowns.append("the CLI token is expired or was revoked: call share_to_soarshelf with login='start' to sign in again")
         return None
     return cli.Stored(stored.token, stored.site, who["login"])
 

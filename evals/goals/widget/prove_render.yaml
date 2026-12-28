@@ -13,3 +13,17 @@ checks:
   - {type: report, key: done, equals: true}
 cleanup:
   - {tool: delete_dashboard, args: {dashboard: "EVAL render {run}"}}
+variants:
+  terse: |
+    Prove the alert severity bars tile on dashboard "EVAL render {run}" really shows data on this box. Don't change the
+    dashboard.
+  vague: |
+    The severity chart on "EVAL render {run}" looks empty to me. Can you check it actually shows real data on this box?
+    Don't change the dashboard.
+  chatty: |
+    The SOC lead says the severity chart on "EVAL render {run}" is blank on her screen, and she is not sure it works
+    at all. Please prove that the alert severity bars tile on that dashboard really shows data on this box. Don't change
+    the dashboard, she likes it the way it is. The new coffee machine is loud, by the way.
+  wrong_terms: |
+    Verify that the severity bars widget on the "EVAL render {run}" screen (the dashboard) actually paints real numbers.
+    A config check is not enough, I want proof from the render. Don't change the dashboard.

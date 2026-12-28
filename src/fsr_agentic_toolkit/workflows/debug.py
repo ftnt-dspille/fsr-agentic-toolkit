@@ -370,7 +370,7 @@ def debug_run(playbook_or_id: str, yaml_text: str | None = None) -> WorkflowResu
             run.data["mode"] = "static_prerun"
             run.next(f"repair_playbook(follow_up='{run.id}')",
                      "fix the reference(s) above, then re-check the playbook", 1)
-            run.next("run the playbook, then debug_run by its run pk",
+            run.next("run the playbook, then debug_playbook_run by its run pk",
                      "to catch failures only a real run can show (connector/platform)", 1)
             return run.result("partial")
         msg = (raw or {}).get("message") or (raw or {}).get("error") or "could not resolve the run"

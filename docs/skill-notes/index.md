@@ -22,7 +22,5 @@ skills' own text, plus the tools no skill mentions.
 | dashboard-building | [notes](dashboard-building.md) |
 | investigation | [notes](investigation.md) |
 | widget-building | [notes](widget-building.md) |
-| widget-angularjs | [notes](widget-angularjs.md) |
-| widget-design | [notes](widget-design.md) |
 
 Where a decision has no recorded evidence, the page says so. That is a to-do for an eval, not a verdict.

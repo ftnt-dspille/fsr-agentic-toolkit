@@ -12,11 +12,11 @@ Hands off to `debug-and-repair` when a run fails or a playbook stops running, an
 
 | Tool | Step | Why this tool and not another |
 |---|---|---|
-| `find_recipe` | 1, pick a pattern | Ranks the library's canonical playbooks, each with `when_to_use` and a worked example. Starting from a match beats a blank file. |
+| `playbook_yaml_reference(recipe=...)` | 1, pick a pattern | Ranks the library's canonical playbooks, each with `when_to_use` and a worked example. Starting from a match beats a blank file. |
 | `plan_use_case` | 1 | Classifies the goal to an archetype and its parameter slots; cheaper than reasoning the shape out. |
 | `survey_box` | 2 | The real field names, picklist values and caller access. Replaces guessing a field name, which compiles and then does nothing. |
 | `describe_module` (`match=`, `compact=true`) | 2 | Finds one field in a 120-field module without paging the whole schema. |
-| `get_step_type` | 3 | A step's accepted keys with examples, one step at a time. No call returns the whole catalog. |
+| `playbook_yaml_reference(step_type=...)` | 3 | A step's accepted keys with examples, one step at a time. No call returns the whole catalog. |
 | `playbook_yaml_reference` (`topic=`) | 3 | Broader topics (Jinja, routing, looping, `manual_input`). Asked per topic on purpose. |
 | `list_connector_operations`, `lookup_connector_operation` | Sample-first section | Find a read-only operation and run it on realistic input; each successful read is recorded as a sample. `lookup_` only runs reads, so it is safe to try. |
 | `render_jinja` | Sample-first section | Renders an expression on the box's own engine against a recorded sample or pasted data. Cannot call a connector or write. |
@@ -28,14 +28,14 @@ Hands off to `debug-and-repair` when a run fails or a playbook stops running, an
 | `schedule_playbook`, `debug_playbook_run(schedule=..., wait_for_fire=true)` | 6, scheduled | A scheduled playbook has no test record; prove it by its next fire. |
 | `get_playbook_yaml` | Changing an existing playbook | Edits the box's copy, with its uuids, so publish updates in place. |
 | `list_pending_inputs`, `answer_input`, `terminate_playbook_run` | Manual inputs | Gate handling; only after the user chooses an option. |
-| `upsert_record` | Ingestion | Dedup by a unique key instead of `create_record` in a loop. |
+| `create_record(upsert=true, key=...)` | Ingestion | Dedup by a unique key instead of plain creates in a loop. |
 | `setup_connector`, `search_content_hub`, `install_connector` | `no-connector.md` | Reuse or create a `generic-http` or `ssh-v2` configuration. |
 
 ## 3. Decisions and why
 
 | Instruction | Failure it prevents | Evidence |
 |---|---|---|
-| Start from `find_recipe` / `plan_use_case`, not a blank file | Re-deriving shapes the library already has | Commit `6534080` ("self-service authoring surface"): the skill was changed to open with `plan_use_case` and the tools were exposed in the toolkit MCP. No measured before/after is recorded for this one. |
+| Start from a recipe (`playbook_yaml_reference(recipe=...)`) or `plan_use_case`, not a blank file | Re-deriving shapes the library already has | Commit `6534080` ("self-service authoring surface"): the skill was changed to open with `plan_use_case` and the tools were exposed in the toolkit MCP. No measured before/after is recorded for this one. |
 | A complete, compiling example in the skill; "look up only what it lacks" | Agents browsing the whole reference before writing | Commit `05b05ef`: a FortiAgent run went from 16 calls / 77 s to 3 calls / 24 s once the example was in the skill and reference browsing stopped. |
 | Never guess a field name; use `survey_box` | A guessed field compiles and silently writes nothing | Stated as the motive for `survey_box` in `workflows/orient.py` ("removes the guessed-field-name and silent-zero-results failure class"). No eval isolates it. |
 | Change an existing playbook from `get_playbook_yaml`, never rewrite it | A rewrite under the same name loses uuids and designer edits | Commit `efe22b0`: the agent had no way to get the YAML of a designer-built playbook. |
@@ -55,7 +55,7 @@ Hands off to `debug-and-repair` when a run fails or a playbook stops running, an
 
 ## 4. What it deliberately does not say
 
-- It does not list step types or Jinja syntax. Those come from `get_step_type`, `playbook_yaml_reference` and `compile_playbook_yaml`, so they cannot drift from the compiler.
+- It does not list step types or Jinja syntax. Those come from `playbook_yaml_reference` (with `step_type`) and `compile_playbook_yaml`, so they cannot drift from the compiler.
 - It does not say how to configure connectors or handle secrets (`connector-secrets`, `setup_connector`), how to debug a failed run (`debug-and-repair`), or what ends a task (`prove-the-work`).
 - It does not tell the agent to run a write operation to look at its output.
 
@@ -64,7 +64,7 @@ Hands off to `debug-and-repair` when a run fails or a playbook stops running, an
 Pass/fail checks, any agent run:
 
 - A read-only sample was recorded (`lookup_connector_operation`) before a Jinja path on connector output was written.
-- `compile_playbook_yaml` or `build_playbook` was called before `publish_playbook`, and `publish_playbook` before `run_playbook`.
+- `compile_playbook_yaml` was called before `publish_playbook`, and `publish_playbook` before `run_playbook`.
 - The proof is a read of the effect, not the run status alone.
 - No `create_record` / connector write was issued before the user approved it.
 - `run_playbook` was called with `collection=`.

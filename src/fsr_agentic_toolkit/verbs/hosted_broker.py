@@ -179,7 +179,7 @@ class KeyBroker:
 
     def _adopt_or_create(self, user: str, person: str, roles: list[str], teams: list[str]) -> Grant:
         name = self.key_name(user)
-        existing = [k for k in self.svc.api_keys.list() if (k.get("name") if isinstance(k, dict) else k.name) == name]
+        existing = [k for k in self.svc.api_keys.list(params={"name": name}) if (k.get("name") if isinstance(k, dict) else k.name) == name]
         now = self._clock()
         if existing:          # left from before a restart: keep the key user, give it a fresh value
             binding = _uid(existing[0])

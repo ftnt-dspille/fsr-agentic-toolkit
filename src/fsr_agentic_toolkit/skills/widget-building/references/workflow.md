@@ -17,6 +17,21 @@ From a shell: `fsr-agentic-toolkit call <tool> '<json>' --instance <alias>`. In 
 `from pyfsr import FortiSOAR; client = FortiSOAR.from_env_file(path)`, or the toolkit's own
 registry, `from pyfsr.instances import InstanceRegistry; InstanceRegistry.load().client("<alias>")`.
 
+## Contents
+
+- 1. Is a widget needed?
+- 2. Design from the real data
+- 3. Scaffold
+- 4. The patterns that matter (the scaffold has them; keep them)
+- 4a. What a real dashboard shows that a unit test cannot
+- 4b. A widget on a record's page (View Panel) is told which record it is on
+- 5. Lint, after every change
+- 6. Install and read back
+- 7. Prove it
+- Rules that bite
+- Versions: never edit them by hand
+- See it on the page: `verify_widget` with `render: true`
+
 ## 1. Is a widget needed?
 
 The built-in dashboard widgets (Card Count, Chart, Grid, Card List) each bind to ONE

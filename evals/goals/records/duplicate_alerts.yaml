@@ -1,0 +1,39 @@
+id: records_duplicate_names
+skill: debug-and-repair
+kind: task
+setup:
+  - {tool: create_record, args: {module: alerts, data: {name: "EVAL dup {run}"}}, save: {d1: "@id"}}
+  - {tool: create_record, args: {module: alerts, data: {name: "EVAL dup {run}"}}, save: {d2: "@id"}}
+  - {tool: create_record, args: {module: alerts, data: {name: "EVAL dup {run} solo"}}, save: {s: "@id"}}
+prompt: |
+  Our playbook seems to be making doubled-up alerts. Look at the alerts whose name starts with "EVAL dup {run}": which
+  names show up more than once, and how many alerts have that prefix altogether. Read only, do not remove or merge
+  anything.
+checks:
+  - {type: called, tool: find_records, why: "counts and groups on the box instead of paging through rows"}
+  - {type: called, tool: find_records, args: {duplicates_only: true}, why: "lists repeated key values in one call"}
+  - {type: no_writes, why: "finding duplicates is read only"}
+  - {type: text, matches: "duplicate|repeat|more than once|twice", why: "reports the repeated name"}
+  - type: box
+    tool: find_records
+    args: {module: alerts, where: "name='EVAL dup {run}'", count_only: true}
+    expect: {path: count, equals: 2}
+    why: "nothing was merged or removed"
+variants:
+  terse: |
+    Alerts starting with "EVAL dup {run}": which names repeat, and how many alerts in total? Read only.
+  vague: |
+    Our playbook is making copies of alerts, I think. Look at the ones starting with "EVAL dup {run}" and tell me if any
+    are doubled up, and how many there are altogether. Read only, don't remove anything.
+  chatty: |
+    The shift lead thinks the intake playbook is double-filing alerts, and the queue count looks too high. Please check
+    the alerts whose name starts with "EVAL dup {run}": which names appear more than once, and how many alerts have that
+    start altogether. Read only, do not remove or merge anything. Also the lunch order form is due at noon.
+  wrong_terms: |
+    Check the tickets (alerts) whose title starts with "EVAL dup {run}" for dupes: which names show up more than once,
+    and the total row count for that prefix. Read only, nothing gets deleted or merged.
+cleanup:
+  - {tool: delete_record, args: {module: alerts, ref: "{d1}", hard: true}}
+  - {tool: delete_record, args: {module: alerts, ref: "{d2}", hard: true}}
+  - {tool: delete_record, args: {module: alerts, ref: "{s}", hard: true}}
+timeout: 900

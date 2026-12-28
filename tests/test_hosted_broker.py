@@ -71,8 +71,11 @@ class FakeSoar:
         def __init__(self, s):
             self.s = s
 
-        def list(self):
-            return list(self.s.bindings.values())
+        def list(self, params=None):
+            rows = list(self.s.bindings.values())
+            if params and "name" in params:
+                rows = [r for r in rows if r.get("name") == params["name"]]
+            return rows
 
         def create(self, *, name, user_uuid, roles, teams):
             bid = self.s._id("b")

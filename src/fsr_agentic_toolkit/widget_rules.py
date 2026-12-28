@@ -1,5 +1,5 @@
 """The widget footgun catalogue: one entry per rule, automated (the linter in ``widget_kit`` checks it) or
-skill-only (no file check can see it; the agent reads ``skills/widget-angularjs/references/footguns.md``).
+skill-only (no file check can see it; the agent reads ``skills/widget-building/references/footguns.md``).
 
 ``kb`` points at the FortiSOAR AngularJS widget knowledgebase section the rule comes from. ``why`` is the
 reason it breaks on a box. The lint attaches ``kb`` to each finding, so the message names the rule and its source.

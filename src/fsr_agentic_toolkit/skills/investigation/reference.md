@@ -3,6 +3,18 @@
 Companion to `SKILL.md`. Sources: NIST SP 800-61 Rev. 2 (incident handling),
 the SANS PICERL flow, the MITRE ATT&CK matrix, and David Bianco's Pyramid of Pain.
 
+## Contents
+
+- Dispositions
+- Confidence and severity
+- Pyramid of pain (indicator quality)
+- Analyst questions (who, what, when, where, how)
+- ATT&CK follow-up hints
+- Correlation and scoping checklist
+- Escalation criteria
+- Recommended next actions
+- Write-up template
+
 ## Dispositions
 
 | Disposition | Meaning | What the evidence must show |
@@ -76,7 +88,7 @@ behaviour suggests it). Only observed mappings go in the evidence list.
   or user.
 - Duplicates by source ID (the same upstream event ingested twice):
   `find_records(duplicates_only=true, group_by='sourceId')`.
-- Prior incidents with the same pattern: `search_records` on incidents.
+- Prior incidents with the same pattern: `find_records(module='incidents', text=...)`.
 - Scope: one host, one user, a subnet, or many. Many is a reason to escalate.
 - Always write what was searched and what it returned, including empty results.
 

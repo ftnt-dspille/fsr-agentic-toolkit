@@ -77,7 +77,10 @@ def _needs(client, api, plan, name: str | None) -> list[dict[str, Any]]:
 
 
 def _h_widget_config_fields(client, *, widget: str, kind: str = "dashboard") -> Any:
-    spec = client.widgets.config_fields(widget)
+    try:
+        spec = client.widgets.config_fields(widget)
+    except ValueError:
+        return _not_installed(client, widget)
     api = _api(client, kind)
     copies = api.configured_tiles(widget)
     page = {"dashboard": "Dashboard", "report": "Reports"}[kind]
@@ -87,6 +90,31 @@ def _h_widget_config_fields(client, *, widget: str, kind: str = "dashboard") -> 
             "fields": [{"name": f.name, "required": f.required, "control": f.control, "label": f.label} for f in spec.fields],
             "configured_on": sorted({c.record for c in copies if c.record})[:10],
             "example_config": copies[0].config if copies else None}
+
+
+def _not_installed(client, widget: str) -> dict[str, Any]:
+    """A widget this box does not have: say whether the Content Hub catalogue has it and name installed near misses.
+
+    Blind eval agents picked a catalogue-only widget from find_widgets, met a bare "no widget named" and retried it."""
+    import difflib
+
+    try:
+        catalogue = {getattr(w, "name", None) or (w.get("name") if isinstance(w, dict) else None)
+                     for w in client.content_hub.search_available_widgets(widget, limit=50)}
+    except Exception:  # noqa: BLE001 - the answer stands without the catalogue check
+        catalogue = set()
+    try:
+        installed = sorted(r.name for r in client.widgets.list())
+    except Exception:  # noqa: BLE001
+        installed = []
+    near = difflib.get_close_matches(widget, installed, n=5, cutoff=0.4)
+    where = ("it is in the Content Hub catalogue but not installed on this box" if widget in catalogue
+             else "no widget by that name is installed or in the catalogue")
+    return {"widget": widget, "installed": False,
+            "error": f"{widget!r}: {where}, so its settings cannot be read and a dashboard cannot use it",
+            "installed_near_matches": near,
+            "next": "pick an installed widget (find_widgets(installed_only=true)); installing a catalogue widget is "
+                    "done in Content Hub by an admin, no tool here does it"}
 
 
 def _h_plan_dashboard(client, *, widgets: list[Any] | None = None, layout: str = "two-columns",
@@ -335,8 +363,9 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         "refuses such tiles and returns needs (created=false). replace=true rewrites an "
         "existing dashboard's rows in place. Returns the stored wireframe. tiles (copy whole tiles from other "
         "dashboards) and rows (raw rows of {type, config}) are the low-level forms.",
-        _obj({"name": {"type": "string"}, "kind": _KIND,
-              "widgets": {"type": "array", "items": _WIDGET_ENTRY}, "layout": _LAYOUT, "sections": _SECTIONS,
+        _obj({"name": {"type": "string", "description": "Name of the dashboard or report."}, "kind": _KIND,
+              "widgets": {"type": "array", "items": _WIDGET_ENTRY,
+                          "description": "The widgets in reading order, placed by layout."}, "layout": _LAYOUT, "sections": _SECTIONS,
               "dry_run": {"type": "boolean", "description": "Return the wireframe and needs; write nothing."},
               "replace": {"type": "boolean", "description": "Rewrite the rows of an existing dashboard with this name. "
                           "On a dashboard this session did not create, needs expect_wireframe (from a dry run)."},
@@ -345,8 +374,10 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
               "allow_unconfigured": {"type": "boolean", "description": "Save even with tiles missing required "
                                      "settings (they show empty until someone configures them). Never covers a widget built for "
                                      "another page (a View Panel widget): that is always refused."},
-              "tiles": {"type": "array", "items": _TILE_FROM},
-              "rows": {"type": "array", "items": {"type": "object", "properties": {"columns": {"type": "array", "items": _COLUMN}}}}},
+              "tiles": {"type": "array", "items": _TILE_FROM,
+                        "description": "Low-level form: copy the first tile of other dashboards. Prefer widgets."},
+              "rows": {"type": "array", "items": {"type": "object", "properties": {"columns": {"type": "array", "items": _COLUMN}}},
+                       "description": "Low-level form: exact rows, columns and tile configs. Prefer widgets or sections."}},
              ["name"]),
         _h_create_dashboard,
         mutating=True,
@@ -358,7 +389,8 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         "Change a dashboard or report by actions applied to the stored record, so nothing it holds is lost: "
         + _ACTIONS + ". Take wids from get_dashboard. All actions are checked before anything is written.",
         _obj({"dashboard": {"type": "string", "description": "Name or uuid."}, "kind": _KIND,
-              "actions": {"type": "array", "items": {"type": "object", "properties": {"action": {"type": "string"}},
+              "actions": {"type": "array", "description": "Changes to apply in order; the tool's description lists them.",
+                          "items": {"type": "object", "properties": {"action": {"type": "string"}},
                                                       "required": ["action"]}}}, ["dashboard", "actions"]),
         _h_update_dashboard,
         mutating=True,
@@ -382,8 +414,9 @@ DASHBOARD_SPECS: tuple[ToolSpec, ...] = (
         "sees: use it on an experimental box and say what you changed.",
         _obj({"template": {"type": "string", "description": "Template name or uuid."},
               "module": {"type": "string", "description": "e.g. alerts"},
-              "view": {"type": "string", "enum": ["detail", "list"]},
-              "actions": {"type": "array", "items": {"type": "object", "properties": {"action": {"type": "string"}},
+              "view": {"type": "string", "enum": ["detail", "list"], "description": "Which page of the module: one record, or the list."},
+              "actions": {"type": "array", "description": "Changes to apply in order; the tool's description lists them.",
+                          "items": {"type": "object", "properties": {"action": {"type": "string"}},
                                                       "required": ["action"]}}}, ["template", "actions"]),
         _h_update_view_layout,
         mutating=True,  # same actions as update_dashboard, which is mutating only: a tile removal is a layout edit

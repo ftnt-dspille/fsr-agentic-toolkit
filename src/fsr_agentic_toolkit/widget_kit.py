@@ -654,10 +654,11 @@ def bump_widget_dir(path: str | Path, part: str = "patch") -> dict[str, Any]:
 
     Rewrites ``info.json`` and each ``<name><digits>DevCtrl`` / ``edit<Name><digits>DevCtrl`` reference
     (controller files and templates), so the version and the names never drift. Refuses a ``.tgz``
-    and a widget whose controller names do not already match its version.
+    and a widget whose controller names do not already match its version: ``part="repair"`` fixes that one,
+    keeping the version and renaming the controllers to it.
     """
-    if part not in ("patch", "minor", "major"):
-        raise ValueError("part must be patch, minor or major")
+    if part not in ("patch", "minor", "major", "repair"):
+        raise ValueError("part must be patch, minor, major or repair")
     p = Path(path).expanduser()
     root = _widget_root(p) if p.is_dir() else None
     if root is None:
@@ -667,15 +668,16 @@ def bump_widget_dir(path: str | Path, part: str = "patch") -> dict[str, Any]:
     name, old = info["name"], info["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", old):
         raise ValueError(f"version {old!r} is not major.minor.patch")
-    new = _next_version(old, part)
-    pairs = [
-        (derive_controller_name(name, old), derive_controller_name(name, new)),
-        (derive_edit_controller_name(name, old), derive_edit_controller_name(name, new)),
-    ]
+    new = old if part == "repair" else _next_version(old, part)
+    # what to look for: the names of this version, or for a repair the names of any version
+    digits = r"\d+" if part == "repair" else old.replace(".", "")
+    find = [f"{re.escape(stem)}{digits}DevCtrl" for stem in (name, f"edit{name[:1].upper()}{name[1:]}")]
+    pairs = list(zip(find, (derive_controller_name(name, new), derive_edit_controller_name(name, new)), strict=True))
     for ctrl in ("view.controller.js", "edit.controller.js"):
         f = root / ctrl
-        if f.is_file() and not any(o in f.read_text(encoding="utf-8") for o, _ in pairs):
-            raise ValueError(f"{ctrl} controller names are out of step with version {old}; fix them first")
+        if f.is_file() and not any(re.search(rf"\b{o}\b", f.read_text(encoding="utf-8")) for o, _ in pairs):
+            raise ValueError(f"{ctrl} controller names are out of step with version {old}: "
+                             "call bump_widget with part=repair to rename them to it")
     changed = []
     for f in sorted(root.rglob("*")):
         if f.suffix not in (".js", ".html") or not f.is_file() or "node_modules" in f.parts:
@@ -683,7 +685,7 @@ def bump_widget_dir(path: str | Path, part: str = "patch") -> dict[str, Any]:
         text = f.read_text(encoding="utf-8")
         out = text
         for o, n in pairs:
-            out = re.sub(rf"\b{re.escape(o)}\b", n, out)
+            out = re.sub(rf"\b{o}\b", n, out)
         if out != text:
             f.write_text(out, encoding="utf-8")
             changed.append(str(f.relative_to(root)))

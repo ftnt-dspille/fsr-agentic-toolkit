@@ -13,7 +13,7 @@ is one call; the site credits your GitHub account and applies its review rules.
    pip install "soarshelf @ git+https://github.com/ftnt-dspille/soarshelf.git#subdirectory=pipeline"
    ```
 
-2. Sign in to soarshelf once, like `gh auth login`: ask the agent to run `soarshelf_login` (or run
+2. Sign in to soarshelf once, like `gh auth login`: ask the agent to run `share_to_soarshelf(login="start")` (or run
    `soarshelf login` in a terminal). Your browser opens soarshelf with a code filled in; sign in with GitHub,
    check the code, click Approve. The token lasts 90 days. Details: "Upload with a soarshelf CLI token" below.
    Without a token the tool falls back to a pull request from your fork (needs `gh auth login`), then to a zip.
@@ -38,14 +38,14 @@ is one call; the site credits your GitHub account and applies its review rules.
 
 ### Upload with a soarshelf CLI token (no gh, no browser step per upload)
 
-Sign in once. Call `soarshelf_login` with `action=start`: it returns a link and a code. Show both to the
-user, who opens the link, signs in with GitHub, checks the code and approves. Then call `soarshelf_login`
-with `action=finish` and the `user_code`; it waits for the approval and stores the token (if it reports
+Sign in once. Call `share_to_soarshelf` with `login="start"`: it returns a link and a code. Show both to the
+user, who opens the link, signs in with GitHub, checks the code and approves. Then call `share_to_soarshelf`
+with `login="finish"` and the `user_code`; it waits for the approval and stores the token (if it reports
 `pending`, call it again). `soarshelf login` in a terminal does the same thing and writes the same file.
 
 With a token, `share_to_soarshelf` uploads through the site's bearer-token API and ranks first: no fork and no
-zip. The site applies the same account, strike and daily-limit rules as the browser form. `soarshelf_login`
-with `action=status` says whether the token still works; `action=logout` revokes it on the site and forgets it
+zip. The site applies the same account, strike and daily-limit rules as the browser form. `share_to_soarshelf`
+with `login="status"` says whether the token still works; `login="logout"` revokes it on the site and forgets it
 here. Tokens expire after 90 days, and the site lists and revokes them too.
 
 ### Without a GitHub login

@@ -124,12 +124,12 @@ def test_open_world_is_set_per_tool_for_connector_and_outside_reaching_tools():
     from fsr_agentic_toolkit.verbs.hints import tool_hints
 
     for name in ("run_connector_operation", "lookup_connector_operation", "healthcheck_connector",
-                 "call_registered_mcp_tool", "list_registered_mcp_tools", "install_connector",
+                 "install_connector",
                  "setup_connector", "search_content_hub", "run_playbook", "run_fortiai_investigation"):
         assert tool_hints(name)["open_world_hint"] is True, name
     # box-only reads and writes, and local-file work, do not reach outside
     for name in ("list_modules", "find_records", "get_record", "create_record", "delete_record",
-                 "update_dashboard", "scaffold_connector", "build_connector", "run_read_command", "whoami"):
+                 "update_dashboard", "scaffold_connector", "build_connector", "run_read_command"):
         assert tool_hints(name)["open_world_hint"] is False, name
     assert tool_hints("list_instances")["open_world_hint"] is False
 

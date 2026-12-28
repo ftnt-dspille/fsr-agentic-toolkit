@@ -469,3 +469,18 @@ def test_a_light_surface_class_is_a_warning_because_the_render_measures_the_real
     edit(widget, "edit.html", lambda s: s.replace('<div data-ng-if="config.module">', '<div class="panel" data-ng-if="config.module">', 1))
     assert "light-surface-class" not in rules(widget)
     assert "light-surface-class" in rules(widget, "warnings")
+
+
+def test_repair_renames_the_controllers_to_a_version_edited_by_hand(tmp_path):
+    from fsr_agentic_toolkit.verbs.tools import dispatch
+
+    folder = tmp_path / "w"
+    dispatch(None, "scaffold_widget", {"directory": str(folder), "name": "tile2", "title": "Tile"})
+    info = folder / "widget" / "info.json"
+    info.write_text(info.read_text().replace('"version": "1.0.0"', '"version": "1.0.1"'))
+    assert dispatch(None, "lint_widget", {"path": str(folder)})["ok"] is False
+    assert "part=repair" in str(dispatch(None, "bump_widget", {"path": str(folder)}))
+    out = dispatch(None, "bump_widget", {"path": str(folder), "part": "repair"})
+    assert out["from"] == out["to"] == "1.0.1"
+    assert "tile2101DevCtrl" in (folder / "widget" / "view.controller.js").read_text()
+    assert dispatch(None, "lint_widget", {"path": str(folder)})["ok"] is True

@@ -264,17 +264,17 @@ class _DupClient:
 def test_find_duplicates_keeps_only_keys_that_repeat():
     c = _DupClient(groups=[("evil.exe", 3), ("ok", 1), (None, 4)],
                    members=[{"uuid": f"u{i}", "name": "evil.exe", "@id": f"/api/3/alerts/u{i}"} for i in range(3)])
-    out = dispatch(c, "find_duplicates", {"module": "alerts", "key": "name"})
+    out = dispatch(c, "find_records", {"duplicates_only": True, "module": "alerts", "group_by": "name", "limit": 50})
     assert out["duplicate_keys"] == 1 and out["duplicate_records"] == 3
     assert out["groups"][0]["value"] == "evil.exe" and len(out["groups"][0]["records"]) == 3
 
 
 def test_find_duplicates_says_so_when_nothing_repeats():
     c = _DupClient(groups=[("a", 1), ("b", 1)], members=[])
-    out = dispatch(c, "find_duplicates", {"module": "alerts", "key": "name"})
+    out = dispatch(c, "find_records", {"duplicates_only": True, "module": "alerts", "group_by": "name", "limit": 50})
     assert out["duplicate_keys"] == 0 and "no key value occurs more than once" in out["note"]
 
 
 def test_find_duplicates_is_a_read():
     from fsr_agentic_toolkit.verbs.tools import REGISTRY
-    assert not REGISTRY["find_duplicates"].mutating
+    assert not REGISTRY["find_records"].mutating

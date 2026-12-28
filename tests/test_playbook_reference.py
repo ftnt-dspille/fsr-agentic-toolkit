@@ -84,3 +84,11 @@ def test_bundled_reference_matches_framework_doc():
 
     bundled = (files("fsr_agentic_toolkit") / "reference" / "AUTHORING.md").read_text(encoding="utf-8")
     assert bundled == _FW_DOC.read_text(encoding="utf-8"), "re-copy docs/AUTHORING.md from fsr-playbook-framework"
+
+
+def test_a_step_type_without_its_own_heading_returns_its_reference():
+    from fsr_agentic_toolkit.verbs.tools import _h_playbook_yaml_reference
+
+    out = _h_playbook_yaml_reference(None, topics=["decision", "set_variable", "triggers"])["sections"]
+    assert [("error" in s) for s in out] == [False, False, False]
+    assert out[1]["heading"] == "step type: set_variable"
