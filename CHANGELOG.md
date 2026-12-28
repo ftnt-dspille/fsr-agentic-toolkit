@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `dashboard-building` skill: how to say where a tile's numbers come from (read the stored config with `read_dashboard_widget`, say plainly what a custom widget keeps inside itself) instead of searching widget source for minutes.
+- Playbook-collection and connector lookups by name ask the box for the name instead of listing everything: `delete_playbook_collection`, `get_playbook_yaml`, the runs-in-a-collection read and `export_from_box` (playbook) took ~1.0 s each on a box with ~90 collections and now take ~0.2 s; an installed-version read after an install asks for the one connector (~0.8 s to ~0.2 s). Each filtered result keeps the exact-name check.
+
 ## 0.4.48
 
 **Tool names changed.** 90 tools became 73, one tool per job, and the old names have no alias. A prompt, script or allowlist that names an old tool needs the new one:

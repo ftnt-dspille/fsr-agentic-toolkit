@@ -73,7 +73,7 @@ class _YamlClient:
 
     class workflow_collections:
         @staticmethod
-        def list():
+        def list(name=None):
             return [_YamlClient._Coll()]
 
         @staticmethod

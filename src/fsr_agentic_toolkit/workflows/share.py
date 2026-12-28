@@ -32,6 +32,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from pyfsr.exceptions import ResourceNotFoundError
+
 from . import soarshelf_cli as cli
 
 SHELF_REPO = "ftnt-dspille/soarshelf"
@@ -68,11 +70,16 @@ def export_from_box(client: Any, kind: str, *, name: str, uuid: str, dest: Path)
     """Export one installed item to ``dest``. Returns (file, the item's name on the box)."""
     dest.mkdir(parents=True, exist_ok=True)
     if kind == "playbook":
-        cols = client.workflow_collections.list()
+        # A server-side filter for the name lookup (the unfiltered list is ~1s on a box with ~90
+        # collections); the exact-name re-check stays. A uuid is one direct read.
         if uuid:
-            match = [c for c in cols if (c.get("uuid") if isinstance(c, dict) else getattr(c, "uuid", "")) == uuid]
+            try:
+                match = [client.workflow_collections.get(uuid, relationships=False)]
+            except ResourceNotFoundError:
+                match = []
         else:
-            match = [c for c in cols if (c.get("name") if isinstance(c, dict) else getattr(c, "name", "")) == name]
+            match = [c for c in client.workflow_collections.list(name=name)
+                     if (c.get("name") if isinstance(c, dict) else getattr(c, "name", "")) == name]
         if not match:
             raise ValueError(f"no playbook collection {'uuid ' + uuid if uuid else repr(name)} on this box")
         if len(match) > 1:
