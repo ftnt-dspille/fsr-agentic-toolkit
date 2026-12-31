@@ -158,3 +158,14 @@ def test_field_names_match_documented_spellings(tmp_path):
     s, _why, _gaps, cov = ca.part_setup(repo, repo, json.loads((repo / "info.json").read_text()))
     assert cov == {"verify_ssl", "auth_base_url"}
     assert s >= 1
+
+
+def test_unparseable_playbooks_yaml_is_a_gap_not_a_crash(tmp_path):
+    """A repo whose playbooks.yaml does not parse gets audited (the parse failure is a use-case
+    gap) instead of raising KeyError out of the playbook stats (#2007 fleet sweep found this on
+    a real repo)."""
+    repo = make_repo(Path(tmp_path) / "broken", complete=True)
+    (repo / "playbooks" / "playbooks.yaml").write_text("playbooks:\n  - name: [unclosed\n")
+    rep = ca.audit(repo)
+    assert rep["playbooks"]["count"] == 0
+    assert any("does not parse" in g for g in rep["gaps"])

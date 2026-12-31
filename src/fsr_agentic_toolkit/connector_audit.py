@@ -187,7 +187,8 @@ def parse_playbooks(path: Path) -> list[dict]:
     try:
         doc = yaml.safe_load(read(path))
     except Exception as err:  # noqa: BLE001 - a broken yaml is an audit finding, not a crash
-        return [{"name": path.name, "error": str(err), "steps": [], "connector_steps": []}]
+        return [{"name": path.name, "error": str(err), "steps": [], "connector_steps": [],
+                 "ops": [], "mocked": []}]
     out = []
     for pb in (doc or {}).get("playbooks") or []:
         steps = pb.get("steps") or []
@@ -519,9 +520,11 @@ def audit(repo: Path, rehearse_path: Path | None = None) -> dict:
             "mocks": (mo_detail or {}).get(name, {}).get("success", False),
         })
     pb_file = _playbooks_file(repo, spec)
-    pbs = parse_playbooks(pb_file) if pb_file else []
-    conn_steps = sum(len(p["connector_steps"]) for p in pbs)
-    mocked_steps = sum(len(p["mocked"]) for p in pbs)
+    # rows with "error" (yaml that does not parse) are excluded here; part_usecases reports the
+    # parse failure as a gap in its own pass, so the stats below only count readable playbooks.
+    pbs = [p for p in (parse_playbooks(pb_file) if pb_file else []) if not p.get("error")]
+    conn_steps = sum(len(p.get("connector_steps", [])) for p in pbs)
+    mocked_steps = sum(len(p.get("mocked", [])) for p in pbs)
     return {
         "repo": repo.name, "display_name": info.get("display_name") or repo.name,
         "connector": info.get("connector") or info.get("name") or repo.name,
