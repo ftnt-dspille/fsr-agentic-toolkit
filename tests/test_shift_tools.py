@@ -59,7 +59,7 @@ class _Box:
             {"name": "Day", "uuid": "s1", "startDate": NOW - 9000, "endDate": NOW - 100, "leader": P + "ann", "users": [P + "ann"]},
             {"name": "Night", "uuid": "s2", "startDate": NOW - 100, "endDate": NOW + 9000, "leader": P + "bob",
              "users": [{"@id": P + "bob"}, P + "cat", P + "dan"]}]
-        self.leave = [{"analyst": P + "dan", "fromDate": NOW - 10, "toDate": NOW + 10}]
+        self.leave = [{"analyst": P + "dan", "fromDate": NOW - 9000, "toDate": NOW + 9000}]
         self.workload = SimpleNamespace(
             list_shifts=lambda: self.shifts, get_shift=lambda n: next(s for s in self.shifts if n in (s["name"], s["uuid"])),
             list_leave=lambda: self.leave, list_approvals=lambda: self.rows["approvals"], person_iri=lambda p: P + p)
