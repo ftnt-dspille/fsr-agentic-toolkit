@@ -79,6 +79,18 @@ segments quoted). Design each operation from the real API shape before coding it
 - Raise `ConnectorError` (from `connectors.core.connector`), not bare `Exception`.
 - Import cyops helpers as `from connectors.cyops_utilities.builtins import ...`.
 
+## requirements.txt is not applied by the install (#2031)
+
+On FortiSOAR 8.0.x the connector install path reports `Completed` while never applying
+`requirements.txt` to the shared integrations env: a probe connector pinning
+`msal>=999` installed Completed and the env kept its old msal 1.31.0 (verified twice,
+independently, 2026-12-31 - the install record's `requirements_installed` field goes
+In-Progress and settles to None; the pin is never attempted). An install's Completed
+says NOTHING about the connector's Python deps. So: before relying on a pip dependency,
+check it imports in the integrations env (run one operation that imports it), pin to
+what the target boxes actually have, or ship the wheel another way - and say the
+dependency situation in the connector's setup docs.
+
 ## Check the operation list before you call it
 
 Whether a connector can do a lookup is a fact of its installed version. Run

@@ -22,6 +22,7 @@ Whole jobs, end to end. An agent should reach for these first.
 | [`build_connector`](tools.md#build_connector) | Statically validate a FortiSOAR connector directory and say what to fix next. ([how it works](../tool-guides/build_connector.md)) | read |
 | [`run_playbook_yaml`](tools.md#run_playbook_yaml) | Compile, publish, run and read back a playbook from its YAML in one call. ([how it works](../tool-guides/run_playbook_yaml.md)) | write |
 | [`setup_connector`](tools.md#setup_connector) | Install, configure and healthcheck a connector; secrets are passed by reference, never as values. ([how it works](../tool-guides/setup_connector.md)) | write (destructive with some arguments) |
+| [`connector_audit`](tools.md#connector_audit) | Score a connector repo against the connector-standards bar (0-3 per part: setup docs, per-operation permissions, use-case playbooks, proof pictures... | read |
 
 ## Everyday tools
 

@@ -3,11 +3,11 @@
 
 # Tools, in full
 
-Every tool the MCP server can serve: 77 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see [Tools at a glance](tools-at-a-glance.md).
+Every tool the MCP server can serve: 78 in all. The **tier** decides the annotations the server advertises (`readOnlyHint`, `destructiveHint`), and from those your agent decides when to ask you first. `FSR_MCP_READONLY=1` removes every write; `FSR_MCP_ALLOW_TOOLS` / `FSR_MCP_DENY_TOOLS` narrow the list. See [Workflows and safety](../workflows.md). For one line per tool, see [Tools at a glance](tools-at-a-glance.md).
 
 | Section | Tools |
 |---|---|
-| [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `set_playbook_log_config`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_connector`, `run_playbook_yaml`, `setup_connector` |
+| [Workflows](#workflows) | `debug_playbook_run`, `verify_write`, `survey_box`, `set_playbook_log_config`, `provision_module`, `share_to_soarshelf`, `repair_playbook`, `investigate_alert`, `build_connector`, `run_playbook_yaml`, `setup_connector`, `connector_audit` |
 | [Everyday tools](#everyday-tools) | `list_modules`, `list_roles`, `describe_module`, `get_record`, `find_records`, `bulk_update_records`, `create_record`, `update_record`, `delete_record`, `list_related_records`, `link_records`, `add_comment`, `search_content_hub`, `list_connectors`, `healthcheck_connector`, `run_connector_operation`, `render_jinja`, `find_pyfsr_method`, `lookup_connector_operation`, `list_agent_sessions`, `list_playbook_runs`, `get_playbook_run`, `run_fortiai_investigation`, `get_investigation_result`, `list_ai_config`, `delete_module`, `schedule_playbook`, `plan_use_case`, `create_user`, `list_connector_operations`, `install_connector`, `list_playbooks`, `get_playbook_yaml`, `compile_playbook_yaml`, `delete_playbook_collection`, `publish_playbook`, `playbook_yaml_reference`, `find_widgets`, `scaffold_widget`, `lint_widget`, `bump_widget`, `deploy_widget`, `place_widget`, `read_dashboard_widget`, `verify_widget`, `widget_config_fields`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `update_view_layout`, `run_playbook`, `list_pending_inputs`, `terminate_playbook_run`, `answer_input`, `shift_status`, `hand_over_work`, `sla_report`, `set_sla`, `picklists`, `record_timeline` |
 | [Building blocks](#building-blocks) | `scaffold_connector` |
 | [Optional group: appliance](#optional-group-appliance) | `run_read_command`, `run_csadm_command`, `run_any_command` |
@@ -271,6 +271,20 @@ Configure a connector in ONE call: (install it), save a named configuration, and
 | `check_only` | boolean | Validate and resolve; write nothing. |
 | `healthcheck` | boolean | Check reachability after saving (default true). |
 | `delete` | boolean | Delete the configuration named config_name (its saved credentials go with it) instead of saving one. The connector stays installed. |
+
+
+### `connector_audit`
+
+**read**
+
+
+Score a connector repo against the connector-standards bar (0-3 per part: setup docs, per-operation permissions, use-case playbooks, proof pictures, honest status, saved response mocks) plus the rehearse result, and list the concrete gaps with fixes. Local and offline: reads the repo you name (info.json, docs, playbooks, tests/mockpack) - no box. Run it after build_connector and before review; Gold means every part proven, Silver every part at 2+, and a part with no proof scores 0.
+
+
+| Argument | Type | Description |
+|---|---|---|
+| `repo` | string | Path to the connector repo (info.json at its root or one level down). |
+| `rehearse_results` | string | Optional rehearse-results.jsonl from a mockpack rehearsal, for the rehearse part of the scorecard. |
 
 
 ## Everyday tools
