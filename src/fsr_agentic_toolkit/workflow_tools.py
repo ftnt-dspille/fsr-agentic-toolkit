@@ -25,6 +25,7 @@ WORKFLOW_TIERS: dict[str, int] = {
     "debug_playbook_run": 1,
     "verify_write": 1,
     "survey_box": 1,
+    "connector_audit": 1,  # reads a local repo; no box involved
     "set_playbook_log_config": 2,  # changes the box's playbook log level; the client's approval gates it
     "provision_module": 2,  # creates and publishes a module; publish_only is high-impact per call
     "repair_playbook": 1,  # edits a playbook's YAML; pushing it is a separate call
@@ -463,6 +464,35 @@ _STR = {"type": "string"}
 TYPES_FOR_TOOL = ("playbook", "solution-pack", "connector", "widget")
 _STRS = {"type": "array", "items": {"type": "string"}}
 
+def _connector_audit_tool(client: Any, *, repo: str, rehearse_results: str | None = None) -> dict[str, Any]:
+    """connector_audit: score a connector repo against the connector-standards bar."""
+    from pathlib import Path
+
+    from .connector_audit import audit, render
+    from .workflows.result import Evidence, Finding, NextStep, WorkflowResult
+
+    r_path = Path(repo).expanduser()
+    rep = audit(r_path, Path(rehearse_results).expanduser() if rehearse_results else None)
+    findings, evidence = [], {}
+    for p in rep["scorecard"]:
+        mark = "not measured" if p["score"] is None else f"{p['score']}/3"
+        findings.append(Finding(
+            claim=f"{p['part']}: {mark} - {p['why']}",
+            evidence=[f"audit:{p['part']}"]))
+        evidence[f"audit:{p['part']}"] = Evidence(kind="audit", ref=f"{rep['repo']}:{p['part']}")
+    return WorkflowResult(
+        workflow="connector_audit",
+        id=rep["repo"],
+        status="answered",
+        findings=findings,
+        evidence=evidence,
+        unknowns=["picture content and the exact vendor-side shots are judged from file names only"],
+        next=[NextStep(action="connector_audit(repo=...) after the fix", why=g, tier=1)
+              for g in rep["gaps"][:12]],
+        data={**rep, "text": render(rep)},
+    ).to_tool()
+
+
 WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "debug_playbook_run",
@@ -761,7 +791,22 @@ WORKFLOW_SPECS: tuple[ToolSpec, ...] = (
         destructive_when=lambda args: args.get("delete") is True,
         workflow=True,
     ),
+    ToolSpec(
+        "connector_audit",
+        "Score a connector repo against the connector-standards bar (0-3 per part: setup docs, per-operation "
+        "permissions, use-case playbooks, proof pictures, honest status, saved response mocks) plus the "
+        "rehearse result, and list the concrete gaps with fixes. Local and offline: reads the repo you name "
+        "(info.json, docs, playbooks, tests/mockpack) - no box. Run it after build_connector and before review; "
+        "Gold means every part proven, Silver every part at 2+, and a part with no proof scores 0.",
+        _obj({"repo": {**_STR, "description": "Path to the connector repo (info.json at its root or one level down)."},
+              "rehearse_results": {**_STR,
+                                   "description": "Optional rehearse-results.jsonl from a mockpack rehearsal, for the "
+                                                  "rehearse part of the scorecard."}}),
+        _connector_audit_tool,
+        workflow=True,
+    ),
 )
+
 
 assert {s.name for s in WORKFLOW_SPECS} == set(WORKFLOW_TIERS)
 assert all((WORKFLOW_TIERS[s.name] >= 3) == s.destructive for s in WORKFLOW_SPECS)
