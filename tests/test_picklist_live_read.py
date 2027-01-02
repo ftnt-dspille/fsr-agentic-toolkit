@@ -145,6 +145,23 @@ def test_module_cache_is_kept_until_the_box_publishes(monkeypatch):
     assert mods.clears == 2  # the box published: module schemas re-read
 
 
+def test_module_cache_prefers_the_public_publish_read(monkeypatch):
+    """Same invalidation driven through the public pyfsr name (last_publish_time);
+    the private fallback keeps older pyfsr installs working."""
+    monkeypatch.setenv("FSR_MCP_READ_TTL", "600")
+    monkeypatch.setattr(T, "_publish_seen", {})
+    monkeypatch.setattr(T, "_PUBLISH_CHECK_SECONDS", 0.0)
+    client, _pl, mods = _client({"Triage": ["Open"]})
+    published = {"t": 100}
+    client.modules_admin = SimpleNamespace(last_publish_time=lambda: published["t"])
+    T._drop_live_read_caches(client)  # first read: everything cleared
+    T._drop_live_read_caches(client)
+    assert mods.clears == 1  # no publish since: the module schemas are kept
+    published["t"] = 200
+    T._drop_live_read_caches(client)
+    assert mods.clears == 2  # the public name drives the invalidation
+
+
 def test_a_failed_connector_call_forgets_its_health(monkeypatch):
     monkeypatch.setattr(T, "_health", {})
     calls = []

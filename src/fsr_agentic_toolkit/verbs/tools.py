@@ -1118,7 +1118,10 @@ def _published_since(client, key: str, now: float) -> bool:
     seen = _publish_seen.get(key)
     if seen is not None and now - seen[0] < _PUBLISH_CHECK_SECONDS:
         return False
-    reader = getattr(getattr(client, "modules_admin", None), "_last_publish_time", None)
+    holder = getattr(client, "modules_admin", None)
+    # The public read first (pyfsr >= the last_publish_time release); the private name keeps
+    # older pyfsr installs working until they upgrade.
+    reader = getattr(holder, "last_publish_time", None) or getattr(holder, "_last_publish_time", None)
     try:
         current = reader() if callable(reader) else None
     except Exception:  # noqa: BLE001 -- an unreadable publish time falls back to the TTL
